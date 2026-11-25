@@ -19,7 +19,9 @@ use std::fmt;
 use crate::ShaderError;
 use crate::gfx10::{Fields, NULL, Operand};
 use crate::ir::{Inst, Program, Reg, Value};
-use crate::native::{HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource};
+use crate::native::{
+    HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+};
 use crate::resource::{self, Address, Resources, Source};
 use crate::{Container, FourCC};
 
@@ -49,13 +51,25 @@ impl Dir {
 pub enum Expr {
     Const(u32),
     /// Dword `dword` of root parameter `slot` (user-data dword `ud`).
-    Param { root: RootType, slot: u8, dword: u32, ud: u32 },
+    Param {
+        root: RootType,
+        slot: u8,
+        dword: u32,
+        ud: u32,
+    },
     /// A system value: `tgid.x`, `tid.x`, a register read before any write.
     Sys(String),
     /// Dword `k` of what a load at an address reads.
-    Load { at: Box<Expr>, k: u8 },
+    Load {
+        at: Box<Expr>,
+        k: u8,
+    },
     /// Dword `k` of a descriptor-table entry: `slot` root slot, `dword` in the table.
-    Desc { slot: u8, dword: u32, k: u8 },
+    Desc {
+        slot: u8,
+        dword: u32,
+        k: u8,
+    },
     Op(&'static str, Vec<Expr>),
     /// Joined from several paths.
     Phi(Vec<Expr>),
@@ -69,9 +83,11 @@ impl Expr {
     pub fn eval(&self, ud: &[u32]) -> Option<u32> {
         Some(match self {
             Expr::Const(c) => *c,
-            Expr::Param { root: RootType::Constants | RootType::Descriptor | RootType::Table, ud: i, .. } => {
-                *ud.get(*i as usize)?
-            }
+            Expr::Param {
+                root: RootType::Constants | RootType::Descriptor | RootType::Table,
+                ud: i,
+                ..
+            } => *ud.get(*i as usize)?,
             Expr::Param { .. } => return None,
             Expr::Op(op, a) => {
                 let x: Option<Vec<u32>> = a.iter().map(|e| e.eval(ud)).collect();
@@ -140,9 +156,13 @@ impl fmt::Display for Expr {
             Expr::Const(c) if *c < 10 => write!(f, "{c}"),
             Expr::Const(c) if *c >= 0xFFFF_0000 => write!(f, "-{:#x}", c.wrapping_neg()),
             Expr::Const(c) => write!(f, "{c:#x}"),
-            Expr::Param { root, slot, dword, .. } => match root {
+            Expr::Param {
+                root, slot, dword, ..
+            } => match root {
                 RootType::Constants => write!(f, "rc{slot}[{dword}]"),
-                RootType::Descriptor => write!(f, "view{slot}.{}", if *dword == 0 { "lo" } else { "hi" }),
+                RootType::Descriptor => {
+                    write!(f, "view{slot}.{}", if *dword == 0 { "lo" } else { "hi" })
+                }
                 RootType::Table => write!(f, "table{slot}"),
                 RootType::ResourceHeap => write!(f, "heap"),
                 RootType::SamplerHeap => write!(f, "sheap"),
@@ -204,11 +224,20 @@ pub enum Target {
         range_dword: Option<u32>,
     },
     /// A root view (64-bit address in the root signature), and its shader register.
-    View { slot: u8, kind: Option<ResourceType>, register: Option<u32> },
+    View {
+        slot: u8,
+        kind: Option<ResourceType>,
+        register: Option<u32>,
+    },
     /// A view-heap descriptor at a computed index (SM 6.6 dynamic resources).
-    Heap { index: Expr },
+    Heap {
+        index: Expr,
+    },
     /// Title memory by address: the address as low and high dwords.
-    Memory { lo: Expr, hi: Expr },
+    Memory {
+        lo: Expr,
+        hi: Expr,
+    },
     /// A descriptor the code builds from numbers, or loads from memory.
     Other(String),
     Lds,
@@ -222,7 +251,12 @@ impl Target {
     /// A short key for queries: `t2+8`, `view3`, `heap`, `mem`, `lds`.
     pub fn key(&self) -> String {
         match self {
-            Target::Table { slot, dword, indexed, .. } => {
+            Target::Table {
+                slot,
+                dword,
+                indexed,
+                ..
+            } => {
                 format!("t{slot}+{dword}{}", if *indexed { "+i" } else { "" })
             }
             Target::View { slot, .. } => format!("view{slot}"),
@@ -253,9 +287,17 @@ impl Target {
             _ => "r",
         };
         match self {
-            Target::Table { kind: k, register: Some(r), .. } => format!("{}{r} {}", letter(k), kind(k)),
+            Target::Table {
+                kind: k,
+                register: Some(r),
+                ..
+            } => format!("{}{r} {}", letter(k), kind(k)),
             Target::Table { kind: k, .. } => kind(k).to_owned(),
-            Target::View { kind: k, register: Some(r), .. } => format!("{}{r} {}", letter(k), kind(k)),
+            Target::View {
+                kind: k,
+                register: Some(r),
+                ..
+            } => format!("{}{r} {}", letter(k), kind(k)),
             Target::View { kind: k, .. } => kind(k).to_owned(),
             Target::Heap { index } => format!("index {index}"),
             Target::Memory { lo, hi } => format!("{lo} : {hi}"),
@@ -305,7 +347,12 @@ pub fn native_of(container: &[u8]) -> Result<NativeProgram, ShaderError> {
         .ok_or(ShaderError::Malformed("no DXIL part"))?;
     crate::native_programs(dxil.data)?
         .into_iter()
-        .find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms))
+        .find(|p| {
+            matches!(
+                p.stage,
+                HwStage::Vs | HwStage::Ps | HwStage::Cs | HwStage::Ms
+            )
+        })
         .ok_or(ShaderError::Unsupported {
             offset: 0,
             what: "a container without a vertex, pixel, compute or mesh program",
@@ -321,7 +368,8 @@ pub fn analyze(container: &[u8]) -> Result<Flow, ShaderError> {
 pub fn analyze_native(native: &NativeProgram) -> Result<Flow, ShaderError> {
     let p = crate::spill::build(native)?;
     let st = crate::structure::structure(&p);
-    let (res, tracking) = match resource::track(&p, &native.layout, native.stage, st.as_ref().ok()) {
+    let (res, tracking) = match resource::track(&p, &native.layout, native.stage, st.as_ref().ok())
+    {
         Ok(r) => (r, None),
         Err(e) => match resource::track(&p, &native.layout, native.stage, None) {
             Ok(r) => (r, Some(format!("{e} (traced without lane paths)"))),
@@ -330,7 +378,7 @@ pub fn analyze_native(native: &NativeProgram) -> Result<Flow, ShaderError> {
     };
     let (threads, lds_bytes) = match &native.io {
         StageIo::Cs(cs) => (cs.threads, cs.lds_bytes()),
-        StageIo::Ms(ms) => ([u32::from(ms.threads), 1, 1], ms.lds_bytes),
+        StageIo::Ms(ms) => ([ms.threads, 1, 1], ms.lds_bytes),
         _ => ([0; 3], 0),
     };
     let w = Walker::new(&p, native, &res);
@@ -506,7 +554,9 @@ impl<'a> Walker<'a> {
     fn defined(&self, inst: &Inst, site: (usize, usize), k: u8, depth: u32) -> Expr {
         let name = inst.name();
         match &inst.fields {
-            Fields::Smem { .. } if name.starts_with("s_load_") || name.starts_with("s_buffer_load_") => {
+            Fields::Smem { .. }
+                if name.starts_with("s_load_") || name.starts_with("s_buffer_load_") =>
+            {
                 if let Some(a) = self.scalar.get(&site) {
                     let at = self.address(a, depth);
                     // Words of a descriptor-table entry read as data.
@@ -514,15 +564,30 @@ impl<'a> Walker<'a> {
                         && rp.root == RootType::Table
                         && a.dynamic.is_none()
                     {
-                        return Expr::Desc { slot: rp.slot, dword: a.offset / 4, k };
+                        return Expr::Desc {
+                            slot: rp.slot,
+                            dword: a.offset / 4,
+                            k,
+                        };
                     }
-                    return Expr::Load { at: Box::new(at), k };
+                    return Expr::Load {
+                        at: Box::new(at),
+                        k,
+                    };
                 }
                 if name.starts_with("s_buffer_load_")
                     && let Some(t) = self.descriptor_target(site)
                 {
-                    let Fields::Smem { offset, soffset, .. } = &inst.fields else { unreachable!() };
-                    let off = add(self.operand(inst, soffset, 0, depth), Expr::Const(*offset as u32));
+                    let Fields::Smem {
+                        offset, soffset, ..
+                    } = &inst.fields
+                    else {
+                        unreachable!()
+                    };
+                    let off = add(
+                        self.operand(inst, soffset, 0, depth),
+                        Expr::Const(*offset as u32),
+                    );
                     return Expr::Load {
                         at: Box::new(Expr::Op("buf", vec![Expr::Sys(t.key()), off])),
                         k,
@@ -530,14 +595,30 @@ impl<'a> Walker<'a> {
                 }
                 Expr::Opaque("s_load")
             }
-            Fields::Flat { addr, saddr, offset, .. } if name.starts_with("global_load") => {
+            Fields::Flat {
+                addr,
+                saddr,
+                offset,
+                ..
+            } if name.starts_with("global_load") => {
                 let at = self.flat_address(inst, addr.as_ref(), saddr.as_ref(), *offset, depth);
-                Expr::Load { at: Box::new(at), k }
+                Expr::Load {
+                    at: Box::new(at),
+                    k,
+                }
             }
-            Fields::Buffer { .. } if name.starts_with("buffer_load") || name.starts_with("tbuffer_load") => {
-                let t = self.descriptor_target(site).map(|t| t.key()).unwrap_or_else(|| "?".into());
+            Fields::Buffer { .. }
+                if name.starts_with("buffer_load") || name.starts_with("tbuffer_load") =>
+            {
+                let t = self
+                    .descriptor_target(site)
+                    .map(|t| t.key())
+                    .unwrap_or_else(|| "?".into());
                 let off = self.buffer_offset(inst, depth);
-                Expr::Load { at: Box::new(Expr::Op("buf", vec![Expr::Sys(t), off])), k }
+                Expr::Load {
+                    at: Box::new(Expr::Op("buf", vec![Expr::Sys(t), off])),
+                    k,
+                }
             }
             Fields::Sop { dst, src, imm } => {
                 let s = |i: usize, kk: u8| match src.get(i) {
@@ -550,10 +631,17 @@ impl<'a> Walker<'a> {
                     "s_mov_b32" | "s_mov_b64" | "s_cmov_b32" | "s_cmov_b64" => s(0, kk),
                     "s_movk_i32" => Expr::Const(imm.map_or(0, |i| i as i16 as i32 as u32)),
                     "s_add_u32" | "s_add_i32" | "s_addc_u32" => add(s(0, 0), s(1, 0)),
-                    "s_addk_i32" => add(s(0, 0), Expr::Const(imm.map_or(0, |i| i as i16 as i32 as u32))),
+                    "s_addk_i32" => add(
+                        s(0, 0),
+                        Expr::Const(imm.map_or(0, |i| i as i16 as i32 as u32)),
+                    ),
                     "s_sub_u32" | "s_sub_i32" | "s_subb_u32" => op2("-", s(0, 0), s(1, 0)),
                     "s_mul_i32" => op2("*", s(0, 0), s(1, 0)),
-                    "s_mulk_i32" => op2("*", s(0, 0), Expr::Const(imm.map_or(0, |i| i as i16 as i32 as u32))),
+                    "s_mulk_i32" => op2(
+                        "*",
+                        s(0, 0),
+                        Expr::Const(imm.map_or(0, |i| i as i16 as i32 as u32)),
+                    ),
                     "s_lshl_b32" | "s_lshl_b64" => op2("<<", s(0, kk), s(1, 0)),
                     "s_lshr_b32" | "s_lshr_b64" => op2(">>", s(0, kk), s(1, 0)),
                     "s_and_b32" | "s_and_b64" => op2("&", s(0, kk), s(1, kk)),
@@ -575,8 +663,11 @@ impl<'a> Walker<'a> {
                     None => Expr::Opaque("src"),
                 };
                 match name {
-                    "v_mov_b32" | "v_readfirstlane_b32" | "v_readlane_b32" | "v_mov_b32_sdwa" => s(0),
-                    "v_add_nc_u32" | "v_add_co_u32" | "v_add_co_ci_u32" | "v_add_u32" | "v_add3_u32" => {
+                    "v_mov_b32" | "v_readfirstlane_b32" | "v_readlane_b32" | "v_mov_b32_sdwa" => {
+                        s(0)
+                    }
+                    "v_add_nc_u32" | "v_add_co_u32" | "v_add_co_ci_u32" | "v_add_u32"
+                    | "v_add3_u32" => {
                         let mut e = add(s(0), s(1));
                         if name == "v_add3_u32" {
                             e = add(e, s(2));
@@ -648,8 +739,17 @@ impl<'a> Walker<'a> {
         let off = Expr::Const(offset as i32 as u32);
         match (saddr, addr) {
             (Some(s @ Operand::Scalar { code, .. }), Some(v)) if *code != NULL => {
-                let lo = add(add(self.operand(inst, s, 0, depth), self.operand(inst, v, 0, depth)), off);
-                (lo.simplified(), self.operand(inst, s, 1, depth).simplified())
+                let lo = add(
+                    add(
+                        self.operand(inst, s, 0, depth),
+                        self.operand(inst, v, 0, depth),
+                    ),
+                    off,
+                );
+                (
+                    lo.simplified(),
+                    self.operand(inst, s, 1, depth).simplified(),
+                )
             }
             (_, Some(v)) => (
                 add(self.operand(inst, v, 0, depth), off).simplified(),
@@ -662,10 +762,21 @@ impl<'a> Walker<'a> {
     /// A buffer access's byte offset: soffset + offset + VGPR offset, plus
     /// the index (times the descriptor's stride) when indexed.
     fn buffer_offset(&self, inst: &Inst, depth: u32) -> Expr {
-        let Fields::Buffer { addr, soffset, offset, offen, idxen, .. } = &inst.fields else {
+        let Fields::Buffer {
+            addr,
+            soffset,
+            offset,
+            offen,
+            idxen,
+            ..
+        } = &inst.fields
+        else {
             return Expr::Opaque("buffer");
         };
-        let mut e = add(self.operand(inst, soffset, 0, depth), Expr::Const(u32::from(*offset)));
+        let mut e = add(
+            self.operand(inst, soffset, 0, depth),
+            Expr::Const(u32::from(*offset)),
+        );
         match (*idxen, *offen) {
             (true, true) => {
                 e = add(e, Expr::Op("idx", vec![self.operand(inst, addr, 0, depth)]));
@@ -698,7 +809,11 @@ impl<'a> Walker<'a> {
             0 => None,
             _ => Some(Target::Other(format!(
                 "one of {}",
-                targets.iter().map(|t| t.key()).collect::<Vec<_>>().join(", ")
+                targets
+                    .iter()
+                    .map(|t| t.key())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))),
         }
     }
@@ -750,7 +865,9 @@ impl<'a> Walker<'a> {
                 }
             }
             Source::Built { address, .. } => match address.param {
-                resource::MEMORY | resource::CODE => Target::Other("descriptor built from numbers".into()),
+                resource::MEMORY | resource::CODE => {
+                    Target::Other("descriptor built from numbers".into())
+                }
                 l => {
                     let rp = self.native.layout[l];
                     match rp.root {
@@ -768,15 +885,27 @@ impl<'a> Walker<'a> {
     }
 
     fn view(&self, rp: &RootParam) -> Target {
-        let used = self.native.used.iter().find(|u| u.user_data == rp.user_data);
-        Target::View { slot: rp.slot, kind: used.map(|u| u.kind), register: used.map(|u| u.lower_bound) }
+        let used = self
+            .native
+            .used
+            .iter()
+            .find(|u| u.user_data == rp.user_data);
+        Target::View {
+            slot: rp.slot,
+            kind: used.map(|u| u.kind),
+            register: used.map(|u| u.lower_bound),
+        }
     }
 
     fn used_range(&self, rp: &RootParam, dword: u32) -> Option<UsedResource> {
         self.native
             .used
             .iter()
-            .filter(|u| u.root == RootType::Table && u.user_data == rp.user_data && u.table_offset_dwords <= dword)
+            .filter(|u| {
+                u.root == RootType::Table
+                    && u.user_data == rp.user_data
+                    && u.table_offset_dwords <= dword
+            })
             .max_by_key(|u| u.table_offset_dwords)
             .copied()
     }
@@ -793,7 +922,14 @@ impl<'a> Walker<'a> {
         };
         let bytes = bytes_of(name);
         let push = |out: &mut Vec<Access>, target: Target, offset: Expr, dir: Dir| {
-            out.push(Access { at, op: name, dir, target, offset, bytes });
+            out.push(Access {
+                at,
+                op: name,
+                dir,
+                target,
+                offset,
+                bytes,
+            });
         };
         match &inst.fields {
             Fields::Buffer { lds, .. } if !name.ends_with("_inv") && !name.is_empty() => {
@@ -810,28 +946,43 @@ impl<'a> Walker<'a> {
                 if name.starts_with("image_get_") {
                     return;
                 }
-                let t = self
-                    .descriptor_target(site)
-                    .unwrap_or_else(|| match self.res.bvh.iter().find(|b| b.0 == site) {
+                let t = self.descriptor_target(site).unwrap_or_else(|| {
+                    match self.res.bvh.iter().find(|b| b.0 == site) {
                         Some(_) => Target::Other("ray-tracing structure in title memory".into()),
                         None => Target::Other("untraced image descriptor".into()),
-                    });
+                    }
+                });
                 push(out, t, Expr::Sys("texel".into()), dir);
             }
-            Fields::Smem { base, offset, soffset, .. } => {
+            Fields::Smem {
+                base,
+                offset,
+                soffset,
+                ..
+            } => {
                 if name.starts_with("s_buffer_") {
                     let t = self
                         .descriptor_target(site)
                         .unwrap_or_else(|| Target::Other("untraced buffer descriptor".into()));
-                    let off = add(self.operand(inst, soffset, 0, DEPTH), Expr::Const(*offset as u32)).simplified();
+                    let off = add(
+                        self.operand(inst, soffset, 0, DEPTH),
+                        Expr::Const(*offset as u32),
+                    )
+                    .simplified();
                     push(out, t, off, dir);
-                } else if name.starts_with("s_load_") || name.starts_with("s_store_") || name.starts_with("s_atomic") {
+                } else if name.starts_with("s_load_")
+                    || name.starts_with("s_store_")
+                    || name.starts_with("s_atomic")
+                {
                     match self.scalar.get(&site) {
                         Some(a) => match a.param {
                             resource::CODE => push(out, Target::Code, Expr::Const(a.offset), dir),
                             resource::MEMORY => {
                                 let lo = add(
-                                    add(self.operand(inst, base, 0, DEPTH), self.operand(inst, soffset, 0, DEPTH)),
+                                    add(
+                                        self.operand(inst, base, 0, DEPTH),
+                                        self.operand(inst, soffset, 0, DEPTH),
+                                    ),
                                     Expr::Const(*offset as u32),
                                 )
                                 .simplified();
@@ -841,39 +992,61 @@ impl<'a> Walker<'a> {
                             l => {
                                 let rp = self.native.layout[l];
                                 let off = match a.dynamic {
-                                    Some(d) => add(Expr::Const(a.offset), self.value(d, DEPTH)).simplified(),
+                                    Some(d) => add(Expr::Const(a.offset), self.value(d, DEPTH))
+                                        .simplified(),
                                     None => Expr::Const(a.offset),
                                 };
                                 match rp.root {
                                     // Descriptor words: what the accesses through them name.
-                                    RootType::Table | RootType::ResourceHeap | RootType::SamplerHeap => {}
-                                    RootType::Descriptor => push(
-                                        out,
-                                        self.view(&rp),
-                                        off,
-                                        dir,
-                                    ),
+                                    RootType::Table
+                                    | RootType::ResourceHeap
+                                    | RootType::SamplerHeap => {}
+                                    RootType::Descriptor => push(out, self.view(&rp), off, dir),
                                     _ => push(
                                         out,
-                                        Target::Memory { lo: self.param_expr(l, 0), hi: self.param_expr(l, 1) },
+                                        Target::Memory {
+                                            lo: self.param_expr(l, 0),
+                                            hi: self.param_expr(l, 1),
+                                        },
                                         off,
                                         dir,
                                     ),
                                 }
                             }
                         },
-                        None => push(out, Target::Other("untraced scalar address".into()), Expr::Const(0), dir),
+                        None => push(
+                            out,
+                            Target::Other("untraced scalar address".into()),
+                            Expr::Const(0),
+                            dir,
+                        ),
                     }
                 }
             }
-            Fields::Flat { addr, saddr, offset, .. } => {
+            Fields::Flat {
+                addr,
+                saddr,
+                offset,
+                ..
+            } => {
                 if name.starts_with("scratch_") {
-                    push(out, Target::Scratch, Expr::Const(*offset as i32 as u32), dir);
+                    push(
+                        out,
+                        Target::Scratch,
+                        Expr::Const(*offset as i32 as u32),
+                        dir,
+                    );
                     return;
                 }
                 if !name.starts_with("global_") {
-                    let (lo, hi) = self.flat_words(inst, addr.as_ref(), saddr.as_ref(), *offset, DEPTH);
-                    push(out, Target::Memory { lo, hi }, Expr::Sys("flat".into()), dir);
+                    let (lo, hi) =
+                        self.flat_words(inst, addr.as_ref(), saddr.as_ref(), *offset, DEPTH);
+                    push(
+                        out,
+                        Target::Memory { lo, hi },
+                        Expr::Sys("flat".into()),
+                        dir,
+                    );
                     return;
                 }
                 let traced = self.scalar.get(&site);
@@ -881,24 +1054,39 @@ impl<'a> Walker<'a> {
                     Some((a, l)) if l != resource::MEMORY && l != resource::CODE => {
                         let rp = self.native.layout[l];
                         let off = match a.dynamic {
-                            Some(d) => add(Expr::Const(a.offset), self.value(d, DEPTH)).simplified(),
+                            Some(d) => {
+                                add(Expr::Const(a.offset), self.value(d, DEPTH)).simplified()
+                            }
                             None => Expr::Const(a.offset),
                         };
                         let t = match rp.root {
                             RootType::Descriptor => self.view(&rp),
-                            _ => Target::Memory { lo: self.param_expr(l, 0), hi: self.param_expr(l, 1) },
+                            _ => Target::Memory {
+                                lo: self.param_expr(l, 0),
+                                hi: self.param_expr(l, 1),
+                            },
                         };
                         push(out, t, off, dir);
                     }
                     _ => {
-                        let (lo, hi) = self.flat_words(inst, addr.as_ref(), saddr.as_ref(), *offset, DEPTH);
+                        let (lo, hi) =
+                            self.flat_words(inst, addr.as_ref(), saddr.as_ref(), *offset, DEPTH);
                         push(out, Target::Memory { lo, hi }, Expr::Const(0), dir);
                     }
                 }
             }
-            Fields::Ds { addr, offset0, offset1, gds, .. } => {
+            Fields::Ds {
+                addr,
+                offset0,
+                offset1,
+                gds,
+                ..
+            } => {
                 // Lane exchanges, not memory.
-                if matches!(name, "ds_swizzle_b32" | "ds_permute_b32" | "ds_bpermute_b32" | "ds_nop") {
+                if matches!(
+                    name,
+                    "ds_swizzle_b32" | "ds_permute_b32" | "ds_bpermute_b32" | "ds_nop"
+                ) {
                     return;
                 }
                 let t = if *gds || name.starts_with("ds_gws") || name.starts_with("ds_ordered") {
@@ -919,7 +1107,8 @@ impl<'a> Walker<'a> {
                     Some(a) => self.operand(inst, a, 0, DEPTH),
                     None => Expr::Sys("m0".into()),
                 };
-                let two = name.contains("2st64") || name.contains("read2") || name.contains("write2");
+                let two =
+                    name.contains("2st64") || name.contains("read2") || name.contains("write2");
                 let off = if two {
                     let scale = if name.contains("st64") { 64 } else { 1 } * bytes.max(4);
                     Expr::Phi(vec![
@@ -927,9 +1116,20 @@ impl<'a> Walker<'a> {
                         add(base, Expr::Const(u32::from(*offset1) * scale)).simplified(),
                     ])
                 } else {
-                    add(base, Expr::Const(u32::from(*offset1) << 8 | u32::from(*offset0))).simplified()
+                    add(
+                        base,
+                        Expr::Const(u32::from(*offset1) << 8 | u32::from(*offset0)),
+                    )
+                    .simplified()
                 };
-                out.push(Access { at, op: name, dir, target: t, offset: off, bytes });
+                out.push(Access {
+                    at,
+                    op: name,
+                    dir,
+                    target: t,
+                    offset: off,
+                    bytes,
+                });
             }
             _ => {}
         }
@@ -972,7 +1172,11 @@ impl Expr {
                 if c != 0 || terms.is_empty() {
                     terms.push(Expr::Const(c));
                 }
-                if terms.len() == 1 { terms.pop().unwrap() } else { Expr::Op("+", terms) }
+                if terms.len() == 1 {
+                    terms.pop().unwrap()
+                } else {
+                    Expr::Op("+", terms)
+                }
             }
             Expr::Op(op, a) => {
                 let a: Vec<Expr> = a.into_iter().map(Expr::simplified).collect();
@@ -980,10 +1184,20 @@ impl Expr {
                     ("<<" | ">>" | "|" | "-" | "^", Some(x), Some(Expr::Const(0))) => x.clone(),
                     ("*", Some(x), Some(Expr::Const(1))) => x.clone(),
                     ("*", Some(Expr::Const(1)), Some(x)) => x.clone(),
-                    ("*" | "&", Some(Expr::Const(0)), _) | ("*" | "&", _, Some(Expr::Const(0))) => Expr::Const(0),
+                    ("*" | "&", Some(Expr::Const(0)), _) | ("*" | "&", _, Some(Expr::Const(0))) => {
+                        Expr::Const(0)
+                    }
                     _ => {
-                        let all: Option<Vec<u32>> =
-                            a.iter().map(|e| if let Expr::Const(c) = e { Some(*c) } else { None }).collect();
+                        let all: Option<Vec<u32>> = a
+                            .iter()
+                            .map(|e| {
+                                if let Expr::Const(c) = e {
+                                    Some(*c)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
                         let folded = all.and_then(|_| Expr::Op(op, a.clone()).eval(&[]));
                         match folded {
                             Some(c) => Expr::Const(c),
@@ -994,7 +1208,11 @@ impl Expr {
             }
             e => e,
         };
-        if e.size() > 64 { Expr::Opaque("large") } else { e }
+        if e.size() > 64 {
+            Expr::Opaque("large")
+        } else {
+            e
+        }
     }
 }
 
@@ -1027,9 +1245,18 @@ mod tests {
 
     #[test]
     fn sums_fold() {
-        let e = add(add(Expr::Const(4), Expr::Sys("tid.x".into())), Expr::Const(8)).simplified();
+        let e = add(
+            add(Expr::Const(4), Expr::Sys("tid.x".into())),
+            Expr::Const(8),
+        )
+        .simplified();
         assert_eq!(e.to_string(), "(tid.x + 0xc)");
-        let p = Expr::Param { root: RootType::Constants, slot: 0, dword: 2, ud: 6 };
+        let p = Expr::Param {
+            root: RootType::Constants,
+            slot: 0,
+            dword: 2,
+            ud: 6,
+        };
         let e = add(p, Expr::Const(0x10)).simplified();
         assert_eq!(e.eval(&[0, 0, 0, 0, 0, 0, 0x100]), Some(0x110));
         let e = add(e, Expr::Sys("tid.x".into())).simplified();

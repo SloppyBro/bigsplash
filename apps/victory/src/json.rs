@@ -15,7 +15,10 @@ pub(crate) enum Json {
 
 impl Json {
     pub(crate) fn parse(s: &str) -> Option<Json> {
-        let mut p = Parser { b: s.as_bytes(), i: 0 };
+        let mut p = Parser {
+            b: s.as_bytes(),
+            i: 0,
+        };
         let v = p.value()?;
         p.ws();
         (p.i == p.b.len()).then_some(v)
@@ -78,7 +81,9 @@ impl Parser<'_> {
                 }
                 loop {
                     self.ws();
-                    let Json::Str(k) = self.string()? else { return None };
+                    let Json::Str(k) = self.string()? else {
+                        return None;
+                    };
                     self.eat(b':')?;
                     let v = self.value()?;
                     m.insert(k, v);
@@ -119,10 +124,17 @@ impl Parser<'_> {
             }
             _ => {
                 let start = self.i;
-                while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+                while self.i < self.b.len()
+                    && matches!(
+                        self.b[self.i],
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                    )
+                {
                     self.i += 1;
                 }
-                (self.i > start).then(|| Json::Num(String::from_utf8_lossy(&self.b[start..self.i]).into_owned()))
+                (self.i > start).then(|| {
+                    Json::Num(String::from_utf8_lossy(&self.b[start..self.i]).into_owned())
+                })
             }
         }
     }
@@ -148,7 +160,9 @@ impl Parser<'_> {
                         b'u' => {
                             let hex = std::str::from_utf8(self.b.get(self.i..self.i + 4)?).ok()?;
                             self.i += 4;
-                            out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?).unwrap_or('?'));
+                            out.push(
+                                char::from_u32(u32::from_str_radix(hex, 16).ok()?).unwrap_or('?'),
+                            );
                         }
                         c => out.push(c as char),
                     }
@@ -192,7 +206,10 @@ mod tests {
 
     #[test]
     fn capsule_line() {
-        let j = Json::parse(r#"{"seq":116,"type":"dispatch","user_data":[0,671200512],"root_views":[],"x":"a\"b"}"#).unwrap();
+        let j = Json::parse(
+            r#"{"seq":116,"type":"dispatch","user_data":[0,671200512],"root_views":[],"x":"a\"b"}"#,
+        )
+        .unwrap();
         assert_eq!(j.get("seq").unwrap().u64(), Some(116));
         assert_eq!(j.get("user_data").unwrap().arr()[1].u64(), Some(671200512));
         assert_eq!(j.get("x").unwrap().str(), Some("a\"b"));
