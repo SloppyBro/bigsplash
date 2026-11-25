@@ -8156,7 +8156,7 @@ impl<'a> Lower<'a> {
         let name = inst.name();
         if self.paired
             && (name.starts_with("v_writelane")
-                || name.starts_with("v_permlane")
+                || (name.starts_with("v_permlane") && !matches!(name, "v_permlane16_b32" | "v_permlanex16_b32"))
                 || self.x.res.waterfall.compares.contains(&(b, i)))
         {
             if std::env::var_os("VICTORY_WAVE_WHY").is_some() { eprintln!("PAIRED-XLANE {name} dpp={}", v.dpp.is_some()); }
