@@ -432,10 +432,24 @@ struct Capsule {
     merges: Vec<(u64, u64, u64)>,
     /// Every buffer view a table entry named: va, len.
     views: Vec<(u64, u64)>,
-    /// Title copy commands, once the capture records them: seq, frame,
-    /// destination, source, bytes. Expected event:
-    /// `{"seq":..,"type":"title_copy","to":<va>,"from":<va>,"len":<bytes>}`.
-    copies: Vec<(u64, String, u64, u64, u64)>,
+    /// Title copy commands as they ran at submission (`title_copies.jsonl`).
+    copies: Vec<Copy>,
+    /// Per dispatch seq: its table ranges compared at submission
+    /// (`table-at-submit` labels: `seq=S va len same|DIFFERS`).
+    submit_tables: HashMap<u64, Vec<String>>,
+}
+
+/// A title copy command (buffer region, memory or resource).
+struct Copy {
+    /// The label event it ran at (orders it against the dispatches).
+    seq: u64,
+    frame: String,
+    to: u64,
+    from: u64,
+    len: u64,
+    kind: String,
+    /// Where it was recorded (0: not found).
+    recorded: u64,
 }
 
 fn load_capsule(dir: &Path) -> Result<Capsule> {
@@ -459,12 +473,29 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
     let mut dispatches = Vec::new();
     let mut merges = Vec::new();
     let mut views = Vec::new();
-    let mut copies = Vec::new();
+    let mut copies: Vec<Copy> = Vec::new();
+    let mut frames: Vec<(u64, String)> = Vec::new();
+    let mut submit_tables: HashMap<u64, Vec<String>> = HashMap::new();
     for l in events.lines() {
         let Some(j) = Json::parse(l) else { continue };
         let seq = j.get("seq").and_then(Json::u64).unwrap_or(0);
         match j.get("type").and_then(Json::str) {
-            Some("label") => frame = j.get("text").and_then(Json::str).unwrap_or("").to_owned(),
+            Some("label") => {
+                let text = j.get("text").and_then(Json::str).unwrap_or("");
+                if let Some(rest) = text.strip_prefix("table-at-submit ") {
+                    // `seq=S va len same|DIFFERS`: a table range a captured
+                    // dispatch read, compared at submission.
+                    let of = rest
+                        .split_whitespace()
+                        .find_map(|t| t.strip_prefix("seq=")?.parse::<u64>().ok());
+                    if let Some(of) = of {
+                        submit_tables.entry(of).or_default().push(rest.to_owned());
+                    }
+                } else if text.starts_with("frame") {
+                    frame = text.to_owned();
+                    frames.push((seq, frame.clone()));
+                }
+            }
             Some("heap_slot") => {
                 let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
                 let desc = j.get("desc").map(Json::arr).unwrap_or(&[]);
@@ -489,10 +520,6 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
             Some("merge") => {
                 let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
                 merges.push((seq, g("va"), g("len")));
-            }
-            Some("title_copy") => {
-                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
-                copies.push((seq, frame.clone(), g("to"), g("from"), g("len")));
             }
             Some("dispatch") => {
                 let pipeline = j.get("pipeline").and_then(Json::str).unwrap_or("");
@@ -538,11 +565,52 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
             _ => {}
         }
     }
+    // Title copy commands (`title_copies.jsonl`, cap3d on): each copy once
+    // when recorded and once when it ran at submission; the bytes move when
+    // it runs, so that one takes its place in the order.
+    if let Ok(text) = std::fs::read_to_string(dir.join("title_copies.jsonl")) {
+        let mut kinds: HashMap<(u64, u64, u64), (u64, String)> = HashMap::new();
+        let mut ran = Vec::new();
+        for l in text.lines() {
+            let Some(j) = Json::parse(l) else { continue };
+            let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+            let key = (g("to"), g("from"), g("len"));
+            match j.get("when").and_then(Json::str) {
+                Some("recorded") => {
+                    let kind = j.get("kind").and_then(Json::str).unwrap_or("?").to_owned();
+                    kinds.insert(key, (g("seq"), kind));
+                }
+                Some("ran") => ran.push((g("seq"), key)),
+                _ => {}
+            }
+        }
+        for (seq, (to, from, len)) in ran {
+            let frame = frames
+                .iter()
+                .rev()
+                .find(|f| f.0 <= seq)
+                .map_or(String::new(), |f| f.1.clone());
+            let (recorded, kind) = kinds
+                .get(&(to, from, len))
+                .cloned()
+                .unwrap_or((0, "?".into()));
+            copies.push(Copy {
+                seq,
+                frame,
+                to,
+                from,
+                len,
+                kind,
+                recorded,
+            });
+        }
+    }
     Ok(Capsule {
         dispatches,
         merges,
         views,
         copies,
+        submit_tables,
     })
 }
 
@@ -883,6 +951,11 @@ pub(crate) fn frame(
                     }
                 );
                 any = true;
+                for t in cap.submit_tables.get(&d.seq).into_iter().flatten() {
+                    if t.contains("DIFFERS") {
+                        println!("        its table changed by submission: {t}");
+                    }
+                }
             }
         }
         if !any {
@@ -890,6 +963,13 @@ pub(crate) fn frame(
                 "    no dispatch in the capsule writes it (statically placed writes only; see --verbose for unplaced ones)"
             );
             candidates(&dir, &cap, lo, hi - lo)?;
+        }
+        // Title copy commands whose destination covers it.
+        for c in cap.copies.iter().filter(|c| c.to < hi && lo < c.to + c.len) {
+            println!(
+                "    title copy ({}) ran at seq {} {}: {:#x} <- {:#x} + {:#x} bytes (recorded at seq {})",
+                c.kind, c.seq, c.frame, c.to, c.from, c.len, c.recorded
+            );
         }
         // The capture's own evidence: GPU writes merged back over the range.
         let m: Vec<_> = cap
@@ -988,11 +1068,15 @@ fn steps(cap: &Capsule, flows: &HashMap<String, Result<Flow, String>>) -> Vec<St
         }
         out.push(st);
     }
-    for (seq, frame, to, from, len) in &cap.copies {
+    for c in &cap.copies {
+        let (to, from, len) = (&c.to, &c.from, &c.len);
         out.push(Step {
-            seq: *seq,
-            frame: frame.clone(),
-            label: format!("title copy {len:#x} bytes"),
+            seq: c.seq,
+            frame: c.frame.clone(),
+            label: format!(
+                "title copy ({}, recorded at seq {}) {len:#x} bytes",
+                c.kind, c.recorded
+            ),
             reads: vec![Written {
                 lo: *from,
                 hi: from + len,
@@ -1085,6 +1169,11 @@ pub(crate) fn graph(
         if verbose {
             for o in &st.open {
                 line(format!("open   {o}"));
+            }
+        }
+        for t in cap.submit_tables.get(&st.seq).into_iter().flatten() {
+            if t.contains("DIFFERS") {
+                line(format!("TABLE CHANGED BY SUBMIT: {t}"));
             }
         }
         if show {
