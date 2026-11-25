@@ -925,3 +925,129 @@ fn one_console_wave_allocating_through_lds_runs_on_a_32_lane_host() {
 fn one_console_wave_allocating_through_lds_runs_paired() {
     run_lds_allocation(&lds_allocation_shader(true));
 }
+
+/// `VICTORY_PROBE=<dir>`: translates every `*.compute.cdxil` there as on a 32-lane host and
+/// prints the outcome (drops lane census; no GPU).
+#[test]
+#[ignore]
+fn probe_refused_compute() {
+    let Some(dir) = std::env::var_os("VICTORY_PROBE") else { return };
+    super::lower::TEST_HOST_WAVE.set(Some(32));
+    let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths.iter().filter(|p| p.to_string_lossy().ends_with(".cdxil")) {
+        let bytes = std::fs::read(path).unwrap();
+        let r = super::translate(&bytes);
+        let name = path.file_name().unwrap().to_string_lossy();
+        match r {
+            Ok(s) => eprintln!("PROBE {name}: ok, {} bytes", s.dxil.len()),
+            Err(e) => eprintln!("PROBE {name}: {e}"),
+        }
+    }
+}
+
+/// Paired form ([`super::paired`]) of a console wave64 program, validated; `None` when the
+/// form refuses it.
+fn paired_shader(native: &NativeProgram) -> HostShader {
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = super::paired(&c, native, &p);
+    lower::TEST_HOST_WAVE.set(was);
+    let (shader, wave) = shader.expect("paired translation");
+    assert_eq!(wave, Some(32), "the paired form's wave");
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = shader.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+    shader
+}
+
+/// Runs `shader` (one group) on the card with root constants `s0`, `s1`, gives `n` dwords
+/// of the UAV; None without a device that takes it.
+fn paired_run(shader: &HostShader, constants: [u32; 2], n: u32) -> Option<Vec<u32>> {
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return None;
+    };
+    let (root, pso) = match host.compute_pipeline(shader) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("the hardware device does not take this program: {e}; not run");
+            return None;
+        }
+    };
+    let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+    for u in &shader.user_data {
+        if let (RootType::Constants, 0, d @ 0..=1) = (u.root, u.slot, u.dword) {
+            ud[u.index as usize] = constants[d as usize];
+        }
+    }
+    let out = host
+        .dispatch(
+            &root,
+            &pso,
+            &Dispatch {
+                roots: vec![(0, Root::Constants(ud))],
+                views: &[View::RawUav(n)],
+                samplers: &[],
+                groups: [1, 1, 1],
+            },
+        )
+        .unwrap_or_else(|e| panic!("dispatch failed: {e}"));
+    Some(out[0].clone())
+}
+
+/// Paired: the whole-wave OR section inside a lane branch (both skips), one host wave of 32.
+#[test]
+fn paired_a_wave_or_section_is_of_both_halves() {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for skip in [0xBF88_0000u32, 0xBF84_0000] {
+        let shader = paired_shader(&program(skip));
+        for (below, expected) in [(64u32, u32::MAX), (40, 0x000F_FFFF), (33, 0x0001_FFFF), (10, 0x1F), (1, 1)] {
+            let Some(out) = paired_run(&shader, [below, 0], 1) else { return };
+            assert_eq!(out[0], expected, "skip {skip:#x}: {below} threads in the branch");
+        }
+    }
+    eprintln!("ran paired on the card: wave OR of both halves");
+}
+
+/// Paired: a mask read as a number (`s_bcnt1_i32_b64` of a compare), `v_readlane` of a lane
+/// in the upper half, `v_mbcnt_lo/hi` of all ones (the console lane), and a quad-permute DPP.
+/// Dword t: lane t's mbcnt; 64: the count of lanes below s0; 65: lane 45's v0; 66 + t: v0 of
+/// lane t ^ 1 (quad_perm [1,0,3,2]).
+fn paired_lanes_program() -> NativeProgram {
+    let words = vec![
+        0x7D88_0000, // v_cmp_gt_u32 vcc, s0, v0
+        0xBE82_106A, // s_bcnt1_i32_b64 s2, vcc
+        0xD760_0003, 0x0001_5B00, // v_readlane_b32 s3, v0, 45
+        0xD765_0002, 0x0001_00C1, // v_mbcnt_lo_u32_b32 v2, -1, 0
+        0xD766_0002, 0x0002_04C1, // v_mbcnt_hi_u32_b32 v2, -1, v2
+        0x1A << 25 | 4 << 17 | 0x82, // v_lshlrev_b32 v4, 2, v0
+        0x38 << 26 | 0x1C << 18 | 1 << 12, 0x80 << 24 | 2 << 16 | 2 << 8 | 4, // buffer_store_dword v2, v4 offen
+        0x7E0A_0202, // v_mov_b32 v5, s2
+        0x7E0C_0203, // v_mov_b32 v6, s3
+        0x38 << 26 | 0x1C << 18 | 256, 0x80 << 24 | 2 << 16 | 5 << 8, // store v5 at dword 64
+        0x38 << 26 | 0x1C << 18 | 260, 0x80 << 24 | 2 << 16 | 6 << 8, // store v6 at dword 65
+        // v_mov_b32_dpp v7, v0 quad_perm:[1,0,3,2] row_mask:0xf bank_mask:0xf
+        0x7E0E_02FA, 0xFF00_B100,
+        0x38 << 26 | 0x1C << 18 | 1 << 12 | 264, 0x80 << 24 | 2 << 16 | 7 << 8 | 4, // store v7 at 66 + t
+    ];
+    native(&words)
+}
+
+#[test]
+fn paired_mask_numbers_lane_reads_mbcnt_and_dpp_are_the_consoles() {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let shader = paired_shader(&paired_lanes_program());
+    for below in [64u32, 45, 33, 32, 31, 7, 0] {
+        let Some(out) = paired_run(&shader, [below, 0], 130) else { return };
+        for t in 0..64 {
+            assert_eq!(out[t], t as u32, "mbcnt of lane {t}");
+            assert_eq!(out[66 + t], (t ^ 1) as u32, "dpp quad_perm of lane {t}");
+        }
+        assert_eq!(out[64], below, "bcnt of the lanes below {below}");
+        assert_eq!(out[65], 45, "readlane 45");
+    }
+    eprintln!("ran paired on the card: ballots, readlane, mbcnt, dpp as the console's");
+}
