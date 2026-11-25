@@ -1216,6 +1216,16 @@ impl<'a> Tracer<'a> {
             matches!(*w, Term::Value(v)
                 if self.def(v).is_some_and(|i| i.name().starts_with("s_load_")))
         };
+        if std::env::var_os("VICTORY_DESC_WHY").is_some() {
+            let show: Vec<String> = words
+                .iter()
+                .map(|w| match *w {
+                    Term::Const(c) => format!("{c:#x}"),
+                    Term::Value(v) => format!("{v:?}={:?}", self.def(v).map(|i| i.name())),
+                })
+                .collect();
+            eprintln!("DESC-WHY {show:?}");
+        }
         Err(if words.iter().any(loaded) {
             "a descriptor changed after loading"
         } else {

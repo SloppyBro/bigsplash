@@ -5285,7 +5285,7 @@ impl<'a> Lower<'a> {
             Some(Operand::Vector { reg, .. }) => Some(*reg),
             _ => None,
         };
-        if self.paired && (name == "ds_swizzle_b32" || name.contains("permute")) {
+        if self.paired && name.contains("permute") {
             return Err("a cross-lane operation in paired waves (ds)");
         }
         if name == "ds_swizzle_b32" {
@@ -5320,6 +5320,13 @@ impl<'a> Lower<'a> {
                 let t = self.s.m.bin(c, Bin::And, lane, and);
                 let t = self.s.m.bin(c, Bin::Or, t, or);
                 self.s.m.bin(c, Bin::Xor, t, xor)
+            };
+            // Paired: a swizzle stays in its group of 32, this half: host lane `src & 31`.
+            let src = if self.paired {
+                let k31 = k(self, 31);
+                self.s.m.bin(c, Bin::And, src, k31)
+            } else {
+                src
             };
             let r = if mesh_quad {
                 self.quad_pick(x, src)

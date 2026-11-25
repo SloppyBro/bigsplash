@@ -720,7 +720,13 @@ fn paired(
         wide.extend(more);
     };
     let io = io::raise(p, native)?;
-    let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
+    // Descriptors follow the console's lane paths, not the widened host branches: with the
+    // wide structure a descriptor loaded behind a lane branch traced back to EXEC masks
+    // (2da4beb3). The wide one only where the normal one cannot.
+    let res = match structure::structure(p).ok().and_then(|n| resource::track(p, &native.layout, native.stage, Some(&n)).ok()) {
+        Some(res) => res,
+        None => resource::track(p, &native.layout, native.stage, Some(&st))?,
+    };
     lower::with_paired(|| emit_program(c, native, p, &st, &io, &res))
 }
 
