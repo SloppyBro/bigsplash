@@ -736,3 +736,192 @@ fn the_lanes_past_a_count_of_threads_do_not_run() {
         }
     }
 }
+
+/// The shape of the title's culling program (one console wave of 64 threads, no
+/// `s_barrier`): lane 0 zeroes an LDS counter, the lanes below s0 take slots with
+/// `ds_add_rtn_u32` and store `t + 1` at dword `1 + slot`, then lane 0 reads the counter back
+/// and stores it at dword 0. On the console the 64 lanes are one wave, so the LDS accesses
+/// keep program order with no barrier; on a host of 32-lane waves the two halves are two
+/// waves that must still see lane 0's zero before their adds and every add before lane 0's
+/// read. Synthetic words, written from the ISA.
+fn lds_allocation_program() -> NativeProgram {
+    const S_WAITCNT_LGKM0: u32 = 0xBF8C_C07F;
+    const SAVE: u32 = 0xBE8C_246A; // s_and_saveexec_b64 s[12:13], vcc
+    const RESTORE: u32 = 0xBEFE_040C; // s_mov_b64 exec, s[12:13]
+    const LANE0: u32 = 0x7D84_0080; // v_cmp_eq_u32 vcc, 0, v0
+    const EXECZ: u32 = 0xBF88_0000; // s_cbranch_execz, + dwords to skip
+    let ds = |op: u32, vdst: u32, addr: u32, data0: u32| [0x36 << 26 | op << 18, vdst << 24 | data0 << 8 | addr];
+    // `if (lanes) { body }` as the console compiler writes it: save and mask EXEC, skip
+    // the body when no lane is left, restore.
+    let region = |words: &mut Vec<u32>, cmp: u32, body: &[u32]| {
+        words.extend([cmp, SAVE, EXECZ | body.len() as u32]);
+        words.extend_from_slice(body);
+        words.push(RESTORE);
+    };
+    let mut words = vec![0x7E0A_0280]; // v_mov_b32 v5, 0
+    // lane 0: LDS[0] = 0
+    let mut body = ds(0x0D, 0, 5, 5).to_vec(); // ds_write_b32 v5, v5
+    body.push(S_WAITCNT_LGKM0);
+    region(&mut words, LANE0, &body);
+    // A loop over the items in blocks of 64 (s20 = the block's first item), as the culling
+    // program walks its instances: the lanes whose item i = s20 + t is below s0 take a slot
+    // (slot = LDS[0]++) and store i + 1 at dword 1 + slot.
+    words.push(0xBE94_0380); // s_mov_b32 s20, 0
+    let top = words.len();
+    let mut body = vec![0x7E0C_0281]; // v_mov_b32 v6, 1
+    body.extend(ds(0x20, 7, 5, 6)); // ds_add_rtn_u32 v7, v5, v6
+    body.extend([
+        S_WAITCNT_LGKM0,
+        0x25 << 25 | 8 << 17 | 1 << 9 | 0x81, // v_add_nc_u32 v8, 1, v1
+        0x1A << 25 | 9 << 17 | 7 << 9 | 0x82, // v_lshlrev_b32 v9, 2, v7
+        // buffer_store_dword v8, v9, s[8:11], 0 offen offset:4
+        0x38 << 26 | 0x1C << 18 | 1 << 12 | 4,
+        0x80 << 24 | 2 << 16 | 8 << 8 | 9,
+    ]);
+    words.extend([
+        0x25 << 25 | 1 << 17 | 20, // v_add_nc_u32 v1, s20, v0
+        0xBE96_047E,               // s_mov_b64 s[22:23], exec
+        0x7DA8_0200,               // v_cmpx_gt_u32 s0, v1
+        EXECZ | body.len() as u32,
+    ]);
+    words.extend_from_slice(&body);
+    words.extend([
+        0xBEFE_0416, // s_mov_b64 exec, s[22:23]
+        0x8014_C014, // s_add_u32 s20, s20, 64
+        0xBF0A_0014, // s_cmp_lt_u32 s20, s0
+    ]);
+    let back = -((words.len() + 1 - top) as i32);
+    words.push(0xBF85_0000 | (back as u32 & 0xFFFF)); // s_cbranch_scc1 to the top
+    // lane 0: the count, read and reset in one region (as the culling program's lane 0
+    // reads its totals and zeroes them for the next pass); dword 0 = the count
+    let mut body = ds(0x36, 10, 5, 0).to_vec(); // ds_read_b32 v10, v5
+    body.push(S_WAITCNT_LGKM0);
+    body.extend(ds(0x0D, 0, 5, 5)); // ds_write_b32 v5, v5
+    body.extend([
+        S_WAITCNT_LGKM0,
+        0x38 << 26 | 0x1C << 18,
+        0x80 << 24 | 2 << 16 | 10 << 8, // buffer_store_dword v10, off, s[8:11], 0
+    ]);
+    region(&mut words, LANE0, &body);
+    let mut native = native_of(&words, true, 64);
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.rsrc2 |= 1 << 15; // 512 bytes of LDS
+    }
+    native
+}
+
+/// The console's result of [`lds_allocation_program`] for `below` = s0: the count, then
+/// the numbers 1..=n in some order (the order of the slots is the hardware's), then zeros.
+fn lds_allocation_reference(below: u32, got: &[u32]) -> Result<(), String> {
+    let n = below.min(128) as usize;
+    if got[0] != n as u32 {
+        return Err(format!("count {} (want {n})", got[0]));
+    }
+    let mut taken: Vec<u32> = got[1..=n].to_vec();
+    taken.sort_unstable();
+    if taken != (1..=n as u32).collect::<Vec<_>>() {
+        return Err(format!("slots {:?}", &got[1..=n]));
+    }
+    if let Some(i) = got[n + 1..129].iter().position(|&w| w != 0) {
+        return Err(format!("dword {} written: {:#x}", n + 1 + i, got[n + 1 + i]));
+    }
+    Ok(())
+}
+
+/// [`lds_allocation_program`] through the whole translation for a 32-lane host (`paired`:
+/// straight to the paired form, [`super::paired`]), validated.
+fn lds_allocation_shader(paired: bool) -> HostShader {
+    let native = lds_allocation_program();
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let st = structure::structure(&p).expect("structure");
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+    let io = io::raise(&p, &native).expect("io::raise");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = if paired {
+        super::paired(&c, &native, &p).map(|(s, wave)| {
+            assert_eq!(wave, Some(32), "the paired form's wave");
+            s
+        })
+    } else {
+        super::emit(&c, &native, &p, &st, &io, &res)
+    };
+    lower::TEST_HOST_WAVE.set(was);
+    let shader = shader.expect("translation");
+    if let Some(path) = std::env::var_os("ZZ_DXIL") {
+        let _ = std::fs::write(path, &shader.dxil);
+    }
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = shader.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+    shader
+}
+
+/// Runs [`lds_allocation_program`]'s translation on WARP and, with `VICTORY_TEST_CARD=1`, on
+/// the hardware device (lanes share the card with game runs: a test on it is started under
+/// the run slot's lock), each `s0` twenty times, against the console's result.
+fn run_lds_allocation(shader: &HostShader) {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut devices = vec![("WARP", true)];
+    if std::env::var_os("VICTORY_TEST_CARD").is_some_and(|v| v == "1") {
+        devices.push(("hardware", false));
+    }
+    let mut ran = Vec::new();
+    for (name, warp) in devices {
+        let host = match Host::new(warp) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("{name}: no device ({e}); not run");
+                continue;
+            }
+        };
+        let (root, pso) = match host.compute_pipeline(shader) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{name}: refuses the translation ({e})");
+                continue;
+            }
+        };
+        // (every group writes the same dwords, so one group a dispatch, repeated)
+        for below in [128u32, 100, 64, 40, 33, 32, 31, 5, 1, 0].repeat(20) {
+            let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+            for u in &shader.user_data {
+                if let (RootType::Constants, 0, 0) = (u.root, u.slot, u.dword) {
+                    ud[u.index as usize] = below;
+                }
+            }
+            let out = host
+                .dispatch(
+                    &root,
+                    &pso,
+                    &Dispatch {
+                        roots: vec![(0, Root::Constants(ud))],
+                        views: &[View::RawUav(129)],
+                        samplers: &[],
+                        groups: [1, 1, 1],
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{name}: dispatch failed: {e}"));
+            if let Err(e) = lds_allocation_reference(below, &out[0]) {
+                panic!("{name}: s0 = {below}: {e}");
+            }
+        }
+        ran.push(name);
+    }
+    assert!(!ran.is_empty(), "no device took the translation");
+    eprintln!("ran on {ran:?}: counts and slots as the console's");
+}
+
+/// [`lds_allocation_program`] as the translator picks its form for a 32-lane host.
+#[test]
+fn one_console_wave_allocating_through_lds_runs_on_a_32_lane_host() {
+    run_lds_allocation(&lds_allocation_shader(false));
+}
+
+/// [`lds_allocation_program`] in the paired form: one host wave of 32 for the console wave,
+/// `WaveSize(32)` (which WARP, of 4 lanes, refuses: hardware only).
+#[test]
+fn one_console_wave_allocating_through_lds_runs_paired() {
+    run_lds_allocation(&lds_allocation_shader(true));
+}

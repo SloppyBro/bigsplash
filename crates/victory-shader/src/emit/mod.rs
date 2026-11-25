@@ -640,6 +640,14 @@ pub fn emit(
                 }
             }
         }
+        // Last: the whole console wave in one host wave of 32, two lanes an invocation.
+        if paired_on() {
+            let again = paired(c, native, p);
+            report("paired lanes", &again);
+            if done(&again) {
+                return again.map(|(shader, _)| shader);
+            }
+        }
     }
     // SCC of a mask operation joined with a scalar test behind a per-lane skip (the 32-lane
     // trace programs): right once the wave takes that skip together ([`widen`]; the
@@ -683,6 +691,37 @@ pub fn emit(
     let io = io::raise(&p, native)?;
     let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
     emit_program(c, native, &p, &st, &io, &res).and_then(supported)
+}
+
+/// `VICTORY_WAVE_PAIRED=0`: no paired form ([`paired`]).
+fn paired_on() -> bool {
+    std::env::var_os("VICTORY_WAVE_PAIRED").is_none_or(|v| v != "0")
+}
+
+/// `p` (a console wave64 compute program on a host of 32-lane waves) lowered paired
+/// ([`lower::with_paired`]): every per-lane branch taken by the wave together, one host wave
+/// of 32 per console wave, each invocation two console lanes.
+fn paired(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+) -> Result<(HostShader, Option<u32>), ShaderError> {
+    // Every branch on a lane mask wave-wide; widening one can make others lane branches
+    // (a join's mask), so until none is left.
+    let mut wide = std::collections::HashSet::new();
+    let st = loop {
+        let st = structure::structure_wide(p, &wide)?;
+        let more: Vec<usize> = (0..p.blocks.len())
+            .filter(|b| !wide.contains(b) && st.wave_any.get(*b).copied().flatten().is_some())
+            .collect();
+        if more.is_empty() {
+            break st;
+        }
+        wide.extend(more);
+    };
+    let io = io::raise(p, native)?;
+    let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
+    lower::with_paired(|| emit_program(c, native, p, &st, &io, &res))
 }
 
 /// `p` (a console wave64 compute program on a host of 32-lane waves) with the per-lane
