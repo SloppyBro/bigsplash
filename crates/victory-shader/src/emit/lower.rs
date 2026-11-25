@@ -379,6 +379,9 @@ struct Lower<'a> {
     cur_ir: usize,
     /// Whole-wave sections by block and start index.
     sections: HashMap<usize, HashMap<usize, super::wave::Section>>,
+    /// Paired: the lower half's first lane read (value, whether it has a lane in EXEC),
+    /// for the upper half's `v_readfirstlane` to finish.
+    paired_first: Option<(V, V)>,
     /// Values written in a section that code outside it reads.
     section_out: HashSet<Value>,
     /// The program's constant table (the code from the first byte read
@@ -1793,6 +1796,7 @@ impl<'a> Lower<'a> {
                 .collect(),
             cur_ir: 0,
             sections: HashMap::new(),
+            paired_first: None,
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
@@ -2039,6 +2043,24 @@ impl<'a> Lower<'a> {
     fn section_inst(&mut self, b: usize, i: usize, start: usize) {
         const UNKNOWN: Why = "a whole-wave section step the simulation does not follow";
         let inst = &self.x.p.blocks[b].insts[i];
+        if self.paired {
+            for &(_, w) in &inst.writes {
+                let [v0, v1] = if self.section_out.contains(&w) {
+                    let shape = self.sections[&b][&start].shapes.get(&w).copied();
+                    match shape.ok_or(UNKNOWN).and_then(|sh| self.paired_shape(sh)) {
+                        Ok((a, z)) => [Val::I32(a), Val::I32(z)],
+                        Err(why) => [Val::Missing(why), Val::Missing(why)],
+                    }
+                } else {
+                    [Val::Missing(UNKNOWN), Val::Missing(UNKNOWN)]
+                };
+                self.vals.insert(w, v0);
+                self.swap_half();
+                self.vals.insert(w, v1);
+                self.swap_half();
+            }
+            return;
+        }
         for &(_, w) in &inst.writes {
             let val = if self.section_out.contains(&w) {
                 let shape = self.sections[&b][&start].shapes.get(&w).copied();
@@ -2063,7 +2085,7 @@ impl<'a> Lower<'a> {
     /// ([`super::own_bits`]); where two host waves cannot exchange their halves' ORs it is
     /// this host wave's.
     fn shape(&mut self, shape: super::wave::Shape, own: bool) -> Result<V, Why> {
-        self.unpaired("a cross-lane operation in paired waves")?;
+        self.unpaired("a cross-lane operation in paired waves (shape)")?;
         use super::wave::{Op, Shape};
         let (op, src, mask, ident, prefix) = match shape {
             Shape::K(k) => return Ok(self.s.m.i32(k)),
@@ -2237,6 +2259,132 @@ impl<'a> Lower<'a> {
         Ok(if float { self.as_int(r) } else { r })
     }
 
+    /// Paired ([`with_paired`]): a value a whole-wave section leaves, for each half. The
+    /// host wave never diverges in paired form, so every host lane runs and holds console
+    /// lanes n and n + 32: a reduction combines the two halves in each lane, then over the
+    /// host wave; a prefix adds the lower half's total to the upper half's.
+    fn paired_shape(&mut self, shape: super::wave::Shape) -> Result<(V, V), Why> {
+        use super::wave::{Op, Shape};
+        let masked = |l: &mut Self, src: Value, mask: Value, ident: u32| -> Result<V, Why> {
+            let c = l.cur;
+            let &m = l.x.st.masks.get(&mask).ok_or("a wave reduction's untracked mask")?;
+            let on = l.boolean(m, c)?;
+            let x = l.i32_of(src)?;
+            let id = l.s.m.i32(ident);
+            Ok(l.s.m.select(c, on, x, id))
+        };
+        let per_half = |l: &mut Self, f: &dyn Fn(&mut Self) -> Result<V, Why>| -> Result<(V, V), Why> {
+            let a = f(l)?;
+            l.swap_half();
+            let z = f(l);
+            l.swap_half();
+            Ok((a, z?))
+        };
+        let (op, src, mask, ident, prefix) = match shape {
+            Shape::K(k) => {
+                let v = self.s.m.i32(k);
+                return Ok((v, v));
+            }
+            Shape::Value(v) => return per_half(self, &|l: &mut Self| l.i32_of(v)),
+            Shape::Masked(src, mask, ident) => {
+                return per_half(self, &|l: &mut Self| masked(l, src, mask, ident));
+            }
+            Shape::Active(op, src, mask, ident) => (op, src, mask, ident, None),
+            Shape::Prefix(op, src, mask, ident, inclusive) => (op, src, mask, ident, Some(inclusive)),
+            Shape::ActiveF64(lo, hi, mask, high) => {
+                // each lane's two console lanes' doubles added, then summed over the host wave
+                let (l0, l1) = per_half(self, &|l: &mut Self| masked(l, lo, mask, 0))?;
+                let (h0, h1) = per_half(self, &|l: &mut Self| masked(l, hi, mask, 0))?;
+                self.s.flags |= flags::WAVE_OPS | flags::DOUBLES;
+                let c = self.cur;
+                let f64t = self.s.m.double();
+                let i32t = self.s.t.i32;
+                let split_ty = self.s.m.named_struct("dx.types.splitdouble", vec![i32t, i32t]);
+                let d0 = self.s.op(c, "makeDouble.f64", Attr::ReadNone, f64t, 101, &[l0, h0]);
+                let d1 = self.s.op(c, "makeDouble.f64", Attr::ReadNone, f64t, 101, &[l1, h1]);
+                let both = self.s.m.bin(c, Bin::Add, d0, d1);
+                let (k0, k0b) = (self.s.m.i8(0), self.s.m.i8(0));
+                let sum = self.s.op(c, "waveActiveOp.f64", Attr::NoUnwind, f64t, 119, &[both, k0, k0b]);
+                let split = self.s.op(c, "splitDouble.f64", Attr::ReadNone, split_ty, 102, &[sum]);
+                let r = self.s.m.extract(c, split, u32::from(high));
+                return Ok((r, r));
+            }
+        };
+        if op == Op::AddH {
+            return Err("a 16-bit float wave sum in paired waves");
+        }
+        let (x0, x1) = per_half(self, &|l: &mut Self| masked(l, src, mask, ident))?;
+        self.s.flags |= flags::WAVE_OPS;
+        let float = matches!(op, Op::AddF | Op::MinF | Op::MaxF);
+        let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
+        let ty = if float { f32t } else { i32t };
+        let sfx = if float { "f32" } else { "i32" };
+        let (a0, a1) = if float { (self.as_float(x0), self.as_float(x1)) } else { (x0, x1) };
+        let c = self.cur;
+        let (code, unsigned) = match op {
+            Op::AddU => (0, 1),
+            Op::AddF => (0, 0),
+            Op::MinU => (2, 1),
+            Op::MaxU => (3, 1),
+            Op::MinI | Op::MinF => (2, 0),
+            _ => (3, 0),
+        };
+        let out = |l: &mut Self, r: V| if float { l.as_int(r) } else { r };
+        match prefix {
+            Some(inclusive) => {
+                if !matches!(op, Op::AddU | Op::AddF) {
+                    return Err("a wave prefix of an operation other than a sum");
+                }
+                let (k0, k1) = (self.s.m.i8(0), self.s.m.i8(1));
+                let ku = self.s.m.i8(u8::from(!float));
+                let mut p0 = self.s.op(c, &format!("wavePrefixOp.{sfx}"), Attr::NoUnwind, ty, 121, &[a0, k0, k1]);
+                let mut p1 = self.s.op(c, &format!("wavePrefixOp.{sfx}"), Attr::NoUnwind, ty, 121, &[a1, k0, k1]);
+                let total0 = self.s.op(c, &format!("waveActiveOp.{sfx}"), Attr::NoUnwind, ty, 119, &[a0, k0, ku]);
+                if inclusive {
+                    p0 = self.s.m.bin(c, Bin::Add, p0, a0);
+                    p1 = self.s.m.bin(c, Bin::Add, p1, a1);
+                }
+                p1 = self.s.m.bin(c, Bin::Add, p1, total0);
+                Ok((out(self, p0), out(self, p1)))
+            }
+            None => {
+                let both = match op {
+                    Op::AddU | Op::AddF => self.s.m.bin(c, Bin::Add, a0, a1),
+                    Op::Or => self.s.m.bin(c, Bin::Or, a0, a1),
+                    Op::And => self.s.m.bin(c, Bin::And, a0, a1),
+                    Op::Xor => self.s.m.bin(c, Bin::Xor, a0, a1),
+                    _ => {
+                        let code = match op {
+                            Op::MaxF => 35,
+                            Op::MinF => 36,
+                            Op::MinU => 40,
+                            Op::MaxU => 39,
+                            Op::MinI => 38,
+                            _ => 37,
+                        };
+                        self.s.op(c, &format!("binary.{sfx}"), Attr::ReadNone, ty, code, &[a0, a1])
+                    }
+                };
+                let r = match op {
+                    Op::Or | Op::And | Op::Xor => {
+                        let k = self.s.m.i8(match op {
+                            Op::And => 0,
+                            Op::Or => 1,
+                            _ => 2,
+                        });
+                        self.s.op(c, "waveActiveBit.i32", Attr::NoUnwind, i32t, 120, &[both, k])
+                    }
+                    _ => {
+                        let (k, u) = (self.s.m.i8(code), self.s.m.i8(unsigned));
+                        self.s.op(c, &format!("waveActiveOp.{sfx}"), Attr::NoUnwind, ty, 119, &[both, k, u])
+                    }
+                };
+                let r = out(self, r);
+                Ok((r, r))
+            }
+        }
+    }
+
     /// `WaveActiveSum` of 64-bit floats (`f64(lo, hi)` in active lanes, `+0.0` elsewhere),
     /// returning the low (`!high`) or high (`high`) 32-bit word.
     fn active_f64_sum(
@@ -2336,7 +2484,7 @@ impl<'a> Lower<'a> {
     /// group that does not fill its waves, and for each half-wave on its own (half a sum is
     /// no sum).
     fn half_sum(&mut self, x: V) -> Result<V, Why> {
-        self.unpaired("a cross-lane operation in paired waves")?;
+        self.unpaired("a cross-lane operation in paired waves (half_sum)")?;
         const WHERE: Why = "a wave sum of 16-bit floats where not every lane runs";
         let threads = self.s.threads.ok_or("a wave sum of 16-bit floats outside compute")?;
         if threads.iter().product::<u32>() % 64 != 0 {
@@ -2470,9 +2618,6 @@ impl<'a> Lower<'a> {
         }
         self.cur = self.s.entry;
         self.find_sections();
-        if self.paired && !self.sections.is_empty() {
-            return Err(unsupported(0, "a whole-wave section in paired waves"));
-        }
         self.inputs()?;
         if self.paired {
             self.swap_half();
@@ -3620,12 +3765,45 @@ impl<'a> Lower<'a> {
     /// A dword of a lane mask as a number: the ballot of the lanes' bits,
     /// taken in the block that writes the mask (see [`MaskData`]).
     fn mask_dword(&mut self, v: Value) -> Result<V, Why> {
-        self.unpaired("a cross-lane operation in paired waves")?;
         let (lo, high) = match self.x.st.highs.get(&v) {
             Some(&lo) => (lo, true),
             None => (v, false),
         };
         let &m = self.x.st.masks.get(&lo).ok_or(LANE_MASK)?;
+        if self.paired {
+            // Paired: the host wave never diverges and holds console lanes n (this lower
+            // half) and n + 32: the low dword is the ballot of the lower half's bits, the
+            // high dword the upper half's.
+            if let Some(&(x, y)) = self.ballots.get(&lo) {
+                return Ok(if high { y } else { x });
+            }
+            let at = match self.def_block.get(&lo) {
+                None => self.s.entry,
+                Some(&b) if b == self.cur_ir => self.cur,
+                Some(&b) => self.tail[b].ok_or("a lane mask written after its use")?,
+            };
+            if !self.balloting.insert(lo) {
+                return Err("a lane mask whose lanes depend on its own value");
+            }
+            let i32t = self.s.t.i32;
+            let four = self.s.m.named_struct("dx.types.fouri32", vec![i32t; 4]);
+            let ballot = |l: &mut Self| -> Result<V, Why> {
+                let bit = l.boolean(m, at)?;
+                let r = l.s.op(at, "waveActiveBallot", Attr::NoUnwind, four, 116, &[bit]);
+                Ok(l.s.m.extract(at, r, 0))
+            };
+            let mine = ballot(self);
+            self.swap_half();
+            let other = ballot(self);
+            self.swap_half();
+            self.balloting.remove(&lo);
+            let (mine, other) = (mine?, other?);
+            self.s.flags |= flags::WAVE_OPS;
+            let xy = if self.half == 0 { (mine, other) } else { (other, mine) };
+            self.ballots.insert(lo, xy);
+            self.other.as_mut().expect("paired").ballots.insert(lo, xy);
+            return Ok(if high { xy.1 } else { xy.0 });
+        }
         // A mask that holds lanes outside EXEC where it is written (the complement of one,
         // say) is the ballot of the lanes that are there: all of them, where two exchanging
         // host waves know every lane runs that block.
@@ -4350,8 +4528,24 @@ impl<'a> Lower<'a> {
     /// the console's waves the host wave's answer is the console's; two host waves of 32
     /// exchange theirs, which needs every lane there.
     fn scc_some(&mut self, scc: Value) -> Result<V, Why> {
-        self.unpaired("a cross-lane operation in paired waves")?;
         let &m = self.x.st.scc_some.get(&scc).ok_or(LANE_MASK)?;
+        if self.paired {
+            // some lane of either half (the host wave never diverges)
+            let made = self.def_block.get(&scc).copied();
+            let at = match made {
+                None => self.s.entry,
+                Some(b) if b == self.cur_ir => self.cur,
+                Some(b) => self.tail[b].ok_or("a lane mask written after its use")?,
+            };
+            let mine = self.boolean(m, at)?;
+            self.swap_half();
+            let theirs = self.boolean(m, at);
+            self.swap_half();
+            let either = self.s.m.bin(at, Bin::Or, mine, theirs?);
+            self.s.flags |= flags::WAVE_OPS;
+            let i1t = self.s.t.i1;
+            return Ok(self.s.op(at, "waveAnyTrue", Attr::NoUnwind, i1t, 113, &[either]));
+        }
         // (not for a console wave cut into host waves that do not exchange)
         if !self.console_lanes || self.local || self.exchange.is_none() && self.halves.is_some() {
             return Err(LANE_MASK);
@@ -5092,7 +5286,7 @@ impl<'a> Lower<'a> {
             _ => None,
         };
         if self.paired && (name == "ds_swizzle_b32" || name.contains("permute")) {
-            return Err("a cross-lane operation in paired waves");
+            return Err("a cross-lane operation in paired waves (ds)");
         }
         if name == "ds_swizzle_b32" {
             // Bit 15 set: each lane of a quad picks a lane of it; else lanes
@@ -5507,6 +5701,17 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         self.both_halves(|l| l.inst_one(b, i))?;
+        if matches!(inst.name(), "v_readfirstlane_b32" | "v_readlane_b32") {
+            // the upper half finished the read: its value is the lower half's too
+            let o = self.other.as_ref().expect("paired");
+            let copied: Vec<(Value, Option<Val>)> =
+                inst.writes.iter().map(|&(_, v)| (v, o.vals.get(&v).copied())).collect();
+            for (v, val) in copied {
+                if let Some(val) = val {
+                    self.vals.insert(v, val);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -7943,15 +8148,12 @@ impl<'a> Lower<'a> {
         };
         let name = inst.name();
         if self.paired
-            && (v.dpp.is_some()
-                || name.starts_with("v_readfirstlane")
-                || name.starts_with("v_readlane")
-                || name.starts_with("v_writelane")
-                || name.starts_with("v_mbcnt")
+            && (name.starts_with("v_writelane")
                 || name.starts_with("v_permlane")
                 || self.x.res.waterfall.compares.contains(&(b, i)))
         {
-            return Err("a cross-lane operation in paired waves");
+            if std::env::var_os("VICTORY_WAVE_WHY").is_some() { eprintln!("PAIRED-XLANE {name} dpp={}", v.dpp.is_some()); }
+            return Err("a cross-lane operation in paired waves (valu)");
         }
         if let Some(&source) = self.x.res.restored_lanes.get(&(b, i)) {
             // This lane was overwritten by a uniform scalar. The previous
@@ -8096,6 +8298,14 @@ impl<'a> Lower<'a> {
                 let masks = (row_mask != 0xF || bank_mask != 0xF).then_some((row_mask, bank_mask));
                 (src, inside, masks, bound_ctrl)
             }
+        };
+        // Paired: `lane` is the console lane; every pattern stays in its row of 16, so the
+        // source is in this half, at host lane `src & 31`.
+        let src = if self.paired {
+            let k31 = k(self, 31);
+            self.s.m.bin(c, Bin::And, src, k31)
+        } else {
+            src
         };
         let mut r = if mesh_quad {
             self.quad_pick(x, src)
@@ -8963,6 +9173,26 @@ impl<'a> Lower<'a> {
                 };
                 int(self, r)
             }
+            "v_readlane_b32" if self.paired => {
+                // Paired: console lane L is host lane L & 31 of the lower (L < 32) or upper
+                // half; the upper half picks, and `inst` copies its result to the lower.
+                let (a, lane) = (s(self, 0)?, s(self, 1)?);
+                self.s.flags |= flags::WAVE_OPS;
+                let c = self.cur;
+                let k31 = self.s.m.i32(31);
+                let here = self.s.m.bin(c, Bin::And, lane, k31);
+                let mine = self.read_lane(a, here);
+                let r = if self.half == 0 {
+                    self.paired_first = Some((mine, mine));
+                    mine
+                } else {
+                    let (r0, _) = self.paired_first.take().ok_or("a paired lane read out of order")?;
+                    let k32 = self.s.m.i32(32);
+                    let low = self.s.m.cmp(c, pred::IULT, lane, k32);
+                    self.s.m.select(c, low, r0, mine)
+                };
+                int(self, r)
+            }
             "v_readlane_b32" => {
                 let (a, lane) = (s(self, 0)?, s(self, 1)?);
                 // A computed lane in a pixel or vertex program is a host lane
@@ -9048,6 +9278,23 @@ impl<'a> Lower<'a> {
                 // the host wave holds the same, so the first lane's is the lane's own.
                 let a = s(self, 0)?;
                 int(self, a)
+            }
+            "v_readfirstlane_b32" if self.paired => {
+                // The console's first lane of EXEC: the lower half's if it has one, else the
+                // upper half's (neither: lane 0). Both halves get the upper's result
+                // (`inst` copies it back to the lower half).
+                let a = s(self, 0)?;
+                let (mine, any) = self.first_lane(a, guard);
+                let r = if self.half == 0 {
+                    self.paired_first = Some((mine, any));
+                    mine
+                } else {
+                    let (m0, a0) = self.paired_first.take().ok_or("a paired first-lane read out of order")?;
+                    let c = self.cur;
+                    let hi = self.s.m.select(c, any, mine, m0);
+                    self.s.m.select(c, a0, m0, hi)
+                };
+                int(self, r)
             }
             "v_readfirstlane_b32" => {
                 let a = s(self, 0)?;
