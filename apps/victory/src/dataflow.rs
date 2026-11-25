@@ -1,0 +1,703 @@
+//! `victory dataflow`: what every shader program reads and writes, from the
+//! translator's own IR (`victory_shader::dataflow`), as an index to query,
+//! and joined with a capsule's dispatch list to name the pass that writes
+//! an address (a dispatch's indirect arguments, say) without running the
+//! title.
+//!
+//! The index is three files in one directory (default: `<cache_dir>/dataflow`):
+//! - `dataflow.tsv`: one line per access: hash, stage, dir (r/w/rw), target
+//!   key (`t<slot>+<dword>`, `view<slot>`, `heap`, `mem`, `lds`, `gds`,
+//!   `scratch`, `code`, `other`), detail (register and kind, or the raw
+//!   address), opcode, code offset, offset expression, bytes per lane;
+//! - `dataflow.jsonl`: one object per program (layout, used ranges, the same
+//!   accesses), for scripts;
+//! - `files.tsv`: hash, file, byte offset and size of the container.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use victory_shader::dataflow::{self, Access, Flow, Target};
+use victory_shader::{Container, RootType};
+
+use crate::json::{Json, quote};
+
+/// The index directory: `--index`, `VICTORY_DATAFLOW`, else `<cache_dir>/dataflow`.
+pub(crate) fn index_dir(given: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(d) = given.or_else(|| std::env::var_os("VICTORY_DATAFLOW").map(PathBuf::from)) {
+        return Ok(d);
+    }
+    Ok(victory_core::Config::load()?.cache_dir.join("dataflow"))
+}
+
+/// One container found on disk.
+struct Found {
+    hash: String,
+    path: PathBuf,
+    offset: usize,
+    bytes: Vec<u8>,
+}
+
+/// Every console container under `paths` (`.cdxil` files, DLLs and other
+/// files with containers inside; translated `.dxil` files are skipped), by
+/// runtime hash (the first 16 hex digits of the container's BLAKE3, as run
+/// logs and capsules name pipelines).
+fn containers(paths: &[PathBuf]) -> Vec<Found> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for root in paths {
+        for entry in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_file() || path.extension().is_some_and(|e| e == "dxil") {
+                continue;
+            }
+            if entry.metadata().map(|m| m.len()).unwrap_or(0) > crate::shader::MAX_FILE {
+                continue;
+            }
+            let Ok(data) = std::fs::read(path) else { continue };
+            for source in crate::shader::sources(&data) {
+                let (offset, bytes) = match &source {
+                    crate::shader::Source::Raw { offset, data } => {
+                        // The container's own size (header dword 6).
+                        let size = data.get(24..28).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+                        if size == 0 || size > data.len() {
+                            continue;
+                        }
+                        (*offset, data[..size].to_vec())
+                    }
+                    crate::shader::Source::Packed(r) => match source.bytes() {
+                        Some(b) => (r.offset, b.into_owned()),
+                        None => continue,
+                    },
+                };
+                if Container::parse(&bytes).is_err() {
+                    continue;
+                }
+                let hash = blake3::hash(&bytes).to_hex()[..16].to_owned();
+                if seen.insert(hash.clone()) {
+                    out.push(Found { hash, path: path.to_owned(), offset, bytes });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn stage_name(f: &Flow) -> &'static str {
+    use victory_shader::HwStage::*;
+    match f.stage {
+        Cs => "compute",
+        Ps => "pixel",
+        Vs => "vertex",
+        Ms => "mesh",
+        _ => "other",
+    }
+}
+
+fn root_name(r: RootType) -> String {
+    match r {
+        RootType::Constants => "constants".into(),
+        RootType::Descriptor => "view".into(),
+        RootType::Table => "table".into(),
+        RootType::ImmediateSampler => "sampler".into(),
+        RootType::ResourceHeap => "heap".into(),
+        RootType::SamplerHeap => "sampler_heap".into(),
+        RootType::Other(n) => format!("other{n}"),
+    }
+}
+
+fn tsv_line(hash: &str, stage: &str, a: &Access) -> String {
+    format!(
+        "{hash}\t{stage}\t{}\t{}\t{}\t{}\t{:#x}\t{}\t{}",
+        a.dir.tag(),
+        a.target.key(),
+        a.target.detail(),
+        a.op,
+        a.at,
+        a.offset,
+        a.bytes
+    )
+}
+
+fn json_program(hash: &str, path: &Path, r: &Result<Flow, String>) -> String {
+    let mut s = format!("{{\"hash\":{},\"file\":{}", quote(hash), quote(&path.display().to_string()));
+    match r {
+        Err(e) => {
+            let _ = write!(s, ",\"error\":{}}}", quote(e));
+        }
+        Ok(f) => {
+            let _ = write!(
+                s,
+                ",\"stage\":\"{}\",\"wave\":{},\"threads\":[{},{},{}],\"lds\":{}",
+                stage_name(f),
+                if f.wave64 { 64 } else { 32 },
+                f.threads[0],
+                f.threads[1],
+                f.threads[2],
+                f.lds_bytes
+            );
+            if let Some(t) = &f.tracking {
+                let _ = write!(s, ",\"tracking\":{}", quote(t));
+            }
+            s.push_str(",\"layout\":[");
+            for (i, p) in f.layout.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{}{{\"slot\":{},\"root\":\"{}\",\"user_data\":{},\"sgprs\":{},\"table_dword\":{},\"register\":{}}}",
+                    if i > 0 { "," } else { "" },
+                    p.slot,
+                    root_name(p.root),
+                    p.user_data,
+                    p.sgprs,
+                    p.table_offset_dwords,
+                    p.base_register
+                );
+            }
+            s.push_str("],\"used\":[");
+            for (i, u) in f.used.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{}{{\"slot\":{},\"kind\":\"{:?}\",\"root\":\"{}\",\"table_dword\":{},\"register\":{},\"stride\":{},\"dwords\":{}}}",
+                    if i > 0 { "," } else { "" },
+                    u.slot,
+                    u.kind,
+                    root_name(u.root),
+                    u.table_offset_dwords,
+                    u.lower_bound,
+                    u.stride,
+                    u.dwords
+                );
+            }
+            s.push_str("],\"accesses\":[");
+            for (i, a) in f.accesses.iter().enumerate() {
+                let _ = write!(
+                    s,
+                    "{}{{\"at\":{},\"op\":\"{}\",\"dir\":\"{}\",\"target\":{},\"detail\":{},\"offset\":{},\"bytes\":{}}}",
+                    if i > 0 { "," } else { "" },
+                    a.at,
+                    a.op,
+                    a.dir.tag(),
+                    quote(&a.target.key()),
+                    quote(&a.target.detail()),
+                    quote(&a.offset.to_string()),
+                    a.bytes
+                );
+            }
+            s.push_str("]}");
+        }
+    }
+    s
+}
+
+/// `victory dataflow index`.
+pub(crate) fn index(paths: Vec<PathBuf>, out: Option<PathBuf>, jobs: Option<usize>) -> Result<()> {
+    let out = index_dir(out)?;
+    if let Err(e) = victory_core::ensure_outside_repo(&out) {
+        bail!("{e}");
+    }
+    std::fs::create_dir_all(&out)?;
+    let paths = crate::default_paths(paths)?;
+    let found = containers(&paths);
+    eprintln!("{} containers", found.len());
+    let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())).max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<(usize, Result<Flow, String>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..jobs)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(f) = found.get(i) else { break };
+                        // A panic in the analysis is one program's failure, not the run's.
+                        let r = std::panic::catch_unwind(|| dataflow::analyze(&f.bytes))
+                            .map_err(|_| "analysis panicked".to_owned())
+                            .and_then(|r| r.map_err(|e| e.to_string()));
+                        mine.push((i, r));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut results = results;
+    results.sort_by(|a, b| found[a.0].hash.cmp(&found[b.0].hash));
+    let mut tsv = std::io::BufWriter::new(std::fs::File::create(out.join("dataflow.tsv"))?);
+    let mut jsonl = std::io::BufWriter::new(std::fs::File::create(out.join("dataflow.jsonl"))?);
+    let mut files = std::io::BufWriter::new(std::fs::File::create(out.join("files.tsv"))?);
+    writeln!(tsv, "hash\tstage\tdir\ttarget\tdetail\top\tat\toffset\tbytes")?;
+    let (mut ok, mut failed, mut untracked, mut n) = (0, 0, 0, 0);
+    let mut errors: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, r) in &results {
+        let f = &found[*i];
+        writeln!(files, "{}\t{}\t{:#x}\t{}", f.hash, f.path.display(), f.offset, f.bytes.len())?;
+        writeln!(jsonl, "{}", json_program(&f.hash, &f.path, r))?;
+        match r {
+            Ok(flow) => {
+                ok += 1;
+                untracked += usize::from(flow.tracking.is_some());
+                for a in &flow.accesses {
+                    writeln!(tsv, "{}", tsv_line(&f.hash, stage_name(flow), a))?;
+                    n += 1;
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                *errors.entry(e.clone()).or_default() += 1;
+            }
+        }
+    }
+    println!("{ok} programs analysed ({untracked} with descriptor tracking incomplete), {failed} failed, {n} accesses");
+    let mut errors: Vec<_> = errors.into_iter().collect();
+    errors.sort_by_key(|e| std::cmp::Reverse(e.1));
+    for (e, k) in errors.iter().take(8) {
+        println!("  {k:>5}  {e}");
+    }
+    println!("index: {}", out.display());
+    Ok(())
+}
+
+/// One line of `dataflow.tsv`.
+struct Row {
+    cols: Vec<String>,
+}
+
+impl Row {
+    fn hash(&self) -> &str {
+        &self.cols[0]
+    }
+    fn dir(&self) -> &str {
+        &self.cols[2]
+    }
+    fn key(&self) -> &str {
+        &self.cols[3]
+    }
+    fn detail(&self) -> &str {
+        &self.cols[4]
+    }
+    fn offset(&self) -> &str {
+        &self.cols[7]
+    }
+}
+
+fn rows(dir: &Path) -> Result<Vec<Row>> {
+    let path = dir.join("dataflow.tsv");
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("{} (build it with `victory dataflow index`)", path.display()))?;
+    Ok(text
+        .lines()
+        .skip(1)
+        .map(|l| Row { cols: l.split('\t').map(str::to_owned).collect() })
+        .filter(|r| r.cols.len() >= 9)
+        .collect())
+}
+
+/// Whether a row's place matches a query: a target key (`t2+8`, `t2` for
+/// any entry of table slot 2, `view1`, `mem`, `lds`, `heap`), a shader
+/// register (`u3`, `t0`, `b1`), a root-slot register (`u3@2`), or text in
+/// the detail or offset (`rc0[4]`, `tid.x`).
+fn matches(r: &Row, q: &str) -> bool {
+    let key = r.key();
+    if key == q || key.strip_prefix(q).is_some_and(|rest| rest.starts_with('+')) {
+        return true;
+    }
+    let reg = r.detail().split(' ').next().unwrap_or("");
+    if let Some((reg_q, slot)) = q.split_once('@') {
+        return reg == reg_q && key.strip_prefix('t').and_then(|k| k.split('+').next()) == Some(slot);
+    }
+    if reg == q {
+        return true;
+    }
+    q.len() > 2 && (r.detail().contains(q) || r.offset().contains(q))
+}
+
+fn print_rows(rows: &[&Row]) {
+    for r in rows {
+        println!("{}", r.cols.join("  "));
+    }
+}
+
+/// `victory dataflow reads <hash>`: every access of one program.
+pub(crate) fn reads(index: Option<PathBuf>, hash: &str, writes_only: bool) -> Result<()> {
+    let dir = index_dir(index)?;
+    let all = rows(&dir)?;
+    let mine: Vec<&Row> = all
+        .iter()
+        .filter(|r| r.hash().starts_with(hash) && (!writes_only || r.dir() != "r"))
+        .collect();
+    if mine.is_empty() {
+        // A program with no access, or one the index does not hold.
+        let jsonl = std::fs::read_to_string(dir.join("dataflow.jsonl")).unwrap_or_default();
+        match jsonl.lines().find(|l| l.contains(&format!("\"hash\":\"{hash}"))) {
+            Some(l) => println!("{l}"),
+            None => bail!("no program {hash} in the index"),
+        }
+        return Ok(());
+    }
+    println!("hash  stage  dir  target  detail  op  at  offset  bytes");
+    print_rows(&mine);
+    Ok(())
+}
+
+/// `victory dataflow who-writes <query>` (or who-reads).
+pub(crate) fn who(index: Option<PathBuf>, query: &str, writes: bool, stage: Option<String>) -> Result<()> {
+    let dir = index_dir(index)?;
+    let all = rows(&dir)?;
+    let hits: Vec<&Row> = all
+        .iter()
+        .filter(|r| (r.dir() != "r") == writes || (r.dir() == "rw"))
+        .filter(|r| stage.as_ref().is_none_or(|s| &r.cols[1] == s))
+        .filter(|r| matches(r, query))
+        .collect();
+    let programs: std::collections::BTreeSet<&str> = hits.iter().map(|r| r.hash()).collect();
+    println!("{} accesses in {} programs", hits.len(), programs.len());
+    print_rows(&hits);
+    Ok(())
+}
+
+// ---- frame join ----------------------------------------------------------
+
+/// A capsule dispatch.
+struct Dispatch {
+    seq: u64,
+    frame: String,
+    pipeline: String,
+    groups: Option<[u64; 3]>,
+    indirect_at: Option<u64>,
+    user_data: Vec<u32>,
+    root_views: Vec<(u32, u64, u64)>,
+    /// The table entries (root slot, dword) as the capture last named them
+    /// before this dispatch: buffer address and size, and what it is.
+    slots: HashMap<(u32, u32), (u64, u64, String)>,
+}
+
+struct Capsule {
+    dispatches: Vec<Dispatch>,
+    /// GPU-written ranges merged back into title memory: seq, va, len.
+    merges: Vec<(u64, u64, u64)>,
+    /// Every buffer view a table entry named: va, len.
+    views: Vec<(u64, u64)>,
+}
+
+fn load_capsule(dir: &Path) -> Result<Capsule> {
+    let events = std::fs::read_to_string(dir.join("events.jsonl")).with_context(|| format!("{}", dir.display()))?;
+    let mut indirect_at = HashMap::new();
+    if let Ok(text) = std::fs::read_to_string(dir.join("host_bindings.jsonl")) {
+        for l in text.lines() {
+            if let Some(j) = Json::parse(l)
+                && let (Some(seq), Some(at)) = (j.get("seq").and_then(Json::u64), j.get("indirect_at").and_then(Json::u64))
+            {
+                indirect_at.insert(seq, at);
+            }
+        }
+    }
+    let mut slots: HashMap<(u32, u32), (u64, u64, String)> = HashMap::new();
+    let mut frame = String::new();
+    let mut dispatches = Vec::new();
+    let mut merges = Vec::new();
+    let mut views = Vec::new();
+    for l in events.lines() {
+        let Some(j) = Json::parse(l) else { continue };
+        let seq = j.get("seq").and_then(Json::u64).unwrap_or(0);
+        match j.get("type").and_then(Json::str) {
+            Some("label") => frame = j.get("text").and_then(Json::str).unwrap_or("").to_owned(),
+            Some("heap_slot") => {
+                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+                let desc = j.get("desc").map(Json::arr).unwrap_or(&[]);
+                let len = desc.first().and_then(Json::u64).unwrap_or(0) | desc.get(1).and_then(Json::u64).unwrap_or(0) << 32;
+                let kind = j.get("kind").and_then(Json::str).unwrap_or("").split(' ').next().unwrap_or("").to_owned();
+                if len > 0 && !views.contains(&(g("title_va"), len)) {
+                    views.push((g("title_va"), len));
+                }
+                slots.insert((g("heap") as u32, g("slot") as u32), (g("title_va"), len, kind));
+            }
+            Some("merge") => {
+                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+                merges.push((seq, g("va"), g("len")));
+            }
+            Some("dispatch") => {
+                let pipeline = j.get("pipeline").and_then(Json::str).unwrap_or("");
+                let pipeline = pipeline.trim_matches(['[', ']']).rsplit(' ').next().unwrap_or("").to_owned();
+                let groups = j.get("groups").map(|g| {
+                    let a = g.arr();
+                    [0, 1, 2].map(|i| a.get(i).and_then(Json::u64).unwrap_or(0))
+                });
+                let user_data = j.get("user_data").map(Json::arr).unwrap_or(&[]).iter().map(|v| v.u64().unwrap_or(0) as u32).collect();
+                let root_views = j
+                    .get("root_views")
+                    .map(Json::arr)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|v| {
+                        let a = v.arr();
+                        let g = |i: usize| a.get(i).and_then(Json::u64).unwrap_or(0);
+                        (g(0) as u32, g(1), g(2))
+                    })
+                    .collect();
+                dispatches.push(Dispatch {
+                    seq,
+                    frame: frame.clone(),
+                    pipeline,
+                    groups,
+                    indirect_at: indirect_at.get(&seq).copied(),
+                    user_data,
+                    root_views,
+                    slots: slots.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(Capsule { dispatches, merges, views })
+}
+
+/// The containers the index found, by hash: file, offset, size.
+fn files(dir: &Path) -> Result<HashMap<String, (PathBuf, usize, usize)>> {
+    let text = std::fs::read_to_string(dir.join("files.tsv")).context("files.tsv (build the index first)")?;
+    Ok(text
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let off = usize::from_str_radix(c.get(2)?.trim_start_matches("0x"), 16).ok()?;
+            Some((c[0].to_owned(), (PathBuf::from(c[1]), off, c.get(3)?.parse().ok()?)))
+        })
+        .collect())
+}
+
+fn container_bytes(files: &HashMap<String, (PathBuf, usize, usize)>, hash: &str) -> Option<Vec<u8>> {
+    let (path, off, len) = files.get(hash)?;
+    let data = std::fs::read(path).ok()?;
+    if *off == 0 && *len == data.len() {
+        return Some(data);
+    }
+    // A packed record: the index holds its offset; unpack again.
+    if let Some(b) = data.get(*off..*off + *len)
+        && Container::parse(b).is_ok()
+        && blake3::hash(b).to_hex()[..16] == *hash
+    {
+        return Some(b.to_vec());
+    }
+    crate::shader::sources(&data).iter().find_map(|s| {
+        let b = s.bytes()?;
+        let size = b.get(24..28).map_or(0, |x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
+        let b = b.get(..size)?;
+        (blake3::hash(b).to_hex()[..16] == *hash).then(|| b.to_vec())
+    })
+}
+
+/// A range of title memory a dispatch may write.
+#[derive(Clone)]
+struct Written {
+    lo: u64,
+    hi: u64,
+    /// The whole buffer (or a window from a base), not the exact bytes.
+    whole: bool,
+    access: String,
+}
+
+/// Bytes after a raw-address base that a write with a computed offset is
+/// taken to reach.
+const RAW_WINDOW: u64 = 16 << 20;
+
+fn resolve(d: &Dispatch, a: &Access) -> Result<Written, String> {
+    let ud = &d.user_data;
+    let what = format!("{} @{:#x} {} {} +{}", a.op, a.at, a.target.key(), a.target.detail(), a.offset);
+    match &a.target {
+        Target::Table { slot, dword, range_dword, indexed, .. } => {
+            let key = (u32::from(*slot), range_dword.unwrap_or(*dword));
+            let Some((va, len, _)) = d.slots.get(&key).or_else(|| d.slots.get(&(u32::from(*slot), *dword))) else {
+                return Err(format!("{what}: entry not in the capsule"));
+            };
+            if *len == 0 {
+                return Err(format!("{what}: not a buffer view ({va:#x})"));
+            }
+            let exact = !*indexed && a.offset.eval(ud).is_some();
+            match a.offset.eval(ud) {
+                Some(off) if exact => {
+                    let lo = va + u64::from(off);
+                    Ok(Written { lo, hi: lo + u64::from(a.bytes), whole: false, access: what })
+                }
+                _ => Ok(Written { lo: *va, hi: va + len, whole: true, access: what }),
+            }
+        }
+        Target::View { slot, .. } => {
+            let Some(&(_, va, len)) = d.root_views.iter().find(|v| v.0 == u32::from(*slot)) else {
+                return Err(format!("{what}: root view not in the capsule"));
+            };
+            match a.offset.eval(ud) {
+                Some(off) => {
+                    let lo = va + u64::from(off);
+                    Ok(Written { lo, hi: lo + u64::from(a.bytes), whole: false, access: what })
+                }
+                None => Ok(Written { lo: va, hi: va + len.max(1), whole: true, access: what }),
+            }
+        }
+        Target::Memory { lo, hi } => {
+            let (base, dynamic) = lo.base(ud);
+            let off = a.offset.base(ud);
+            let (Some(base), Some(hi)) = (base, hi.eval(ud)) else {
+                return Err(format!("{what}: address not from user data"));
+            };
+            let addr = (u64::from(hi & 0xFFFF) << 32 | u64::from(base)) + u64::from(off.0.unwrap_or(0));
+            let dynamic = dynamic || off.1;
+            Ok(Written {
+                lo: addr,
+                hi: addr + if dynamic { RAW_WINDOW } else { u64::from(a.bytes) },
+                whole: dynamic,
+                access: what,
+            })
+        }
+        _ => Err(String::new()),
+    }
+}
+
+/// For an address no captured dispatch writes: the buffer views of the
+/// capsule that hold it, and the programs of the index that store the same
+/// size at that constant offset into a table entry (passes the capture did
+/// not record, to check by capturing them).
+fn candidates(dir: &Path, cap: &Capsule, va: u64, size: u64) -> Result<()> {
+    let holders: Vec<&(u64, u64)> = cap.views.iter().filter(|v| v.0 <= va && va < v.0 + v.1).collect();
+    if holders.is_empty() {
+        println!("    no table view of the capsule holds it");
+        return Ok(());
+    }
+    let all = rows(dir)?;
+    for (base, len) in holders {
+        let off = format!("{:#x}", va - base);
+        println!("    in view {base:#x}+{len:#x} at {off}; programs storing {size} bytes at {off} of a table entry:");
+        let mut n = 0;
+        for r in all.iter().filter(|r| {
+            r.dir() != "r" && r.offset() == off && r.key().starts_with('t') && r.cols[8] == size.to_string()
+        }) {
+            println!("        {}  {} {} {} @{}", r.hash(), r.key(), r.detail(), r.cols[5], r.cols[6]);
+            n += 1;
+        }
+        if n == 0 {
+            println!("        none");
+        }
+    }
+    Ok(())
+}
+
+/// `victory dataflow frame <capsule>`: the capsule's dispatches with the
+/// ranges each may write; with `args`, for every indirect dispatch of the
+/// pipelines whose hash starts with one of them, the dispatches that write
+/// its arguments.
+pub(crate) fn frame(index: Option<PathBuf>, capsule: &Path, args: Vec<String>, va: Option<String>, verbose: bool) -> Result<()> {
+    let dir = index_dir(index)?;
+    let files = files(&dir)?;
+    let cap = load_capsule(capsule)?;
+    let mut flows: HashMap<String, Result<Flow, String>> = HashMap::new();
+    for d in &cap.dispatches {
+        flows.entry(d.pipeline.clone()).or_insert_with(|| match container_bytes(&files, &d.pipeline) {
+            Some(b) => dataflow::analyze(&b).map_err(|e| e.to_string()),
+            None => Err("not in the index".into()),
+        });
+    }
+    // Per dispatch: the ranges it may write, and what could not be placed.
+    let mut written: Vec<(Vec<Written>, Vec<String>)> = Vec::new();
+    for d in &cap.dispatches {
+        let mut w = Vec::new();
+        let mut open = Vec::new();
+        match &flows[&d.pipeline] {
+            Ok(f) => {
+                for a in f.accesses.iter().filter(|a| a.dir.writes()) {
+                    match resolve(d, a) {
+                        Ok(x) => w.push(x),
+                        Err(e) if !e.is_empty() => open.push(e),
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(e) => open.push(format!("program: {e}")),
+        }
+        written.push((w, open));
+    }
+    let name = |d: &Dispatch| {
+        let shape = match (d.groups, d.indirect_at) {
+            (Some([x, y, z]), _) => format!("{x}x{y}x{z}"),
+            (None, Some(at)) => format!("indirect@{at:#x}"),
+            _ => "indirect".into(),
+        };
+        format!("seq {:>5} {} {} {shape}", d.seq, d.pipeline, d.frame)
+    };
+    let targets: Vec<(usize, u64, u64)> = if let Some(v) = &va {
+        let v = u64::from_str_radix(v.trim_start_matches("0x"), 16).context("--va takes a hex address")?;
+        vec![(usize::MAX, v, v + 4)]
+    } else {
+        cap.dispatches
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| args.iter().any(|h| d.pipeline.starts_with(h.as_str())))
+            .filter_map(|(i, d)| d.indirect_at.map(|at| (i, at, at + 12)))
+            .collect()
+    };
+    if targets.is_empty() && (va.is_some() || !args.is_empty()) {
+        println!("no indirect dispatch of {} in the capsule (or no indirect_at in host_bindings.jsonl)", args.join(", "));
+    }
+    if targets.is_empty() {
+        for (d, (w, open)) in cap.dispatches.iter().zip(&written) {
+            println!("{}", name(d));
+            for x in w {
+                println!("    writes {:#x}..{:#x}{}  {}", x.lo, x.hi, if x.whole { " (whole)" } else { "" }, x.access);
+            }
+            if verbose {
+                for o in open {
+                    println!("    open   {o}");
+                }
+            }
+        }
+        return Ok(());
+    }
+    for (i, lo, hi) in targets {
+        match cap.dispatches.get(i) {
+            Some(d) => println!("{}: arguments at {lo:#x}..{hi:#x}", name(d)),
+            None => println!("address {lo:#x}"),
+        }
+        let mut any = false;
+        for (j, (d, (w, _))) in cap.dispatches.iter().zip(&written).enumerate() {
+            for x in w.iter().filter(|x| x.lo < hi && lo < x.hi) {
+                let when = if i == usize::MAX {
+                    ""
+                } else if j < i {
+                    "before"
+                } else if j == i {
+                    "ITSELF"
+                } else {
+                    "after "
+                };
+                println!(
+                    "    {when} {}  {}{}",
+                    name(d),
+                    x.access,
+                    if x.whole { format!("  [may: {:#x}..{:#x}]", x.lo, x.hi) } else { "  [exact]".into() }
+                );
+                any = true;
+            }
+        }
+        if !any {
+            println!("    no dispatch in the capsule writes it (statically placed writes only; see --verbose for unplaced ones)");
+            candidates(&dir, &cap, lo, hi - lo)?;
+        }
+        // The capture's own evidence: GPU writes merged back over the range.
+        let m: Vec<_> = cap.merges.iter().filter(|m| m.1 < hi && lo < m.1 + m.2).collect();
+        for (seq, mva, mlen) in m.iter().take(2) {
+            let before = cap.dispatches.iter().rev().find(|d| d.seq < *seq);
+            println!(
+                "    merged at seq {seq} ({mva:#x}+{mlen:#x}), after {}",
+                before.map_or("no dispatch".into(), |d| format!("seq {} {}", d.seq, d.pipeline))
+            );
+        }
+        if verbose {
+            for (d, (_, open)) in cap.dispatches.iter().zip(&written) {
+                for o in open {
+                    println!("    open {} {o}", d.seq);
+                }
+            }
+        }
+    }
+    Ok(())
+}
