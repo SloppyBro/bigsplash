@@ -647,12 +647,12 @@ pub fn emit(
                 // as for the original form: threaded constant edges (a descriptor built on
                 // one path of a join only)
                 let edges = threading::constant_edges(p, st);
-                if !edges.is_empty() {
-                    if let Ok(tp) = ir::thread_edges(p, &edges) {
-                        let t = paired(c, native, &tp);
-                        if t.is_ok() {
-                            again = t;
-                        }
+                if !edges.is_empty()
+                    && let Ok(tp) = ir::thread_edges(p, &edges)
+                {
+                    let t = paired(c, native, &tp);
+                    if t.is_ok() {
+                        again = t;
                     }
                 }
             }
