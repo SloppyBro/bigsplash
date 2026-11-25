@@ -642,7 +642,20 @@ pub fn emit(
         }
         // Last: the whole console wave in one host wave of 32, two lanes an invocation.
         if paired_on() {
-            let again = paired(c, native, p);
+            let mut again = paired(c, native, p);
+            if matches!(again, Err(ShaderError::Unsupported { .. })) {
+                // as for the original form: threaded constant edges (a descriptor built on
+                // one path of a join only)
+                let edges = threading::constant_edges(p, st);
+                if !edges.is_empty() {
+                    if let Ok(tp) = ir::thread_edges(p, &edges) {
+                        let t = paired(c, native, &tp);
+                        if t.is_ok() {
+                            again = t;
+                        }
+                    }
+                }
+            }
             report("paired lanes", &again);
             if done(&again) {
                 return again.map(|(shader, _)| shader);

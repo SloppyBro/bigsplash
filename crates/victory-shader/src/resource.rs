@@ -1372,7 +1372,19 @@ impl<'a> Tracer<'a> {
                     Ok(source) if self.anywhere(&source) => Ok(source),
                     _ => Err(e),
                 },
-                None => Err(e),
+                // shortcut: one edge holds a constant descriptor (a sampler the compiler
+                // rebuilt inside a branch that skips when no lane is left) and the others
+                // hold none: the constant (a wave that skipped had it from before, or reads
+                // junk on the console as well)
+                None => {
+                    let ok: Vec<Source> = (0..self.p.blocks[block].preds.len())
+                        .filter_map(|j| self.classify(&edge(j), joins, known).ok())
+                        .collect();
+                    match ok.as_slice() {
+                        [c @ Source::Constant(_)] => Ok(c.clone()),
+                        _ => Err(e),
+                    }
+                }
             },
         };
         joins.pop();
