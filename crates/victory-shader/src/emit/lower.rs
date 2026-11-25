@@ -1213,6 +1213,16 @@ pub(super) fn with_first_half_pairs<R>(translate: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Whether `native` can take the paired form ([`with_paired`]): a console
+/// wave64 compute program on a host of 32-lane waves whose groups are whole
+/// console waves. One predicate for the lowering and for `emit::paired`,
+/// which refuses everything else (REVIEW_CODE #2).
+pub(super) fn paired_fits(native: &NativeProgram) -> bool {
+    native.wave64
+        && host_max_wave() == 32
+        && matches!(native.io, StageIo::Cs(cs) if cs.threads.iter().product::<u32>() % 64 == 0)
+}
+
 pub(super) fn host_max_wave() -> u32 {
     #[cfg(test)]
     if let Some(lanes) = TEST_HOST_WAVE.get() {
@@ -1456,10 +1466,7 @@ impl<'a> Lower<'a> {
         let mut exchange: Option<(u32, bool, Vec<bool>)> = None;
         // a console wave64 program in host waves of 32: the LDS dword of `wave_base`'s counter
         let mut halves: Option<u32> = None;
-        let paired = PAIRED.get()
-            && x.native.wave64
-            && host_max_wave() == 32
-            && matches!(x.native.io, StageIo::Cs(cs) if cs.threads.iter().product::<u32>() % 64 == 0);
+        let paired = PAIRED.get() && paired_fits(x.native);
         let mut scratch = 0;
         if let StageIo::Cs(cs) = x.native.io
             && paired

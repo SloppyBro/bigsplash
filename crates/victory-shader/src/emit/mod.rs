@@ -719,6 +719,15 @@ fn paired(
     native: &NativeProgram,
     p: &ir::Program,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
+    // Not a whole console wave per group (or not wave64 on a 32-lane host): the
+    // lowering would not take the paired form, and the all-wide structure below
+    // in the ordinary form is `widen`'s, without its guards (REVIEW_CODE #2).
+    if !lower::paired_fits(native) {
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "the paired form for a group that is not whole console waves",
+        });
+    }
     // Every branch on a lane mask wave-wide; widening one can make others lane branches
     // (a join's mask), so until none is left.
     let mut wide = std::collections::HashSet::new();

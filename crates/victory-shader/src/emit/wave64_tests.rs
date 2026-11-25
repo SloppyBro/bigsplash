@@ -1051,3 +1051,19 @@ fn paired_mask_numbers_lane_reads_mbcnt_and_dpp_are_the_consoles() {
     }
     eprintln!("ran paired on the card: ballots, readlane, mbcnt, dpp as the console's");
 }
+
+/// REVIEW_CODE #2: a wave64 program whose group is not whole console waves (16 threads)
+/// does not take the paired form (nor the all-wide ordinary form paired used to fall into).
+#[test]
+fn paired_refuses_a_group_that_is_not_whole_console_waves() {
+    let mut native = paired_lanes_program();
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.threads = [16, 1, 1];
+    }
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = super::paired(&c, &native, &p);
+    lower::TEST_HOST_WAVE.set(was);
+    assert!(matches!(shader, Err(ShaderError::Unsupported { .. })), "16-thread wave64 group taken paired");
+}
