@@ -432,6 +432,10 @@ struct Capsule {
     merges: Vec<(u64, u64, u64)>,
     /// Every buffer view a table entry named: va, len.
     views: Vec<(u64, u64)>,
+    /// Title copy commands, once the capture records them: seq, frame,
+    /// destination, source, bytes. Expected event:
+    /// `{"seq":..,"type":"title_copy","to":<va>,"from":<va>,"len":<bytes>}`.
+    copies: Vec<(u64, String, u64, u64, u64)>,
 }
 
 fn load_capsule(dir: &Path) -> Result<Capsule> {
@@ -455,6 +459,7 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
     let mut dispatches = Vec::new();
     let mut merges = Vec::new();
     let mut views = Vec::new();
+    let mut copies = Vec::new();
     for l in events.lines() {
         let Some(j) = Json::parse(l) else { continue };
         let seq = j.get("seq").and_then(Json::u64).unwrap_or(0);
@@ -484,6 +489,10 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
             Some("merge") => {
                 let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
                 merges.push((seq, g("va"), g("len")));
+            }
+            Some("title_copy") => {
+                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+                copies.push((seq, frame.clone(), g("to"), g("from"), g("len")));
             }
             Some("dispatch") => {
                 let pipeline = j.get("pipeline").and_then(Json::str).unwrap_or("");
@@ -533,6 +542,7 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
         dispatches,
         merges,
         views,
+        copies,
     })
 }
 
@@ -704,29 +714,54 @@ fn candidates(dir: &Path, cap: &Capsule, va: u64, size: u64) -> Result<()> {
     }
     let all = rows(dir)?;
     for (base, len) in holders {
-        let off = format!("{:#x}", va - base);
+        let off = va - base;
         println!(
-            "    in view {base:#x}+{len:#x} at {off}; programs storing {size} bytes at {off} of a table entry:"
+            "    in view {base:#x}+{len:#x} at {off:#x}; programs storing at a constant offset of a table entry over {off:#x}..{:#x}:",
+            off + size
         );
         let mut n = 0;
+        let mut others = std::collections::BTreeSet::new();
+        // A constant offset in the index is plain hex; anything else is an expression.
+        let constant = |r: &Row| {
+            let o = r.offset();
+            let v = if o.chars().all(|c| c.is_ascii_digit()) {
+                o.parse().ok()
+            } else {
+                o.strip_prefix("0x")
+                    .and_then(|h| u64::from_str_radix(h, 16).ok())
+            };
+            v.map(|v: u64| (v, v + r.cols[8].parse::<u64>().unwrap_or(4)))
+        };
         for r in all.iter().filter(|r| {
             r.dir() != "r"
-                && r.offset() == off
                 && r.key().starts_with('t')
-                && r.cols[8] == size.to_string()
+                && !r.key().ends_with("+i")
+                && constant(r).is_some_and(|(lo, hi)| lo < off + size && off < hi)
         }) {
-            println!(
-                "        {}  {} {} {} @{}",
-                r.hash(),
-                r.key(),
-                r.detail(),
-                r.cols[5],
-                r.cols[6]
-            );
-            n += 1;
+            // Argument-shaped stores (12 bytes starting at the address) by
+            // name, the rest only counted.
+            if constant(r).is_some_and(|(lo, hi)| lo == off && hi - lo == 12) {
+                println!(
+                    "        {}  {} {} {} @{}  [12-byte store at {off:#x}]",
+                    r.hash(),
+                    r.key(),
+                    r.detail(),
+                    r.cols[5],
+                    r.cols[6]
+                );
+                n += 1;
+            } else {
+                others.insert(r.hash());
+            }
         }
         if n == 0 {
-            println!("        none");
+            println!("        no 12-byte store at {off:#x}");
+        }
+        if !others.is_empty() {
+            println!(
+                "        and {} programs with other stores over it (who-writes for the list)",
+                others.len()
+            );
         }
     }
     Ok(())
@@ -881,4 +916,219 @@ pub(crate) fn frame(
         }
     }
     Ok(())
+}
+
+/// The programs of a capsule's pipelines, analysed.
+fn capsule_flows(dir: &Path, cap: &Capsule) -> Result<HashMap<String, Result<Flow, String>>> {
+    let files = files(dir)?;
+    let mut flows = HashMap::new();
+    for d in &cap.dispatches {
+        flows.entry(d.pipeline.clone()).or_insert_with(|| {
+            match container_bytes(&files, &d.pipeline) {
+                Some(b) => dataflow::analyze(&b).map_err(|e| e.to_string()),
+                None => Err("not in the index".into()),
+            }
+        });
+    }
+    Ok(flows)
+}
+
+/// One step of a frame: a dispatch or a title copy, in capture order.
+struct Step {
+    seq: u64,
+    frame: String,
+    label: String,
+    reads: Vec<Written>,
+    writes: Vec<Written>,
+    /// Accesses that could not be placed in title memory.
+    open: Vec<String>,
+}
+
+fn steps(cap: &Capsule, flows: &HashMap<String, Result<Flow, String>>) -> Vec<Step> {
+    let mut out = Vec::new();
+    for d in &cap.dispatches {
+        let shape = match (d.groups, d.indirect_at) {
+            (Some([x, y, z]), _) => format!("{x}x{y}x{z}"),
+            (None, Some(at)) => format!("indirect@{at:#x}"),
+            _ => "indirect".into(),
+        };
+        let mut st = Step {
+            seq: d.seq,
+            frame: d.frame.clone(),
+            label: format!("{} {shape}", d.pipeline),
+            reads: Vec::new(),
+            writes: Vec::new(),
+            open: Vec::new(),
+        };
+        if let Some(at) = d.indirect_at {
+            st.reads.push(Written {
+                lo: at,
+                hi: at + 12,
+                whole: false,
+                access: "indirect arguments".into(),
+            });
+        }
+        match &flows[&d.pipeline] {
+            Ok(f) => {
+                for a in &f.accesses {
+                    match resolve(d, a) {
+                        Ok(x) if a.dir.writes() => {
+                            if a.dir == dataflow::Dir::Atomic {
+                                st.reads.push(x.clone());
+                            }
+                            st.writes.push(x)
+                        }
+                        Ok(x) => st.reads.push(x),
+                        Err(e) if !e.is_empty() => st.open.push(e),
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(e) => st.open.push(format!("program: {e}")),
+        }
+        out.push(st);
+    }
+    for (seq, frame, to, from, len) in &cap.copies {
+        out.push(Step {
+            seq: *seq,
+            frame: frame.clone(),
+            label: format!("title copy {len:#x} bytes"),
+            reads: vec![Written {
+                lo: *from,
+                hi: from + len,
+                whole: false,
+                access: "copy source".into(),
+            }],
+            writes: vec![Written {
+                lo: *to,
+                hi: to + len,
+                whole: false,
+                access: "copy destination".into(),
+            }],
+            open: Vec::new(),
+        });
+    }
+    out.sort_by_key(|s| s.seq);
+    out
+}
+
+/// `victory dataflow graph <capsule>`: the frame as a pass graph. For each
+/// dispatch (and title copy, once captured), every title range it reads,
+/// with the last earlier step whose writes cover it (`exact` when both
+/// sides are exact bytes, `may` when either is a whole buffer), or `title`
+/// when no captured step wrote it. `--dot` also writes a Graphviz file;
+/// `--seq` limits the listing to some steps (the edges still use all).
+pub(crate) fn graph(
+    index: Option<PathBuf>,
+    capsule: &Path,
+    dot: Option<PathBuf>,
+    only: Vec<u64>,
+    verbose: bool,
+) -> Result<()> {
+    let dir = index_dir(index)?;
+    let cap = load_capsule(capsule)?;
+    let flows = capsule_flows(&dir, &cap)?;
+    let steps = steps(&cap, &flows);
+    // Edges: (writer index, reader index, exact, what).
+    let mut edges: Vec<(usize, usize, bool, String)> = Vec::new();
+    for (i, st) in steps.iter().enumerate() {
+        let show = only.is_empty() || only.contains(&st.seq);
+        // Listing lines grouped by place, range and writer: (line, accesses).
+        let mut lines: Vec<(String, usize)> = Vec::new();
+        let mut line = |l: String| match lines.iter_mut().find(|x| x.0 == l) {
+            Some(x) => x.1 += 1,
+            None => lines.push((l, 1)),
+        };
+        for r in &st.reads {
+            // The last earlier step that writes over this range.
+            let from = (0..i).rev().find_map(|j| {
+                steps[j]
+                    .writes
+                    .iter()
+                    .find(|w| w.lo < r.hi && r.lo < w.hi)
+                    .map(|w| (j, w))
+            });
+            match from {
+                Some((j, w)) => {
+                    let exact = !w.whole && !r.whole;
+                    line(format!(
+                        "reads  {:#x}..{:#x} {}  <- seq {} {} [{}: {}]",
+                        r.lo,
+                        r.hi,
+                        place(&r.access),
+                        steps[j].seq,
+                        steps[j].label,
+                        if exact { "exact" } else { "may" },
+                        place(&w.access)
+                    ));
+                    if !edges.iter().any(|e| e.0 == j && e.1 == i) {
+                        edges.push((j, i, exact, place(&r.access)));
+                    }
+                }
+                None => line(format!(
+                    "reads  {:#x}..{:#x} {}  <- title (no captured writer)",
+                    r.lo,
+                    r.hi,
+                    place(&r.access)
+                )),
+            }
+        }
+        for w in &st.writes {
+            line(format!(
+                "writes {:#x}..{:#x}{} {}",
+                w.lo,
+                w.hi,
+                if w.whole { " (whole)" } else { "" },
+                place(&w.access)
+            ));
+        }
+        if verbose {
+            for o in &st.open {
+                line(format!("open   {o}"));
+            }
+        }
+        if show {
+            println!("seq {:>5} {} {}", st.seq, st.frame, st.label);
+            for (l, n) in &lines {
+                if *n > 1 {
+                    println!("    {l}  x{n}");
+                } else {
+                    println!("    {l}");
+                }
+            }
+        }
+    }
+    let exact = edges.iter().filter(|e| e.2).count();
+    println!(
+        "{} steps ({} title copies), {} edges ({exact} exact, {} may)",
+        steps.len(),
+        cap.copies.len(),
+        edges.len(),
+        edges.len() - exact
+    );
+    if let Some(path) = dot {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        writeln!(f, "digraph frame {{")?;
+        writeln!(f, "  node [shape=box, fontname=monospace, fontsize=9];")?;
+        for (i, st) in steps.iter().enumerate() {
+            let label = format!("{} {}\n{}", st.seq, st.frame, st.label);
+            writeln!(f, "  n{i} [label={}];", quote(&label))?;
+        }
+        for (j, i, exact, what) in &edges {
+            let style = if *exact { "" } else { ", style=dashed" };
+            writeln!(f, "  n{j} -> n{i} [label={}{style}];", quote(what))?;
+        }
+        writeln!(f, "}}")?;
+        println!("dot: {}", path.display());
+    }
+    Ok(())
+}
+
+/// Where an access goes, without opcode and offset: `t1+8 u41 uav`.
+fn place(access: &str) -> String {
+    let head = access.split(" +").next().unwrap_or(access);
+    match head.split_once(" @") {
+        Some((_, rest)) => rest.split_once(' ').map_or(rest, |r| r.1).to_owned(),
+        None => head.to_owned(),
+    }
 }

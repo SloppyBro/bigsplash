@@ -204,6 +204,22 @@ enum DataflowCommand {
         #[arg(long)]
         index: Option<PathBuf>,
     },
+    /// A capsule's frame as a pass graph: per dispatch, each range it reads
+    /// with the last earlier dispatch (or title copy) that writes it.
+    Graph {
+        capsule: PathBuf,
+        /// Also write a Graphviz file.
+        #[arg(long)]
+        dot: Option<PathBuf>,
+        /// List only these steps (capsule seq numbers).
+        #[arg(long, value_delimiter = ',')]
+        seq: Vec<u64>,
+        /// Also list the accesses that could not be placed.
+        #[arg(long)]
+        verbose: bool,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
     /// A capsule's dispatches with the ranges each may write; with --args,
     /// the dispatches that write the indirect arguments of those pipelines.
     Frame {
@@ -268,11 +284,17 @@ fn main() -> Result<()> {
             warm,
         } => {
             // `VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
-            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 victory_shader::emit::set_view_heap_limit(n);
             }
             // `VICTORY_HOST_WAVE=32`: translate as for a GPU whose waves are at most 32 lanes
-            if let Some(n) = std::env::var("VICTORY_HOST_WAVE").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("VICTORY_HOST_WAVE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 victory_shader::emit::set_host_max_wave(n);
             }
             if let Some(file) = warm {
@@ -299,12 +321,35 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::Dataflow { command } => match command {
             DataflowCommand::Index { paths, index, jobs } => dataflow::index(paths, index, jobs),
-            DataflowCommand::Reads { hash, writes, index } => dataflow::reads(index, &hash, writes),
-            DataflowCommand::WhoWrites { query, stage, index } => dataflow::who(index, &query, true, stage),
-            DataflowCommand::WhoReads { query, stage, index } => dataflow::who(index, &query, false, stage),
-            DataflowCommand::Frame { capsule, args, va, verbose, index } => {
-                dataflow::frame(index, &capsule, args, va, verbose)
-            }
+            DataflowCommand::Reads {
+                hash,
+                writes,
+                index,
+            } => dataflow::reads(index, &hash, writes),
+            DataflowCommand::WhoWrites {
+                query,
+                stage,
+                index,
+            } => dataflow::who(index, &query, true, stage),
+            DataflowCommand::WhoReads {
+                query,
+                stage,
+                index,
+            } => dataflow::who(index, &query, false, stage),
+            DataflowCommand::Graph {
+                capsule,
+                dot,
+                seq,
+                verbose,
+                index,
+            } => dataflow::graph(index, &capsule, dot, seq, verbose),
+            DataflowCommand::Frame {
+                capsule,
+                args,
+                va,
+                verbose,
+                index,
+            } => dataflow::frame(index, &capsule, args, va, verbose),
         },
     }
 }
