@@ -605,3 +605,103 @@ fn coherence_7_a_wait_for_a_value_another_queue_writes_orders_the_copy() {
     crate::list::BREAK_VALUE_WAITS.store(false, Relaxed);
     assert_ne!(broken.expect("the same host"), want, "the broken mode (waits dropped) passed: the scenario cannot fail");
 }
+
+fn scenario_4(tell: bool) -> Option<Vec<u32>> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, MapViewOfFileEx, PAGE_READWRITE, UnmapViewOfFile,
+    };
+    const N: usize = 64 * 4;
+    const BYTES: usize = 1 << 16;
+    let (mut a, mut b) = (Rig::new()?, Rig::new()?);
+    let section = |base: u32| -> (usize, usize) {
+        // SAFETY: a fresh section with one view of ours to fill it.
+        unsafe {
+            let s = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, BYTES as u32, std::ptr::null());
+            let fill = MapViewOfFile(s, FILE_MAP_WRITE, 0, 0, BYTES).Value as usize;
+            for i in 0..N / 4 {
+                (fill as *mut u32).add(i).write(base + i as u32);
+            }
+            (s as usize, fill)
+        }
+    };
+    let (old, _) = section(0x2000);
+    let (new, _) = section(0x9000);
+    // SAFETY: the first section's view at an address of the system's choice.
+    let at = unsafe { MapViewOfFile(old as *mut _, FILE_MAP_WRITE, 0, 0, BYTES).Value as usize };
+    crate::inplace::title_memory_view(at, BYTES, old, 0);
+    let (flag, src) = (crate::resource::test_buffer(256), crate::resource::test_buffer(N as u64));
+    let dst = crate::resource::test_buffer_at(at as u64, BYTES as u64);
+    let (f, s) = (mapped(flag), mapped(src));
+    // SAFETY: ours.
+    unsafe {
+        f.write_bytes(0, 256);
+        for i in 0..N / 4 {
+            s.cast::<u32>().add(i).write(0x1000 + i as u32);
+        }
+    }
+    let flag_gpu = slot::<extern "system" fn(This) -> u64>(flag, 0x58)(flag);
+    // Queue A: a dispatch writes dst (the first section's pages); it runs
+    // on the card now, but what it wrote comes back into title memory only
+    // when its submission lands, after the title has remapped those pages
+    // (the console's card wrote the pages from before; the new ones stay).
+    let reader = Reader::new();
+    reader.record(a.list, src, dst, (N / 4) as u32);
+    let _ = flag_gpu;
+    // The title maps other pages at the same addresses. The change holds
+    // off the landing (it reads and writes title memory), so the card runs
+    // the dispatch before it and its bytes come back only after it.
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::host::HOLD_LANDING.store(true, Relaxed);
+    a.submit();
+    // The card runs it meanwhile; its landing waits.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    {
+        let _changing = crate::watch::title_memory_remapping();
+        if tell {
+            crate::watch::title_memory_unmapping(at, BYTES);
+        }
+        // SAFETY: our view; then the second section at the same address.
+        unsafe {
+            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: at as *mut _ });
+            let again = MapViewOfFileEx(new as *mut _, FILE_MAP_WRITE, 0, 0, BYTES, at as *const _).Value as usize;
+            assert_eq!(again, at, "the address was taken meanwhile");
+        }
+        if tell {
+            crate::watch::title_memory_remapped(at, BYTES);
+            crate::inplace::title_memory_view(at, BYTES, new, 0);
+        }
+    }
+    crate::host::HOLD_LANDING.store(false, Relaxed);
+    b.submit();
+    b.wait();
+    a.wait();
+    let got = bytes(at as *const u8, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [flag, src, dst] {
+        release(o);
+    }
+    Some(got)
+}
+
+/// Scenario 4: a dispatch has written pages on the card, and before its
+/// submission lands the title maps other pages at those addresses; what the
+/// card wrote to the pages from before must not land on the new ones. (A
+/// list that RUNS after the remap writes the new pages, on the console too:
+/// that is not this case.)
+#[test]
+#[ignore = "known bug (T4 finding 26 Nov): under the shipping set the card's bytes land on the remapped pages"]
+fn coherence_4_a_remap_under_a_list_in_flight_keeps_the_new_pages() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !crate::shadow::relay() {
+        // Without the relay a submission lands at once: nothing is in the
+        // air when the title remaps (this case does not arise).
+        eprintln!("scenario 4 needs VICTORY_RELAY (the shipping set): skipped");
+        return;
+    }
+    let Some(got) = scenario_4(true) else { return };
+    let want: Vec<u32> = (0..64u32).map(|i| 0x9000 + i).collect();
+    assert_eq!(got, want, "the new pages hold what the card wrote to the old ones");
+    let broken = scenario_4(false).expect("the same host");
+    assert_ne!(broken, want, "the broken mode (remap not told) passed: the scenario cannot fail");
+}

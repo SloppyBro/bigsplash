@@ -3342,6 +3342,10 @@ pub(crate) fn settle_for_fence() {
 
 /// Resets the host lists of settled flights and keeps them for reuse, as
 /// a queue does for the lists it ran (`crate::list::recycle`).
+/// T4's hold on the relay's landings (`queue::coherence_tests`, scenario 4).
+#[cfg(test)]
+pub(crate) static HOLD_LANDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn land() {
     let landed: Vec<_> = {
         let mut line = line();
@@ -4954,6 +4958,12 @@ impl Host {
     /// bottom-of-pipe writes and the fence signals behind it. Title memory
     /// is complete before the title is told anything.
     fn relay_land(&self, items: Vec<Late>, fetch: &mut Option<RelayFetch>) {
+        // T4 (tests only): landings held back while a scenario changes title
+        // memory between the card's run and the landing.
+        #[cfg(test)]
+        while HOLD_LANDING.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         let landing = std::time::Instant::now();
         let mut stage = crate::timeline::span("landing: what is to be looked through");
         {
