@@ -2990,6 +2990,9 @@ impl<'a> Lower<'a> {
         // discarded, and a lane of any other program leaves it, in `abort_block`)
         if super::loop_exit_limit() && self.s.threads.is_some() && self.s.mesh.is_none() && self.console_lanes {
             self.limit = limit_exits(p, self.x.st);
+            if std::env::var_os("VICTORY_WAVE_WHY").is_some() && !self.limit.plain.is_empty() {
+                eprintln!("LOOP-EXIT-LIMIT {} latch(es) jump plainly, {} exit test(s)", self.limit.plain.len(), self.limit.tests.len());
+            }
         }
         self.cur = self.s.entry;
         self.find_sections();
