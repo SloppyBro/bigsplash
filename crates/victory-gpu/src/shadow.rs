@@ -2186,6 +2186,15 @@ fn under_wide() -> bool {
 /// shortcut: a piece with very many runs has them joined over small gaps,
 /// where the old race is left.
 fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
+    // A landing leaves title memory unmapped since its flight was prepared
+    // as it is (`crate::remapland`).
+    if let Some(kept) = crate::remapland::kept(at, title, merged) {
+        return put_changed_now(at, title, &kept);
+    }
+    put_changed_now(at, title, merged)
+}
+
+fn put_changed_now(at: usize, title: &[u8], merged: &[u8]) -> usize {
     crate::watch::landing(at, title.len());
     if !exact_back() {
         crate::host::write_mapped(at as *mut u8, merged.as_ptr(), merged.len());
@@ -3735,6 +3744,7 @@ impl Shadow {
     /// nothing, and knows it without asking anything
     /// (`crate::watch::nothing_new`). `false` if it would have to ask.
     pub(crate) fn nothing_new(&self, address: usize, len: usize) -> bool {
+        // (diagnostics: NOT_NOTHING counts why the answer is "must ask")
         if self.place.is_some() {
             return true;
         }
@@ -3744,14 +3754,22 @@ impl Shadow {
             return true;
         }
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) {
+            #[cfg(feature = "diagnostics")]
+            NOT_NOTHING[0].fetch_add(1, Ordering::Relaxed);
             return false;
         }
         // Around ranges shaders are writing the refresh asks gap by gap.
         if self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from) {
+            #[cfg(feature = "diagnostics")]
+            NOT_NOTHING[1].fetch_add(1, Ordering::Relaxed);
             return false;
         }
         let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let same = crate::watch::nothing_new(from, to, start / PAGE, &copied, self.ranged(from, to));
+        #[cfg(feature = "diagnostics")]
+        if !same {
+            NOT_NOTHING[2].fetch_add(1, Ordering::Relaxed);
+        }
         #[cfg(feature = "diagnostics")]
         if same {
             use crate::copystat::{C, add};
@@ -5619,3 +5637,9 @@ pub(crate) fn near(va: u64) -> String {
     }
     text
 }
+
+/// Diagnostics (resident lane): why [`Shadow::nothing_new`] said "must ask":
+/// the copy is not watched or guarded; a range shaders write overlaps; the
+/// write-watch journal could not rule out a write.
+#[cfg(feature = "diagnostics")]
+pub(crate) static NOT_NOTHING: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];

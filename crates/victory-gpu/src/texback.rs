@@ -50,6 +50,38 @@ fn kinds() -> &'static [(u64, u32, u32)] {
     })
 }
 
+/// Whether the host copy of a texture of a kind copied back is filled from
+/// title memory before shaders first write it (`VICTORY_TEXTURE_BACK_SEED=1`;
+/// off by default). The read-back puts the whole texture into title memory:
+/// without the seed, texels no shader wrote come back as the host copy's
+/// zeros instead of what title memory held (T4 scenario 4p). Once per
+/// texture: later lists build on what the card wrote, which title memory
+/// has only once the read-back lands.
+pub(crate) fn seed(resource: This) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    #[cfg(test)]
+    let forced = SEED.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    let forced = false;
+    if !(forced || *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_BACK_SEED").is_some_and(|v| v == "1"))) {
+        return false;
+    }
+    let mut seeded = SEEDED.lock().unwrap_or_else(|e| e.into_inner());
+    if seeded.contains(&(resource as usize)) {
+        return false;
+    }
+    seeded.push(resource as usize);
+    true
+}
+
+/// Textures seeded ([`seed`]); a released one leaves (its address may be
+/// another texture's next).
+static SEEDED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// T4 (tests only): the seed on whatever the switch says.
+#[cfg(test)]
+pub(crate) static SEED: AtomicBool = AtomicBool::new(false);
+
 /// Whether title texture `resource` is of a kind copied back.
 pub(crate) fn wanted(resource: This) -> bool {
     let kinds = kinds();
@@ -92,6 +124,7 @@ fn invalidate(matches: impl Fn(&Ticket) -> bool) {
 }
 
 pub(crate) fn released(owner: usize) {
+    SEEDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|&r| r != owner);
     invalidate(|ticket| ticket.owner == owner);
 }
 
@@ -99,7 +132,15 @@ pub(crate) fn replaced(at: usize) {
     invalidate(|ticket| ticket.at == at);
 }
 
+/// T4's broken mode (tests only): remaps leave the read-backs' tickets valid.
+#[cfg(test)]
+pub(crate) static BREAK_TICKETS: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn remapped(at: usize, len: usize) {
+    #[cfg(test)]
+    if BREAK_TICKETS.load(Ordering::Relaxed) {
+        return;
+    }
     let end = at.saturating_add(len);
     invalidate(|ticket| at < ticket.end && ticket.at < end);
 }
@@ -242,6 +283,21 @@ pub(crate) fn land(back: &Back) {
     // SAFETY: mapped above.
     unsafe { back.buffer.Unmap(0, None) };
     crate::host::copy_mapped(at as *mut u8, tiled.as_ptr(), size, true);
+    // Each title address the first time (where in title memory the title's
+    // CPU may read it; dataflow's deltas and cpuwatch look there).
+    {
+        static SEEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.len() < 256 && !seen.contains(&at) {
+            seen.push(at);
+            tracing::info!(
+                at = format_args!("{at:#x}"),
+                bytes = size,
+                texture = format_args!("{:#x}", back.ticket.owner),
+                "texture readback: a new title address"
+            );
+        }
+    }
     let copied = COPIED.fetch_add(1, Ordering::Relaxed) + 1;
     if copied == 1 || copied.is_multiple_of(128) {
         tracing::info!(copied, bytes = size, "texture readback landed");

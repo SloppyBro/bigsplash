@@ -1262,6 +1262,9 @@ static FUNCTIONS: Table<36> = Table(queue_table(false));
 static NEWER_FUNCTIONS: Table<36> = Table(queue_table(true));
 
 #[cfg(test)]
+mod coherence_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::object::slot;

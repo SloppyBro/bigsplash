@@ -21,7 +21,7 @@ use crate::resource::PAGEABLE_IIDS;
 #[cfg(windows)]
 pub(crate) mod thin;
 
-const ALLOCATOR_IIDS: [Iid; 4] = [
+pub(crate) const ALLOCATOR_IIDS: [Iid; 4] = [
     guid(
         0x6102dee4,
         0xaf59,
@@ -37,7 +37,7 @@ const ALLOCATOR_IIDS: [Iid; 4] = [
 /// all their slots): those whose ids are the same as on PC, the console's
 /// own List5 and List6 (the title asks for List6), then the
 /// device child's.
-const LIST_IIDS: [Iid; 10] = [
+pub(crate) const LIST_IIDS: [Iid; 10] = [
     guid(
         0x7116d91c,
         0xe7e4,
@@ -709,6 +709,12 @@ pub(crate) struct Barrier {
     last: u64,
 }
 
+/// T4 (tests only): the title's barrier on what shaders wrote to `resource`.
+#[cfg(test)]
+pub(crate) fn test_uav_barrier(resource: This) -> Barrier {
+    Barrier { kind: 2, flags: 0, first: resource, second: 0, last: 0 }
+}
+
 /// The barrier on host resources, or `None` if it names a resource the host
 /// GPU does not have (buffers so far).
 #[cfg(windows)]
@@ -847,11 +853,33 @@ fn buffer_range(buffer: This, offset: u64, len: u64) -> Option<*mut u8> {
     Some(unsafe { data.add(offset as usize) })
 }
 
+/// T4's broken mode for scenario 1 (`queue::coherence_tests`): buffer copies
+/// are taken where they are recorded (at the title's call, or where
+/// `VICTORY_THIN`'s threads replay it) straight from title memory, not at
+/// submission. A process-wide switch: with `VICTORY_THIN` the call runs on a
+/// thread of ours.
+#[cfg(test)]
+pub(crate) static BREAK_COPY_AT_RECORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// T4's second broken mode for scenario 1: buffer copies are dropped.
+#[cfg(test)]
+pub(crate) static BREAK_COPY_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A copy of title memory that `list` records: on the card at its place in
 /// the list ([`crate::host::HostList::place_copy`]), or at submission.
 #[cfg(windows)]
 fn buffer_copy(this: This, list: &crate::host::HostList, to: *mut u8, from: *const u8, len: usize) {
     if len == 0 {
+        return;
+    }
+    // T4 broken mode (tests only): the copy taken when it is recorded.
+    #[cfg(test)]
+    if BREAK_COPY_DROPPED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(test)]
+    if BREAK_COPY_AT_RECORD.load(std::sync::atomic::Ordering::Relaxed) {
+        // SAFETY: both ranges are title buffers' (checked by the caller).
+        unsafe { std::ptr::copy(from, to, len) };
         return;
     }
     if list.place_copy(to as usize, from as usize, len) {
@@ -2111,7 +2139,16 @@ pub(crate) fn waits_by_list(lists: &[This]) -> Vec<Vec<ValueWait>> {
     by
 }
 
+/// T4's broken mode for scenario 7: a list's wait for a memory value is
+/// dropped (taken as met).
+#[cfg(test)]
+pub(crate) static BREAK_VALUE_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn wait_for(this: This, address: u64, comparison: u32, reference: u64, wide: bool) {
+    #[cfg(test)]
+    if BREAK_VALUE_WAITS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let wait = ValueWait {
         address,
         comparison,

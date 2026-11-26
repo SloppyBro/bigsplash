@@ -533,6 +533,15 @@ pub(crate) fn cover(at: usize, len: usize) -> Cover {
 /// shows it, which holds for every view of the section. The caller holds
 /// `crate::watch::title_memory_reading`: until it lets go the title sees
 /// the same pages at `at`.
+/// The section `[at, at + len)` shows, all of it from one run, and the
+/// offset of `at` in it (`crate::remapland`).
+pub(crate) fn section_of(at: usize, len: usize) -> Option<(usize, u64)> {
+    match cover_in(&views().views, at, len) {
+        Cover::Run(section, offset) => Some((section, offset)),
+        _ => None,
+    }
+}
+
 pub(crate) fn beside(at: usize, len: usize) -> Option<usize> {
     let known = {
         let v = views();
