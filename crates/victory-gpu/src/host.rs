@@ -10962,4 +10962,50 @@ mod gpu_upload_probe {
         };
         eprintln!("GPU upload heaps (OPTIONS16.GPUUploadHeapSupported): {}", host.mapped_card_memory());
     }
+
+    /// Whether this PC's card takes relaxed format casting (OPTIONS12), and
+    /// whether an R32_UINT render target / UAV texture made with
+    /// R9G9B9E5_SHAREDEXP among its castable formats can be read through an
+    /// R9G9B9E5 view (texture::alias's copies, recp #2269).
+    #[test]
+    #[ignore = "a probe of the PC's card, run by hand"]
+    fn relaxed_format_casting_probe() {
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        use windows::core::Interface;
+        let Some(host) = crate::host::host() else {
+            eprintln!("no host device");
+            return;
+        };
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS12::default();
+        // SAFETY: writes `options` of the given size.
+        let ok = unsafe {
+            host.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, (&raw mut options).cast(), size_of_val(&options) as u32).is_ok()
+        };
+        eprintln!("OPTIONS12 asked {ok}: RelaxedFormatCastingSupported {}, EnhancedBarriersSupported {}", options.RelaxedFormatCastingSupported.as_bool(), options.EnhancedBarriersSupported.as_bool());
+        let Ok(device) = host.device.cast::<ID3D12Device10>() else {
+            eprintln!("no ID3D12Device10");
+            return;
+        };
+        let desc = D3D12_RESOURCE_DESC1 {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: 256,
+            Height: 256,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_R32_UINT,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            ..Default::default()
+        };
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let castable = [DXGI_FORMAT_R9G9B9E5_SHAREDEXP];
+        let mut texture: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation with descriptions of ours.
+        let made = unsafe {
+            device.CreateCommittedResource3(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_COMMON, None, None, Some(&castable), &mut texture)
+        };
+        eprintln!("R32_UINT RT/UAV with castable R9G9B9E5: {made:?}");
+        let _ = host.log_messages();
+    }
 }
