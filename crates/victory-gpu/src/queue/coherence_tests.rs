@@ -23,8 +23,44 @@ struct Rig {
     value: u64,
 }
 
+/// The switches a game run has on by default that the crate's own tests turn
+/// off (the relay's second stage and `VICTORY_THIN`, see `shadow::relay` and
+/// `list::thin::wanted`): T4 judges what a game run does, so its "defaults"
+/// column sets them the way a run without any variables gets them.
+/// `VICTORY_T4_TEST_DEFAULTS=1` keeps the crate-test defaults instead. Either
+/// way, a variable already set wins. The switches are read once per process:
+/// when another test of the same run read them first (the whole crate's
+/// tests in one process) T4 says so and skips; run it alone
+/// (`cargo test ... coherence`). Whether the switches are as asked.
+pub(crate) fn production_defaults() -> bool {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("VICTORY_T4_TEST_DEFAULTS").is_some_and(|v| v == "1") {
+            return;
+        }
+        for (name, value) in [("VICTORY_RELAY", "2"), ("VICTORY_THIN", "1")] {
+            if std::env::var_os(name).is_none() {
+                // SAFETY: before any of the layer's threads read the environment (the first
+                // thing a T4 test does), and test threads run one at a time (--test-threads=1).
+                unsafe { std::env::set_var(name, value) };
+            }
+        }
+    });
+    let relay = std::env::var("VICTORY_RELAY").is_ok_and(|v| v == "1" || v == "2")
+        && std::env::var_os("VICTORY_KEEP_SNAPSHOTS").is_none_or(|v| v != "1");
+    let thin = std::env::var("VICTORY_THIN").is_ok_and(|v| v == "1");
+    let ok = crate::shadow::relay() == relay && crate::list::thin::wanted() == thin;
+    if !ok {
+        eprintln!("T4 skipped: VICTORY_RELAY/VICTORY_THIN were read by another test of this run before T4 set them; run T4 alone (filter `coherence`)");
+    }
+    ok
+}
+
 impl Rig {
     fn new() -> Option<Rig> {
+        if !production_defaults() {
+            return None;
+        }
         // `VICTORY_T4_LOG=1`: the layer's log on stderr.
         if std::env::var_os("VICTORY_T4_LOG").is_some() {
             let _ = tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::INFO).try_init();
@@ -148,7 +184,7 @@ fn coherence_1_a_copy_reads_its_source_as_it_is_when_submitted() {
     // Control (the timing): with the copy taken when recorded the check must
     // fail. Under VICTORY_THIN the call is replayed at submission, so record
     // time is submission time there and this mode is the correct one.
-    if !crate::switch::on("VICTORY_THIN") {
+    if !crate::list::thin::wanted() {
         crate::list::BREAK_COPY_AT_RECORD.store(true, Relaxed);
         let broken = scenario_1();
         crate::list::BREAK_COPY_AT_RECORD.store(false, Relaxed);
@@ -693,6 +729,9 @@ fn scenario_4(tell: bool) -> Option<Vec<u32>> {
 #[ignore = "known bug (T4 finding 26 Nov): under the shipping set the card's bytes land on the remapped pages"]
 fn coherence_4_a_remap_under_a_list_in_flight_keeps_the_new_pages() {
     let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() {
+        return;
+    }
     if !crate::shadow::relay() {
         // Without the relay a submission lands at once: nothing is in the
         // air when the title remaps (this case does not arise).
