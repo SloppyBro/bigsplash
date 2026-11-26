@@ -19,6 +19,7 @@
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
+pub use capture::world_started;
 #[cfg(windows)]
 mod compose;
 #[cfg(all(windows, feature = "capsule"))]

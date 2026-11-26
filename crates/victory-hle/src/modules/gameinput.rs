@@ -93,6 +93,22 @@ struct PadState {
     right_y: f32,
 }
 
+/// `pad` with `over`'s pressed buttons, deflected axes and pulled
+/// triggers on top (scripted input over a real pad).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn overlay(pad: PadState, over: PadState) -> PadState {
+    let axis = |base: f32, o: f32| if o != 0.0 { o } else { base };
+    PadState {
+        buttons: pad.buttons | over.buttons,
+        left_trigger: pad.left_trigger.max(over.left_trigger),
+        right_trigger: pad.right_trigger.max(over.right_trigger),
+        left_x: axis(pad.left_x, over.left_x),
+        left_y: axis(pad.left_y, over.left_y),
+        right_x: axis(pad.right_x, over.right_x),
+        right_y: axis(pad.right_y, over.right_y),
+    }
+}
+
 /// One key held down: scan code (0xE0xx when extended), character, key.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1193,15 +1209,17 @@ mod host {
             self.empty_until[slot] = None;
             #[allow(unused_mut)]
             let mut pad = convert(&state.Gamepad);
-            // The scripted keys (`VICTORY_KEYS`) also press the first
-            // pad's buttons, by the stand-in pad's table: with a real pad
-            // connected the stand-in is not there, and a title that listens
-            // to the pad (the title's start screen) saw nothing.
+            // The scripted keys (`VICTORY_KEYS`) also drive the first pad,
+            // by the stand-in pad's table (buttons, sticks, triggers): with
+            // a real pad connected the stand-in is not there, and a title
+            // that listens to the pad saw nothing of a scripted W or J.
             if slot == 0 {
-                for vk in scripted() {
-                    if let Some(&(_, button)) = super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk) {
-                        pad.buttons |= button;
-                    }
+                let keys: Vec<KeyState> = scripted()
+                    .into_iter()
+                    .map(|virtual_key| KeyState { virtual_key, ..Default::default() })
+                    .collect();
+                if !keys.is_empty() {
+                    pad = super::overlay(pad, super::fallback(&keys));
                 }
             }
             Some(pad)
@@ -1241,17 +1259,37 @@ mod host {
         }
     }
 
-    /// Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for
-    /// 0.2 s that long after input starts (`<from>-<to>:<key>`: all that
-    /// time), with or without focus. A key is a
-    /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
-    /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
+    /// Debugging aid: `VICTORY_KEYS=<seconds>[+<hold>]:<key>,...` holds
+    /// each key `hold` seconds (default 0.2) that long after input starts
+    /// (`<from>-<to>:<key>`: all that time), with or without focus. A time
+    /// written `w<seconds>` counts from the title's first 3D frame instead
+    /// (its opening cutscene; `victory_gpu::world_started`), whenever that
+    /// comes. A key is a letter, a digit, `Enter`, `Esc`, `Tab`, `Back`,
+    /// `Up`, `Down`, `Left`, `Right`, or a pad name: sticks
+    /// `LS_UP`/`LS_DOWN`/`LS_LEFT`/`LS_RIGHT` (W/S/A/D) and
+    /// `RS_UP`/`RS_DOWN`/`RS_LEFT`/`RS_RIGHT` (I/K/J/L), triggers `LT` (Z)
+    /// and `RT` (C), shoulders `LB` (Q) and `RB` (E). Keys reach the
+    /// keyboard, the stand-in pad, and the first real pad (sticks included),
+    /// e.g. `w30+0.6:RS_LEFT,w31+0.8:LS_DOWN`. From our old base (cce590c,
+    /// d36cb14): the harness's key files use both.
     fn scripted() -> Vec<u8> {
-        static SCRIPT: LazyLock<(Instant, Vec<(Duration, Duration, u8)>)> = LazyLock::new(|| {
+        static SCRIPT: LazyLock<(Instant, Vec<(bool, Duration, Duration, u8)>)> = LazyLock::new(|| {
             let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
             let keys = list.split(',').filter_map(|entry| {
                 let (at, key) = entry.split_once(':')?;
                 let vk = match key.trim() {
+                    "LS_UP" => b'W',
+                    "LS_DOWN" => b'S',
+                    "LS_LEFT" => b'A',
+                    "LS_RIGHT" => b'D',
+                    "RS_UP" => b'I',
+                    "RS_DOWN" => b'K',
+                    "RS_LEFT" => b'J',
+                    "RS_RIGHT" => b'L',
+                    "LT" => b'Z',
+                    "RT" => b'C',
+                    "LB" => b'Q',
+                    "RB" => b'E',
                     "Enter" => 0x0D,
                     "Esc" => 0x1B,
                     "Tab" => 0x09,
@@ -1265,20 +1303,30 @@ mod host {
                     }
                     _ => return None,
                 };
-                let time = |t: &str| Duration::try_from_secs_f64(t.trim().parse().ok()?).ok();
-                let (from, to) = match at.split_once('-') {
-                    Some((from, to)) => (time(from)?, time(to)?),
-                    None => (time(at)?, time(at)? + Duration::from_millis(200)),
+                let at = at.trim();
+                let (world, at) = match at.strip_prefix('w') {
+                    Some(rest) => (true, rest),
+                    None => (false, at),
                 };
-                Some((from, to, vk))
+                let time = |t: &str| Duration::try_from_secs_f64(t.trim().parse().ok()?).ok();
+                let (from, to) = match (at.split_once('-'), at.split_once('+')) {
+                    (Some((from, to)), _) => (time(from)?, time(to)?),
+                    (None, Some((from, hold))) => (time(from)?, time(from)? + time(hold)?),
+                    (None, None) => (time(at)?, time(at)? + Duration::from_millis(200)),
+                };
+                Some((world, from, to, vk))
             });
             (Instant::now(), keys.collect())
         });
         let (start, keys) = &*SCRIPT;
         let now = start.elapsed();
+        let world = victory_gpu::world_started().map(|w| w.elapsed());
         keys.iter()
-            .filter(|&&(from, to, _)| (from..to).contains(&now))
-            .map(|&(_, _, vk)| vk)
+            .filter(|&&(from_world, from, to, _)| {
+                let now = if from_world { world } else { Some(now) };
+                now.is_some_and(|now| (from..to).contains(&now))
+            })
+            .map(|&(_, _, _, vk)| vk)
             .collect()
     }
 

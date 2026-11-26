@@ -120,6 +120,16 @@ fn world_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_CAPTURE_WORLD").is_some())
 }
 
+/// When the first frame of 500 draws or more was presented, whether or not
+/// frames are captured: the title's first 3D frame (its opening cutscene).
+static WORLD_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// When the title's first 3D frame (500 draws or more) was presented, once
+/// it has been: scripted keys can be timed from it (`VICTORY_KEYS=w5:Enter`).
+pub fn world_started() -> Option<std::time::Instant> {
+    WORLD_AT.get().copied()
+}
+
 /// The first frame that ran 500 draws or more (`VICTORY_CAPTURE_WORLD`).
 static WORLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
@@ -128,6 +138,9 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let before = LAST.swap(drawn, Relaxed);
+    if drawn.saturating_sub(before) >= 500 && WORLD_AT.get().is_none() {
+        let _ = WORLD_AT.set(std::time::Instant::now());
+    }
     if world_on()
         && drawn.saturating_sub(before) >= 500
         && WORLD.compare_exchange(u64::MAX, frame, Relaxed, Relaxed).is_ok()
