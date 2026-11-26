@@ -30,6 +30,8 @@ use super::wire::{
 };
 
 pub mod diverge;
+#[cfg(feature = "capsule")]
+mod bridge;
 pub mod look;
 mod merge;
 pub mod pixel;
