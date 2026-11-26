@@ -2272,6 +2272,25 @@ impl CardPlan {
     }
 }
 
+/// The host trace's record of a list step (`crate::hosttrace`).
+fn trace_step(step: &Step) {
+    use crate::hosttrace::step as k;
+    let span = |s: &std::sync::Arc<crate::shadow::Shadow>| s.span();
+    let (kind, copy, at, len) = match step {
+        // (A copy: its source in the copy's place.)
+        &Step::Copy(dst, src, len) => (k::COPY, (src as u64, 0), dst as u64, len as u64),
+        &Step::Fill(_, src, len, _) => (k::FILL, (0, 0), src as u64, len as u64),
+        Step::Placed(_) => (k::PLACED, (0, 0), 0, 0),
+        Step::Refresh(s, at, len) => (k::REFRESH, span(s), *at as u64, *len as u64),
+        Step::Run(_) => (k::RUN, (0, 0), 0, 0),
+        Step::Host(_, (from, to)) => (k::HOST, (0, 0), *from as u64, (*to - *from) as u64),
+        Step::GpuWrite(s, at, len) => (k::GPU_WRITE, span(s), *at as u64, *len as u64),
+        Step::Texture(_) => (k::TEXTURE, (0, 0), 0, 0),
+        Step::Plane((from, len), _) => (k::PLANE, (0, 0), *from as u64, *len as u64),
+    };
+    crate::hosttrace::step(kind, copy, at, len);
+}
+
 /// Of what goes up to copies in the card's memory: bytes and ranges to copies
 /// no shader was declared writing, then to the others.
 static CARD_SPLIT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
@@ -4478,6 +4497,10 @@ impl Host {
                         // copy (it has hashes of its pieces): what a copy in
                         // a GPU upload heap would not send up (`CARD_SPLIT`).
                         let k = if before.is_some() { 2 } else { 0 };
+                        if crate::hosttrace::recording() {
+                            let (start, len) = shadow.span();
+                            crate::hosttrace::note(crate::hosttrace::Kind::CardSend, [start, len, ranges.len() as u64, bytes, u64::from(before.is_some())]);
+                        }
                         CARD_SPLIT[k].fetch_add(bytes, Ordering::Relaxed);
                         CARD_SPLIT[k + 1].fetch_add(ranges.len() as u64, Ordering::Relaxed);
                         crate::shadow::CARD_STATS[0].fetch_add(bytes, Ordering::Relaxed);
@@ -5727,6 +5750,7 @@ impl Host {
         let behind = late && flying();
         stage.next("submit: gathering what to ask about");
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
+        crate::hosttrace::note(crate::hosttrace::Kind::Submission, [this_submission, 0, 0, 0, 0]);
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
         let unmappings_seen = crate::remapland::seen();
@@ -5920,6 +5944,10 @@ impl Host {
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock);
+            crate::hosttrace::note(
+                crate::hosttrace::Kind::SubmissionEnd,
+                [this_submission, started.elapsed().as_micros() as u64, 0, 0, 0],
+            );
             let sent = Sent {
                 number: this_submission,
                 seen: unmappings_seen,
@@ -7528,6 +7556,9 @@ impl HostList {
         for (i, step) in self.deferred().copies.iter().enumerate() {
             if matches!(step, Step::Copy(..) | Step::Fill(..)) && taken(i) {
                 continue;
+            }
+            if crate::hosttrace::recording() {
+                trace_step(step);
             }
             let (started, copied) = match step {
                 &Step::Copy(dst, src, len) => {

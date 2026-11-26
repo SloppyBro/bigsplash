@@ -1349,3 +1349,33 @@ fn coherence_9_a_partly_committed_block_is_read_and_followed() {
     assert_eq!(first, want(0x1000), "the first read of a partly committed block");
     assert_eq!(second, want(0x2000), "the read after a write into a partly committed block");
 }
+
+/// The host trace (`crate::hosttrace`) records a dispatch's submission: its
+/// begin and end, the shader-written range of the destination's copy, and
+/// the refresh of the source's.
+#[test]
+fn host_trace_records_a_submission_s_steps() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(mut rig) = Rig::new() else { return };
+    const N: usize = 64 * 4;
+    let (src, dst) = (crate::resource::test_buffer(N as u64), crate::resource::test_buffer(N as u64));
+    let reader = Reader::new();
+    let dir = std::env::temp_dir().join(format!("hosttrace-test-{}", std::process::id()));
+    crate::hosttrace::test_record(&dir, true);
+    reader.record(rig.list, src, dst, (N / 4) as u32);
+    rig.submit_and_wait();
+    crate::hosttrace::test_record(&dir, false);
+    let trace = crate::hosttrace::read(&dir.join("trace.bin")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    use crate::hosttrace::{Kind, step};
+    let kinds: Vec<u64> = trace.iter().map(|r| r.0).collect();
+    let steps: Vec<u64> = trace.iter().filter(|r| r.0 == Kind::Step as u64).map(|r| r.1[0]).collect();
+    eprintln!("host trace: {} records, kinds {kinds:?}, steps {steps:?}", trace.len());
+    assert!(kinds.contains(&(Kind::Submission as u64)) && kinds.contains(&(Kind::SubmissionEnd as u64)), "no submission recorded");
+    assert!(steps.contains(&step::GPU_WRITE), "the dispatch's shader write is not recorded");
+    let moved = trace.iter().filter(|r| r.0 == Kind::Moved as u64).count();
+    eprintln!("host trace: {moved} moves recorded");
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+}

@@ -4129,6 +4129,11 @@ impl Shadow {
         } else {
             crate::host::copy_mapped(at, from as *const u8, to - from, false);
         }
+        if crate::hosttrace::recording() && from < to {
+            // SAFETY: the bytes just copied, inside the mapping.
+            let taken = unsafe { std::slice::from_raw_parts(at.cast_const(), to - from) };
+            crate::hosttrace::moved(from as u64, taken, self.start);
+        }
         // After the bytes are in: a snapshot taken meanwhile is not current.
         self.changed(from - start, to - start);
         self.card_changed(from - start, to - start);
@@ -4925,6 +4930,18 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
         crate::host::retire(shadow);
     }
     n
+}
+
+/// The host trace's list of copies (`crate::hosttrace`, when it begins):
+/// title buffers' (kind 2, 1 in the card's memory) and windows' (3).
+pub(crate) fn trace_copies() {
+    for shadow in carded_copies() {
+        let (start, len) = shadow.span();
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, 1, 0, 0]);
+    }
+    for (start, len, window) in spans() {
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, if window { 3 } else { 2 }, 0, 0]);
+    }
 }
 
 /// For the in-place census (`crate::inplace`): the title buffers (start,
