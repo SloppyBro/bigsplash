@@ -19,7 +19,15 @@
 mod ambient;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod capture;
+#[cfg(all(windows, feature = "diagnostics"))]
 pub use capture::world_started;
+/// When the title's first 3D frame was presented: only diagnostics builds
+/// count draws per frame, so without them never (keys timed `w<seconds>`
+/// then never fire).
+#[cfg(not(all(windows, feature = "diagnostics")))]
+pub fn world_started() -> Option<std::time::Instant> {
+    None
+}
 #[cfg(windows)]
 mod compose;
 #[cfg(all(windows, feature = "capsule"))]
