@@ -3511,14 +3511,20 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
         let mut adapter = None;
         // `VICTORY_REPLAY_WARP=1`: the software adapter. Slow, but a fault
         // there cannot hang the desktop's card (and WARP reports it).
-        if std::env::var_os("VICTORY_REPLAY_WARP").is_some_and(|v| v == "1") {
+        // (`VICTORY_D3D12_WARP=1`, the crate tests' name, means the same here:
+        // a replay meant for WARP once ran on the desktop's card and hung it.)
+        let warp_asked = ["VICTORY_REPLAY_WARP", "VICTORY_D3D12_WARP"]
+            .iter()
+            .any(|n| std::env::var_os(n).is_some_and(|v| v == "1"));
+        if warp_asked {
             let warp: IDXGIAdapter1 = factory.EnumWarpAdapter()?;
             let mut device: Option<ID3D12Device> = None;
             D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device)?;
             let device = device.context("no WARP device")?;
             let _ = LAST_DEVICE.set(device.clone());
             let info = device.cast::<ID3D12InfoQueue>().ok();
-            eprintln!("replay: on WARP (VICTORY_REPLAY_WARP=1)");
+            let name = warp.GetDesc1().map(|d| String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_owned());
+            eprintln!("replay: adapter {} (WARP, the software adapter)", name.unwrap_or_default());
             return Ok((device, info));
         }
         for i in 0.. {
@@ -3539,8 +3545,15 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
         }
         let mut device: Option<ID3D12Device> = None;
         match &adapter {
-            Some(a) => D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, &mut device)?,
-            None => D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?,
+            Some(a) => {
+                let name = a.GetDesc1().map(|d| String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_owned());
+                eprintln!("replay: adapter {} (the card; VICTORY_REPLAY_WARP=1 for the software adapter)", name.unwrap_or_default());
+                D3D12CreateDevice(a, D3D_FEATURE_LEVEL_12_0, &mut device)?
+            }
+            None => {
+                eprintln!("replay: adapter: the system's default (the recorded one is not here)");
+                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?
+            }
         }
         let device = device.context("no device")?;
         let _ = LAST_DEVICE.set(device.clone());
