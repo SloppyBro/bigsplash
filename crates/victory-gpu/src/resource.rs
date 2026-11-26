@@ -2035,7 +2035,21 @@ pub(crate) fn let_go_idle() {
     static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let keep = *KEEP
         .get_or_init(|| !matches!(std::env::var("VICTORY_TEXTURE_KEEP").as_deref(), Ok("0") | Ok("1")));
+    // `VICTORY_VRAM_TARGET=<percent>` (resident lane, off by default): the
+    // card's memory as the system counts it, all of it, is held under that
+    // share of the budget by letting the longest-idle copies of filled
+    // textures go (idle a second and IDLE_FRAMES frames at least). Without
+    // it the count leaves out the texture pool's room, and cg3 sat at 16.1 GB
+    // of a 14.9 GB budget with 11.5 GB of the PC's memory used by the card.
+    static TARGET: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    let target = *TARGET.get_or_init(|| {
+        std::env::var("VICTORY_VRAM_TARGET").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|p| p.clamp(60, 100))
+    });
     let (idle_ms, most) = match memory {
+        Some([budget, used, ..]) if target.is_some() && budget > 0 => {
+            let line = budget / 100 * target.unwrap_or(100);
+            if used > line { (1_000, used - line) } else { (600_000, u64::MAX) }
+        }
         Some([budget, used, ..]) if keep => {
             let used = used.saturating_sub(crate::pool::texture_room())
                 + crate::shadow::card_room_kept()
