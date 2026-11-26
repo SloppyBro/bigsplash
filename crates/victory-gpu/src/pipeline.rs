@@ -155,9 +155,19 @@ impl Shader {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
-                    let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &self.container);
-                    if let Ok(t) = &done {
-                        let _ = std::fs::write(dir.join(format!("{stem}.dxil")), &t.host.dxil);
+                    // Only programs the folder lacks: the container is the program (its name
+                    // is its hash), so one already there is the same; every run rewrote some
+                    // 2,700 files (200 MB) before. A translation is written beside a new
+                    // container, and where only it is missing.
+                    let cdxil = dir.join(format!("{stem}.cdxil"));
+                    if !cdxil.exists() {
+                        let _ = std::fs::write(&cdxil, &self.container);
+                    }
+                    let dxil = dir.join(format!("{stem}.dxil"));
+                    if let Ok(t) = &done
+                        && !dxil.exists()
+                    {
+                        let _ = std::fs::write(&dxil, &t.host.dxil);
                     }
                 }
                 if let Ok(t) = &done {
