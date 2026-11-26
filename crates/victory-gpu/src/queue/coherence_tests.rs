@@ -412,3 +412,65 @@ fn coherence_5_a_physical_page_write_reaches_the_next_read() {
     let (_, broken) = broken.expect("the same host");
     assert_ne!(broken, want(0x2000), "the broken mode passed: the scenario cannot fail");
 }
+
+fn scenario_3(both_told: bool) -> Option<(Vec<u32>, Vec<u32>)> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE};
+    const N: usize = 64 * 4;
+    const BYTES: usize = 1 << 16;
+    Rig::new()?;
+    // SAFETY: a fresh section, mapped twice; both views are title memory
+    // (the title maps one physical page at two addresses).
+    let (one, two) = unsafe {
+        let section = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, BYTES as u32, std::ptr::null());
+        let one = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, BYTES).Value as usize;
+        let two = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, BYTES).Value as usize;
+        crate::inplace::title_memory_view(one, BYTES, section as usize, 0);
+        if both_told {
+            crate::inplace::title_memory_view(two, BYTES, section as usize, 0);
+        }
+        (one, two)
+    };
+    let src = crate::resource::test_buffer_at(one as u64, BYTES as u64);
+    let dst = crate::resource::test_buffer(N as u64);
+    let d = mapped(dst);
+    let reader = Reader::new();
+    let read = || -> Vec<u32> {
+        let mut rig = Rig::new().expect("the same host");
+        // SAFETY: N bytes of dst.
+        unsafe { d.write_bytes(0xEE, N) };
+        reader.record(rig.list, src, dst, (N / 4) as u32);
+        rig.submit_and_wait();
+        bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    };
+    let fill = |at: usize, base: u32| {
+        for i in 0..N / 4 {
+            // SAFETY: inside the view (a guard may fault and open it).
+            unsafe { (at as *mut u32).add(i).write_volatile(base + i as u32) };
+        }
+    };
+    fill(one, 0x1000);
+    let first = read();
+    // The title writes the same page through its other address.
+    fill(two, 0x3000);
+    let second = read();
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some((first, second))
+}
+
+/// Scenario 3 (X3): two title addresses of one page; the CPU writes through
+/// the one the card's buffer does not use, and the card's next read of the
+/// buffer must see it.
+#[test]
+fn coherence_3_a_write_through_the_other_view_reaches_the_card() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((first, second)) = scenario_3(true) else { return };
+    let want = |base: u32| (0..64u32).map(|i| base + i).collect::<Vec<_>>();
+    assert_eq!(first, want(0x1000), "the first read");
+    assert_eq!(second, want(0x3000), "the read after a write through the other view has the bytes from before");
+    // Control: the layer not told of the second view: the check must fail.
+    let (_, broken) = scenario_3(false).expect("the same host");
+    assert_ne!(broken, want(0x3000), "the broken mode passed: the scenario cannot fail");
+}
