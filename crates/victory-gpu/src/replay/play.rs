@@ -3549,6 +3549,69 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
     }
 }
 
+/// `--check-contents`: what the load's texture copies would read, checked
+/// without running anything on the card (a device is made only for its
+/// footprints). For each texture part of the capture's contents: whether the
+/// footprints of its subresources on this device need more bytes than the
+/// part holds (a copy would then read past its part, and past the staging
+/// buffer at a batch's end), and whether the description is one the device
+/// takes at all. Lines in the order the load copies them.
+pub fn check_contents(folder: &Path) -> Result<Vec<String>> {
+    let folder = find(folder)?;
+    let frame = Frame::read(&folder.join("frame.bin"))?;
+    let (device, _) = make_device(&frame, false, false)?;
+    let by_id: HashMap<u32, &wire::Resource> = frame.resources.iter().map(|r| (r.id, r)).collect();
+    let mut out = Vec::new();
+    let (mut textures, mut short, mut invalid, mut missing) = (0usize, 0usize, 0usize, 0usize);
+    // The load's batches: parts laid out 512-aligned up to STAGING.
+    let (mut at, mut batch) = (0u64, 0usize);
+    for (n, c) in frame.contents.iter().enumerate() {
+        at = at.next_multiple_of(512);
+        if at + c.len > STAGING && at > 0 {
+            batch += 1;
+            at = 0;
+        }
+        let here = at;
+        at += c.len;
+        let Some(r) = by_id.get(&c.res) else {
+            missing += 1;
+            continue;
+        };
+        if r.desc.dimension == D3D12_RESOURCE_DIMENSION_BUFFER.0 {
+            continue;
+        }
+        textures += 1;
+        let desc = gpu::to_desc(&r.desc);
+        // SAFETY: a plain query.
+        let info = unsafe { device.GetResourceAllocationInfo(0, &[desc]) };
+        if info.SizeInBytes == u64::MAX {
+            invalid += 1;
+            out.push(format!(
+                "part {n} (batch {batch} at {here:#x}): #{} '{}' {}x{}x{} m{} f{}: the device refuses this description",
+                r.id, r.name, r.desc.width, r.desc.height, r.desc.depth, r.desc.mips, r.desc.format
+            ));
+            continue;
+        }
+        let (_, total) = gpu::footprints(&device, &desc, c.first as u32, c.count);
+        if total > c.len {
+            short += 1;
+            if out.len() < 200 {
+                out.push(format!(
+                    "part {n} (batch {batch} at {here:#x}): #{} '{}' {}x{}x{} m{} f{} subresources {}+{}: footprints need {} bytes, the part has {} ({} short)",
+                    r.id, r.name, r.desc.width, r.desc.height, r.desc.depth, r.desc.mips, r.desc.format,
+                    c.first, c.count, total, c.len, total - c.len
+                ));
+            }
+        }
+    }
+    out.push(format!(
+        "{} parts in {} batches: {textures} of textures, {short} shorter than their footprints, {invalid} refused descriptions, {missing} of resources not in the capture",
+        frame.contents.len(),
+        batch + 1
+    ));
+    Ok(out)
+}
+
 /// The replay's device, for [`removal_report`].
 static LAST_DEVICE: std::sync::OnceLock<ID3D12Device> = std::sync::OnceLock::new();
 

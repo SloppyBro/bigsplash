@@ -156,6 +156,11 @@ pub(crate) struct Replay {
     /// With --flow: draws too.
     #[arg(long)]
     flow_draws: bool,
+    /// Check, without running anything on the card, whether the load's
+    /// texture copies would read past their parts (a device is made only for
+    /// footprints).
+    #[arg(long)]
+    check_contents: bool,
     /// With --flow: heap slots shown from each place named.
     #[arg(long, default_value_t = 40)]
     flow_slots: u32,
@@ -262,6 +267,12 @@ pub(crate) fn run(r: Replay) -> Result<()> {
     if let Some(text) = &r.listing {
         let lists = range(text).with_context(|| format!("--listing {text}"))?;
         return play::listing(&r.folder, lists, &mut |line| println!("{line}"));
+    }
+    if r.check_contents {
+        for line in play::check_contents(&r.folder)? {
+            println!("{line}");
+        }
+        return Ok(());
     }
     if let Some(text) = &r.flow {
         let lists = range(text).with_context(|| format!("--flow {text}"))?;
