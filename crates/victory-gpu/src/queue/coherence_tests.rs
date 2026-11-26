@@ -48,6 +48,26 @@ impl Rig {
         Some(Rig { queue, allocator, list, fence, value: 0 })
     }
 
+    /// Closes the list and submits it; `wait` waits for it.
+    fn submit(&mut self) {
+        assert_eq!(slot::<Close>(self.list, 0x48)(self.list), S_OK);
+        slot::<Execute>(self.queue, 0x50)(self.queue, 1, &self.list);
+        self.value += 1;
+        // SAFETY: one of our queues; its first field is the table.
+        let table = unsafe { *self.queue.cast::<*const *const ()>() };
+        let at = if table == NEWER_FUNCTIONS.0.as_ptr() { 0x80 } else { 0x70 };
+        assert_eq!(slot::<Signal>(self.queue, at)(self.queue, self.fence, self.value), S_OK);
+    }
+
+    fn wait(&self) {
+        let completed = slot::<extern "system" fn(This) -> u64>(self.fence, 0x40);
+        let started = std::time::Instant::now();
+        while completed(self.fence) < self.value {
+            assert!(started.elapsed().as_secs() < 30, "the card did not finish the list");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// Closes the list, submits it, and waits until the card has run it.
     fn submit_and_wait(&mut self) {
         assert_eq!(slot::<Close>(self.list, 0x48)(self.list), S_OK);
@@ -530,4 +550,58 @@ fn coherence_6_a_descriptor_written_after_recording_is_the_one_used() {
         release(o);
     }
     assert_eq!(got, want, "the dispatch read the descriptor as it was when recorded");
+}
+
+fn scenario_7() -> Option<Vec<u32>> {
+    const N: usize = 256;
+    let (mut a, mut b) = (Rig::new()?, Rig::new()?);
+    let (flag, src, next, dst) = (
+        crate::resource::test_buffer(256),
+        crate::resource::test_buffer(N as u64),
+        crate::resource::test_buffer(N as u64),
+        crate::resource::test_buffer(N as u64),
+    );
+    let (f, s, n, d) = (mapped(flag), mapped(src), mapped(next), mapped(dst));
+    // SAFETY: the buffers' bytes, ours.
+    unsafe {
+        f.write_bytes(0, 256);
+        for i in 0..N / 4 {
+            s.cast::<u32>().add(i).write(0x1000 + i as u32);
+            n.cast::<u32>().add(i).write(0x7000 + i as u32);
+        }
+        d.write_bytes(0xEE, N);
+    }
+    let flag_gpu = slot::<extern "system" fn(This) -> u64>(flag, 0x58)(flag);
+    // Queue A: wait until the flag is 1, then copy src to dst.
+    slot::<extern "system" fn(This, u64, u32, u64)>(a.list, 0x238)(a.list, flag_gpu, 3, 1);
+    slot::<CopyRegion>(a.list, 0x78)(a.list, dst, 0, src, 0, N as u64);
+    // Queue B: put the next bytes in src, then set the flag.
+    slot::<CopyRegion>(b.list, 0x78)(b.list, src, 0, next, 0, N as u64);
+    slot::<extern "system" fn(This, u64, u32, u32, u32)>(b.list, 0x228)(b.list, flag_gpu, 1, 0, 0);
+    a.submit();
+    b.submit();
+    b.wait();
+    a.wait();
+    let got = bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [flag, src, next, dst] {
+        release(o);
+    }
+    Some(got)
+}
+
+/// Scenario 7 (X10): a list on one queue waits for a memory value a list on
+/// another queue writes after putting new bytes in a buffer; what the first
+/// list copies after its wait must be those new bytes.
+#[test]
+fn coherence_7_a_wait_for_a_value_another_queue_writes_orders_the_copy() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(got) = scenario_7() else { return };
+    let want: Vec<u32> = (0..64u32).map(|i| 0x7000 + i).collect();
+    assert_eq!(got, want, "the copy after the wait has the bytes from before the other queue's write");
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::list::BREAK_VALUE_WAITS.store(true, Relaxed);
+    let broken = scenario_7();
+    crate::list::BREAK_VALUE_WAITS.store(false, Relaxed);
+    assert_ne!(broken.expect("the same host"), want, "the broken mode (waits dropped) passed: the scenario cannot fail");
 }

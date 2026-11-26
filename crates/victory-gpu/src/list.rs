@@ -2133,7 +2133,16 @@ pub(crate) fn waits_by_list(lists: &[This]) -> Vec<Vec<ValueWait>> {
     by
 }
 
+/// T4's broken mode for scenario 7: a list's wait for a memory value is
+/// dropped (taken as met).
+#[cfg(test)]
+pub(crate) static BREAK_VALUE_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn wait_for(this: This, address: u64, comparison: u32, reference: u64, wide: bool) {
+    #[cfg(test)]
+    if BREAK_VALUE_WAITS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let wait = ValueWait {
         address,
         comparison,
