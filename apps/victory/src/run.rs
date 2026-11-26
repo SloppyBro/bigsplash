@@ -72,6 +72,12 @@ pub fn run(
     drop(prepared);
     drop(original);
     victory_hle::runtime::set_main_image(image.base());
+    // VICTORY_TITLE_WATCHDOG=0 / VICTORY_TITLE_POKE (debugging aids).
+    victory_hle::runtime::poke_title(
+        image.base(),
+        image.info().size_of_image as usize,
+        hash.as_ref(),
+    );
     victory_hle::runtime::set_image_path(image.base(), exe);
     println!(
         "mapped at      {:#x} (preferred {:#x})",

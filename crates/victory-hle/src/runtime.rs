@@ -20,6 +20,115 @@ pub fn main_image() -> Option<usize> {
     }
 }
 
+/// The title's hang watchdog (build b99f876b74d4a77f, the 1.0.2.1 exe): a
+/// thread (exe+2215a60) wakes every second and, after 30 s with no main-loop
+/// heartbeat (exe+22159f0 stores the time at exe+71b6338), calls its hang
+/// callback (exe+23cf620), which writes 0x4d8bd421 to address 0 on purpose.
+/// A long stall of ours (a capture writing gigabytes, a frame shot, running
+/// out of card memory) then ends the run as "write 0x0: nothing mapped
+/// there" at exe+23cf683 (cap3f, capb2, capb1, nc1). The title stops the
+/// watchdog itself at shutdown by setting the byte at exe+71b6340 to 1
+/// (exe+22161b0); the thread checks it every second and returns.
+const WATCHDOG_BUILD: &str = "b99f876b74d4a77f";
+const WATCHDOG_STOP_RVA: usize = 0x71b6340;
+
+/// Debugging aids on the title's main image, before its code runs:
+///
+/// * `VICTORY_TITLE_WATCHDOG=0` stops the title's hang watchdog (see
+///   [`WATCHDOG_BUILD`]), as its own shutdown does; only for that build.
+/// * `VICTORY_TITLE_POKE=<rva>=<hex bytes>[,...]` (e.g. `71b6340=01`)
+///   writes bytes into the image (any build: the RVAs are the build's).
+///
+/// `hash` is the original file's BLAKE3 (hex); `size` the image's size.
+/// Each write is logged with the bytes before and after.
+pub fn poke_title(base: usize, size: usize, hash: &str) {
+    let mut pokes: Vec<(usize, Vec<u8>)> = Vec::new();
+    if std::env::var_os("VICTORY_TITLE_WATCHDOG").is_some_and(|v| v == "0") {
+        if hash.starts_with(WATCHDOG_BUILD) {
+            pokes.push((WATCHDOG_STOP_RVA, vec![1]));
+        } else {
+            tracing::warn!(
+                hash,
+                "VICTORY_TITLE_WATCHDOG=0: not the build whose watchdog we know; left alone"
+            );
+        }
+    }
+    for entry in std::env::var("VICTORY_TITLE_POKE")
+        .unwrap_or_default()
+        .split(',')
+    {
+        let Some((rva, bytes)) = entry.trim().split_once('=') else {
+            continue;
+        };
+        let rva = usize::from_str_radix(rva.trim().trim_start_matches("0x"), 16);
+        let hex = bytes.trim();
+        let bytes: Option<Vec<u8>> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok())
+            .collect();
+        match (rva, bytes) {
+            (Ok(rva), Some(bytes)) if !bytes.is_empty() && hex.len() % 2 == 0 => {
+                pokes.push((rva, bytes))
+            }
+            _ => tracing::warn!(
+                entry,
+                "VICTORY_TITLE_POKE: not <hex rva>=<hex bytes>; skipped"
+            ),
+        }
+    }
+    for (rva, bytes) in pokes {
+        if rva.checked_add(bytes.len()).is_none_or(|end| end > size) {
+            tracing::warn!(
+                rva = format_args!("{rva:#x}"),
+                size,
+                "title poke outside the image; skipped"
+            );
+            continue;
+        }
+        let at = base + rva;
+        // SAFETY: inside the mapped image; read before title code runs.
+        let before: Vec<u8> = (0..bytes.len())
+            .map(|i| unsafe { ((at + i) as *const u8).read_volatile() })
+            .collect();
+        if write_image(at, &bytes) {
+            tracing::info!(
+                rva = format_args!("{rva:#x}"),
+                before = format_args!("{before:02x?}"),
+                after = format_args!("{bytes:02x?}"),
+                "title image poked"
+            );
+        } else {
+            tracing::warn!(
+                rva = format_args!("{rva:#x}"),
+                "title poke: the page could not be made writable"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn write_image(at: usize, bytes: &[u8]) -> bool {
+    use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
+    let mut old = 0;
+    // SAFETY: pages of the title's image, made writable for the copy and
+    // given their protection back.
+    unsafe {
+        if VirtualProtect(at as *const _, bytes.len(), PAGE_READWRITE, &mut old) == 0 {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
+        let mut ignored = 0;
+        VirtualProtect(at as *const _, bytes.len(), old, &mut ignored);
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn write_image(at: usize, bytes: &[u8]) -> bool {
+    // SAFETY: as above.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+    true
+}
+
 /// Original file of each title image we mapped, by base address.
 static IMAGE_PATHS: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
 
@@ -239,9 +348,9 @@ pub fn title() -> Title {
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-        ProcessPowerThrottling, SetProcessInformation,
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
     };
     // Also: the system does not run this process at reduced speed (its
     // "efficiency mode": lower clock, the slow cores of a hybrid processor)
@@ -327,5 +436,39 @@ mod tests {
         assert_eq!(t.id, 0x639A_A8DD);
         assert_eq!(t.store_id, "9&C");
         assert_eq!(t.storage_bytes, 1024 << 20);
+    }
+}
+
+#[cfg(test)]
+mod poke_tests {
+    /// Pokes land inside the image and are bounds-checked; the watchdog
+    /// switch acts only on the build it knows.
+    #[test]
+    fn title_pokes_write_their_bytes() {
+        let mut image = vec![0u8; 0x1000];
+        let base = image.as_mut_ptr() as usize;
+        // SAFETY: the only test that sets these variables.
+        unsafe {
+            std::env::set_var(
+                "VICTORY_TITLE_POKE",
+                "10=a1b2,0xff0=0102030405060708090a0b0c0d0e0f1011,zz=01",
+            );
+            std::env::set_var("VICTORY_TITLE_WATCHDOG", "0");
+        }
+        super::poke_title(base, image.len(), "0123456789abcdef");
+        unsafe {
+            std::env::remove_var("VICTORY_TITLE_POKE");
+            std::env::remove_var("VICTORY_TITLE_WATCHDOG");
+        }
+        assert_eq!(&image[0x10..0x12], &[0xa1, 0xb2]);
+        assert!(
+            image[0xff0..].iter().all(|&b| b == 0),
+            "past the end: skipped"
+        );
+        assert_eq!(
+            image.iter().filter(|&&b| b != 0).count(),
+            2,
+            "an unknown build's watchdog is left alone"
+        );
     }
 }
