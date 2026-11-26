@@ -437,6 +437,9 @@ struct Capsule {
     /// Per dispatch seq: its table ranges compared at submission
     /// (`table-at-submit` labels: `seq=S va len same|DIFFERS`).
     submit_tables: HashMap<u64, Vec<String>>,
+    /// Title bytes the host uploaded (`cpu_write`): seq, va, end. What the
+    /// title's CPU wrote, so a read of them has its writer.
+    cpu_writes: Vec<(u64, u64, u64)>,
 }
 
 /// A title copy command (buffer region, memory or resource).
@@ -476,6 +479,8 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
     let mut copies: Vec<Copy> = Vec::new();
     let mut frames: Vec<(u64, String)> = Vec::new();
     let mut submit_tables: HashMap<u64, Vec<String>> = HashMap::new();
+    let mut copy_va: HashMap<u64, u64> = HashMap::new();
+    let mut cpu_writes = Vec::new();
     for l in events.lines() {
         let Some(j) = Json::parse(l) else { continue };
         let seq = j.get("seq").and_then(Json::u64).unwrap_or(0);
@@ -516,6 +521,17 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
                     (g("heap") as u32, g("slot") as u32),
                     (g("title_va"), len, kind),
                 );
+            }
+            Some("copy") => {
+                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+                copy_va.insert(g("id"), g("va"));
+            }
+            Some("cpu_write") => {
+                let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
+                if let Some(va) = copy_va.get(&g("copy")) {
+                    let lo = va + g("off");
+                    cpu_writes.push((seq, lo, lo + g("len")));
+                }
             }
             Some("merge") => {
                 let g = |k| j.get(k).and_then(Json::u64).unwrap_or(0);
@@ -611,6 +627,7 @@ fn load_capsule(dir: &Path) -> Result<Capsule> {
         views,
         copies,
         submit_tables,
+        cpu_writes,
     })
 }
 
@@ -1220,4 +1237,275 @@ fn place(access: &str) -> String {
         Some((_, rest)) => rest.split_once(' ').map_or(rest, |r| r.1).to_owned(),
         None => head.to_owned(),
     }
+}
+
+/// `victory dataflow gaps <capsule>`: what the capture missed. Every title
+/// range a captured dispatch reads that no captured step writes anywhere in
+/// the capsule (dispatch, title copy) and the title's CPU did not upload is
+/// a gap: its writer is a pass the capture did not record. For each gap:
+/// its readers, the window it was written in (after the last captured
+/// dispatch before the first reader), and the captured outputs nobody in
+/// the capsule reads (likely that pass's inputs). Then candidate pipelines
+/// from the index, ranked, and a VICTORY_CAPSULE_ALSO line with the
+/// captured pipelines plus the candidates.
+pub(crate) fn gaps(
+    index: Option<PathBuf>,
+    capsule: &Path,
+    log: Option<PathBuf>,
+    max: usize,
+) -> Result<()> {
+    let dir = index_dir(index)?;
+    let cap = load_capsule(capsule)?;
+    let flows = capsule_flows(&dir, &cap)?;
+    let steps = steps(&cap, &flows);
+    let overlaps = |a: &Written, lo: u64, hi: u64| a.lo < hi && lo < a.hi;
+    let written_anywhere = |lo: u64, hi: u64| {
+        steps
+            .iter()
+            .any(|s| s.writes.iter().any(|w| overlaps(w, lo, hi)))
+    };
+    let cpu = |lo: u64, hi: u64| cap.cpu_writes.iter().any(|c| c.1 < hi && lo < c.2);
+    // Gaps by range: readers (step index, place).
+    let mut gaps: BTreeMap<(u64, u64), Vec<(usize, String)>> = BTreeMap::new();
+    let mut copy_sources = 0;
+    for (i, st) in steps.iter().enumerate() {
+        for r in &st.reads {
+            // Title copies: their sources are counted, not listed (title data).
+            if st.label.starts_with("title copy") {
+                copy_sources += usize::from(!written_anywhere(r.lo, r.hi) && !cpu(r.lo, r.hi));
+                continue;
+            }
+            // (a raw address with a computed offset is only a window from its base)
+            let guessed = r.whole && place(&r.access).starts_with("mem");
+            if guessed || written_anywhere(r.lo, r.hi) || cpu(r.lo, r.hi) {
+                continue;
+            }
+            let e = gaps.entry((r.lo, r.hi)).or_default();
+            let p = place(&r.access);
+            if !e.iter().any(|x| x.0 == i && x.1 == p) {
+                e.push((i, p));
+            }
+        }
+    }
+    // Merge gaps inside one another (a whole view and exact reads in it).
+    let keys: Vec<(u64, u64)> = gaps.keys().copied().collect();
+    for &(lo, hi) in &keys {
+        if let Some(&outer) = keys
+            .iter()
+            .find(|&&(a, b)| (a, b) != (lo, hi) && a <= lo && hi <= b)
+            && let Some(inner) = gaps.remove(&(lo, hi))
+        {
+            gaps.entry(outer).or_default().extend(inner);
+        }
+    }
+    // Adjacent gaps read by the same steps are one.
+    let mut merged: BTreeMap<(u64, u64), Vec<(usize, String)>> = BTreeMap::new();
+    for ((lo, hi), readers) in std::mem::take(&mut gaps) {
+        let steps_of = |r: &Vec<(usize, String)>| {
+            let mut v: Vec<usize> = r.iter().map(|x| x.0).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let mine = steps_of(&readers);
+        let last = merged.iter().next_back().map(|(k, v)| (*k, steps_of(v)));
+        match last {
+            Some(((plo, phi), theirs)) if phi == lo && theirs == mine => {
+                let mut r = merged.remove(&(plo, phi)).unwrap_or_default();
+                r.extend(readers);
+                merged.insert((plo, hi), r);
+            }
+            _ => {
+                merged.insert((lo, hi), readers);
+            }
+        }
+    }
+    let gaps = merged;
+    // Captured outputs no captured step reads.
+    let read_anywhere = |w: &Written| {
+        steps
+            .iter()
+            .any(|s| s.reads.iter().any(|r| overlaps(w, r.lo, r.hi)))
+    };
+    let dangling: Vec<(usize, &Written)> = steps
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.writes.iter().map(move |w| (i, w)))
+        .filter(|(_, w)| !read_anywhere(w))
+        .collect();
+    let captured: std::collections::BTreeSet<String> =
+        cap.dispatches.iter().map(|d| d.pipeline.clone()).collect();
+    let pipeline_of = |i: usize| steps[i].label.split(' ').next().unwrap_or("").to_owned();
+    println!(
+        "{} steps, {} gap ranges (read by a dispatch, never written by a captured step or the title's CPU); {} title-copy source ranges likewise",
+        steps.len(),
+        gaps.len(),
+        copy_sources
+    );
+    let mut windows: Vec<(Option<String>, String)> = Vec::new();
+    for ((lo, hi), readers) in &gaps {
+        let first = readers.iter().map(|r| r.0).min().unwrap_or(0);
+        let mut by_pipeline: BTreeMap<String, (Vec<u64>, String)> = BTreeMap::new();
+        for (i, p) in readers {
+            let e = by_pipeline
+                .entry(pipeline_of(*i))
+                .or_insert_with(|| (Vec::new(), p.clone()));
+            if !e.0.contains(&steps[*i].seq) {
+                e.0.push(steps[*i].seq);
+            }
+        }
+        println!("gap {lo:#x}..{hi:#x} ({:#x} bytes)", hi - lo);
+        for (pipe, (seqs, p)) in &by_pipeline {
+            let shown: Vec<String> = seqs.iter().take(6).map(u64::to_string).collect();
+            println!(
+                "    read by {pipe} as {p} at seq {}{}",
+                shown.join(","),
+                if seqs.len() > 6 { ",..." } else { "" }
+            );
+        }
+        // The window: after the last captured dispatch before the first reader.
+        let before = (0..first)
+            .rev()
+            .find(|&j| !steps[j].label.starts_with("title copy"));
+        let frame = &steps[first].frame;
+        match before {
+            Some(j) => println!(
+                "    window: after seq {} {} .. before seq {} {} ({frame})",
+                steps[j].seq,
+                pipeline_of(j),
+                steps[first].seq,
+                pipeline_of(first)
+            ),
+            None => println!(
+                "    window: start of capture .. seq {} ({frame})",
+                steps[first].seq
+            ),
+        }
+        // Outputs of dispatches in that frame before the reader that nobody
+        // reads: likely the missing pass's input. The nearest few.
+        let mut near: Vec<(usize, &Written)> = Vec::new();
+        for &(j, w) in dangling.iter().rev() {
+            if j < first
+                && steps[j].frame == *frame
+                && !steps[j].label.starts_with("title copy")
+                && !near
+                    .iter()
+                    .any(|(k, x)| *k == j && x.lo == w.lo && x.hi == w.hi)
+            {
+                near.push((j, w));
+            }
+        }
+        for (j, w) in near.iter().take(4) {
+            println!(
+                "    unread output before it: seq {} {} {:#x}..{:#x} {}",
+                steps[*j].seq,
+                pipeline_of(*j),
+                w.lo,
+                w.hi,
+                place(&w.access)
+            );
+        }
+        windows.push((before.map(&pipeline_of), pipeline_of(first)));
+    }
+    if gaps.is_empty() {
+        println!("no gaps: every input has a captured writer");
+        return Ok(());
+    }
+    // Candidates: compute programs that store into a table entry, ranked by
+    // what a pass producing a list or buffer from another one does.
+    let bound: Option<std::collections::HashSet<String>> = match &log {
+        Some(path) => {
+            let text =
+                std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
+            Some(
+                text.lines()
+                    .filter(|l| l.contains("first bind") && l.contains("stage=\"compute\""))
+                    .filter_map(|l| l.split("hash=").nth(1))
+                    .map(|h| h.chars().take(16).collect())
+                    .collect(),
+            )
+        }
+        None => None,
+    };
+    #[derive(Default)]
+    struct Score {
+        table_store: bool,
+        scatter: bool,
+        lds: bool,
+        table_read: bool,
+    }
+    let mut scores: BTreeMap<String, Score> = BTreeMap::new();
+    for r in rows(&dir)? {
+        if r.cols[1] != "compute" {
+            continue;
+        }
+        let s = scores.entry(r.hash().to_owned()).or_default();
+        let table = r.key().starts_with('t');
+        if r.dir() != "r" && table {
+            s.table_store = true;
+            s.scatter |= r.offset().contains("ld");
+        }
+        if r.dir() == "r" && table && r.cols[5].starts_with("buffer_load") {
+            s.table_read = true;
+        }
+        s.lds |= r.key() == "lds";
+    }
+    let mut ranked: Vec<(u32, String)> = scores
+        .into_iter()
+        .filter(|(h, s)| s.table_store && !captured.contains(h))
+        .filter(|(h, _)| bound.as_ref().is_none_or(|b| b.contains(h)))
+        .map(|(h, s)| {
+            (
+                2 * u32::from(s.scatter) + u32::from(s.lds) + u32::from(s.table_read),
+                h,
+            )
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let top = ranked.iter().filter(|r| r.0 == ranked[0].0).count();
+    println!(
+        "candidates: {} compute programs store into a table entry and were not captured{}; {} share the top score {} (scatter + LDS + table loads)",
+        ranked.len(),
+        if bound.is_some() {
+            " (bound in the run log)"
+        } else {
+            ""
+        },
+        top,
+        ranked.first().map_or(0, |r| r.0)
+    );
+    let picked: Vec<&String> = ranked.iter().take(max).map(|r| &r.1).collect();
+    println!(
+        "    first {}: {}",
+        picked.len(),
+        picked.iter().map(|h| &h[..8]).collect::<Vec<_>>().join(" ")
+    );
+    let also: Vec<String> = captured
+        .iter()
+        .map(|h| h[..8].to_owned())
+        .chain(picked.iter().map(|h| h[..8].to_owned()))
+        .collect();
+    println!("VICTORY_CAPSULE_ALSO={}", also.join(","));
+    // The exact way: every dispatch between the two captured ones around
+    // each gap (needs the capture side to support it).
+    windows.sort();
+    windows.dedup();
+    let w: Vec<String> = windows
+        .iter()
+        .map(|(a, b)| {
+            format!(
+                "{}..{}",
+                a.as_deref().map_or("start", |h| h.get(..8).unwrap_or(h)),
+                b.get(..8).unwrap_or(b)
+            )
+        })
+        .collect();
+    println!("VICTORY_CAPSULE_WINDOW={}", w.join(","));
+    if ranked.len() > max {
+        println!(
+            "    ({} more not listed: static ranking cannot tie a writer to a buffer; a capture-side window or address watch names it exactly)",
+            ranked.len() - max
+        );
+    }
+    Ok(())
 }

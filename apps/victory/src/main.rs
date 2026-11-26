@@ -204,6 +204,20 @@ enum DataflowCommand {
         #[arg(long)]
         index: Option<PathBuf>,
     },
+    /// Inputs of a capsule's dispatches that no captured step writes (nor
+    /// the title's CPU): the passes the capture missed. Prints candidate
+    /// pipelines from the index and a ready VICTORY_CAPSULE_ALSO line.
+    Gaps {
+        capsule: PathBuf,
+        /// A run log: only pipelines it shows bound are candidates.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Most candidates on the ALSO line.
+        #[arg(long, default_value_t = 40)]
+        max: usize,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
     /// A capsule's frame as a pass graph: per dispatch, each range it reads
     /// with the last earlier dispatch (or title copy) that writes it.
     Graph {
@@ -336,6 +350,12 @@ fn main() -> Result<()> {
                 stage,
                 index,
             } => dataflow::who(index, &query, false, stage),
+            DataflowCommand::Gaps {
+                capsule,
+                log,
+                max,
+                index,
+            } => dataflow::gaps(index, &capsule, log, max),
             DataflowCommand::Graph {
                 capsule,
                 dot,
