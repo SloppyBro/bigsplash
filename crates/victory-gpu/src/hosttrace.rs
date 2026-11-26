@@ -34,7 +34,8 @@ pub(crate) enum Kind {
     /// The card step's send-up for one copy: copy start, length, ranges,
     /// bytes.
     CardSend = 5,
-    /// A host copy exists: start, length, kind (1 card, 2 PC, 3 window).
+    /// A host copy exists: start, length, kind (1 card, 2 PC, 3 window),
+    /// the memory's type (VirtualQuery: 0x40000 a view, 0x20000 private).
     Copy = 6,
     /// A refresh copied title memory into a copy: title address, bytes,
     /// where the bytes are in `bytes.bin`, the copy's start.
@@ -203,6 +204,152 @@ pub(crate) fn test_record(dir: &std::path::Path, on: bool) {
         }
         if let Some((mut out, _)) = BYTES.lock().unwrap_or_else(|e| e.into_inner()).take() {
             out.flush().unwrap();
+        }
+    }
+}
+
+/// The host-trace benchmark (step 2): replays a trace's submissions through
+/// the real submission code, single-threaded, and reports milliseconds per
+/// frame by phase. `VICTORY_HOST_BENCH=<trace directory>`, run by hand:
+/// `cargo test --release --features diagnostics -p victory-gpu --lib hostbench -- --ignored --nocapture`
+/// (with the run's switch set exported, `VICTORY_D3D12_WARP=1` or on the
+/// card with no game running).
+///
+/// v1: title memory is private, write-watched memory at the recorded
+/// addresses (views and their guards are not modelled yet), filled with
+/// zeros and then with the bytes refreshes moved, each submission's before
+/// it; refresh, shader-write and copy steps are replayed; fills, closures,
+/// textures and planes are counted, not replayed.
+#[cfg(test)]
+mod bench {
+    use super::{Kind, step};
+    use crate::object::This;
+
+    #[test]
+    #[ignore = "the host-trace benchmark, run by hand on a recorded trace"]
+    fn hostbench() {
+        let Some(dir) = std::env::var_os("VICTORY_HOST_BENCH").map(std::path::PathBuf::from) else {
+            eprintln!("hostbench: set VICTORY_HOST_BENCH=<trace directory>");
+            return;
+        };
+        let Some(host) = crate::host::host() else {
+            eprintln!("hostbench: no host device");
+            return;
+        };
+        let trace = super::read(&dir.join("trace.bin")).expect("trace.bin");
+        let bytes = std::fs::read(dir.join("bytes.bin")).unwrap_or_default();
+        // The copies the steps name, joined into the memory to map.
+        let mut spans: Vec<(u64, u64)> = trace
+            .iter()
+            .filter(|r| r.0 == Kind::Step as u64 && matches!(r.1[0], step::REFRESH | step::GPU_WRITE))
+            .map(|r| (r.1[1], r.1[1] + r.1[2]))
+            .collect();
+        spans.sort_unstable();
+        spans.dedup();
+        const GRAIN: u64 = 64 << 10;
+        let mut memory: Vec<(u64, u64)> = Vec::new();
+        for &(a, e) in &spans {
+            let (a, e) = (a / GRAIN * GRAIN, e.div_ceil(GRAIN) * GRAIN);
+            match memory.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(e),
+                _ => memory.push((a, e)),
+            }
+        }
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        const MEM_WRITE_WATCH: u32 = 0x20_0000;
+        let mut mapped = 0u64;
+        for &(a, e) in &memory {
+            // SAFETY: fresh memory at a fixed address of this process.
+            let at = unsafe { VirtualAlloc(a as *const _, (e - a) as usize, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) } as u64;
+            assert_eq!(at, a, "title memory at {a:#x} is taken in this process");
+            crate::watch::title_memory_allocated(a as usize, (e - a) as usize);
+            mapped += e - a;
+        }
+        // Title buffers for the copies (windows are made by the lookups).
+        let mut buffers: Vec<This> = Vec::new();
+        for &(a, e) in &spans {
+            buffers.push(crate::resource::test_buffer_at(a, e - a));
+        }
+        eprintln!(
+            "hostbench: {} records, {} copies, {} MB of title memory mapped, {} MB of moved bytes",
+            trace.len(),
+            spans.len(),
+            mapped >> 20,
+            bytes.len() >> 20
+        );
+        // Per submission: its moved bytes first (the title's writes), then
+        // its steps, then the submission.
+        let mut frames = 0u64;
+        let mut skipped = [0u64; 10];
+        let mut wall = std::time::Duration::ZERO;
+        let mut submissions = 0u64;
+        use crate::copystat::{C, peek};
+        let take = || [peek(C::MoveUs), peek(C::WatchUs), peek(C::GuardUs), peek(C::Refreshes), peek(C::Watches), peek(C::GuardFaults)];
+        let before = take();
+        let mut at = 0;
+        while at < trace.len() {
+            let (kind, words, _) = trace[at];
+            if kind == Kind::Frame as u64 {
+                frames += 1;
+            }
+            if kind != Kind::Submission as u64 {
+                at += 1;
+                continue;
+            }
+            let end = (at + 1..trace.len())
+                .find(|&i| trace[i].0 == Kind::SubmissionEnd as u64 && trace[i].1[0] == words[0])
+                .unwrap_or(trace.len());
+            let records = &trace[at + 1..end];
+            for &(k, w, _) in records {
+                if k == Kind::Moved as u64 {
+                    let (dst, len, off) = (w[0], w[1] as usize, w[2] as usize);
+                    if let Some(src) = bytes.get(off..off + len) {
+                        // SAFETY: mapped above (a refresh copies a copy's own memory).
+                        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, len) };
+                    }
+                }
+            }
+            let list = host.new_list().expect("a host list");
+            for &(k, w, _) in records {
+                if k != Kind::Step as u64 {
+                    continue;
+                }
+                match w[0] {
+                    step::REFRESH | step::GPU_WRITE => {
+                        let Some(shadow) = crate::shadow::find(w[1], w[2]) else { continue };
+                        if w[0] == step::REFRESH {
+                            list.defer_refresh(&shadow, w[3] as usize, w[4] as usize);
+                        } else {
+                            list.defer_gpu_write(&shadow, w[3] as usize, w[4] as usize);
+                        }
+                    }
+                    step::COPY => list.defer_copy(w[3] as *mut u8, w[1] as *const u8, w[4] as usize),
+                    other => skipped[other as usize % 10] += 1,
+                }
+            }
+            list.close();
+            let started = std::time::Instant::now();
+            host.execute(&[&list]);
+            wall += started.elapsed();
+            list.reset();
+            submissions += 1;
+            at = end + 1;
+        }
+        let after = take();
+        let per = |i: usize| (after[i] - before[i]) as f64 / frames.max(1) as f64;
+        eprintln!(
+            "hostbench: {frames} frames, {submissions} submissions: {:.1} ms a frame in submissions (wall); moves {:.1} ms, watch {:.1} ms, guards {:.1} ms a frame; {:.0} refreshes, {:.0} watches, {:.0} guard faults a frame; steps not replayed (by kind) {skipped:?}",
+            wall.as_secs_f64() * 1e3 / frames.max(1) as f64,
+            per(0) / 1e3,
+            per(1) / 1e3,
+            per(2) / 1e3,
+            per(3),
+            per(4),
+            per(5)
+        );
+        let release = |o: This| crate::object::slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+        for b in buffers {
+            release(b);
         }
     }
 }

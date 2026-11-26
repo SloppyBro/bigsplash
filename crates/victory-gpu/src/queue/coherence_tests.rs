@@ -1360,13 +1360,16 @@ fn host_trace_records_a_submission_s_steps() {
     const N: usize = 64 * 4;
     let (src, dst) = (crate::resource::test_buffer(N as u64), crate::resource::test_buffer(N as u64));
     let reader = Reader::new();
-    let dir = std::env::temp_dir().join(format!("hosttrace-test-{}", std::process::id()));
+    let keep = std::env::var_os("VICTORY_HOST_TRACE_TEST_DIR");
+    let dir = keep.clone().map_or_else(|| std::env::temp_dir().join(format!("hosttrace-test-{}", std::process::id())), std::path::PathBuf::from);
     crate::hosttrace::test_record(&dir, true);
     reader.record(rig.list, src, dst, (N / 4) as u32);
     rig.submit_and_wait();
     crate::hosttrace::test_record(&dir, false);
     let trace = crate::hosttrace::read(&dir.join("trace.bin")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
+    if keep.is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::hosttrace::{Kind, step};
     let kinds: Vec<u64> = trace.iter().map(|r| r.0).collect();
     let steps: Vec<u64> = trace.iter().filter(|r| r.0 == Kind::Step as u64).map(|r| r.1[0]).collect();

@@ -4935,12 +4935,22 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
 /// The host trace's list of copies (`crate::hosttrace`, when it begins):
 /// title buffers' (kind 2, 1 in the card's memory) and windows' (3).
 pub(crate) fn trace_copies() {
+    // With the memory's type (MEM_MAPPED: a view, guarded; MEM_PRIVATE:
+    // write-watched).
+    let kind_of = |at: u64| {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out pointer of the right size.
+        unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+        u64::from(info.Type)
+    };
     for shadow in carded_copies() {
         let (start, len) = shadow.span();
-        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, 1, 0, 0]);
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, 1, kind_of(start), 0]);
     }
     for (start, len, window) in spans() {
-        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, if window { 3 } else { 2 }, 0, 0]);
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, if window { 3 } else { 2 }, kind_of(start), 0]);
     }
 }
 
