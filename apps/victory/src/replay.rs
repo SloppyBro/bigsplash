@@ -215,11 +215,13 @@ pub(crate) struct Replay {
     #[arg(long)]
     retranslate: Option<PathBuf>,
     /// With --retranslate: the view heap's null slot, and where raw twins of
-    /// views start, as the capture's shaders have them (0: none).
-    #[arg(long, default_value_t = 0)]
-    view_limit: u32,
-    #[arg(long, default_value_t = 0)]
-    raw_views: u32,
+    /// views start, as the capture's shaders have them (0: none). Unset:
+    /// what a run on this machine picks (as are the host wave settings;
+    /// `VICTORY_HOST_MAX_WAVE` / `VICTORY_HOST_RDNA` override those).
+    #[arg(long)]
+    view_limit: Option<u32>,
+    #[arg(long)]
+    raw_views: Option<u32>,
     /// Use the D3D12 debug layer (slow).
     #[arg(long)]
     debug_layer: bool,
@@ -465,7 +467,12 @@ pub(crate) fn run(r: Replay) -> Result<()> {
 }
 
 /// Translates the capture's shaders into `into`.
-fn retranslate(folder: &std::path::Path, into: &std::path::Path, view_limit: u32, raw_views: u32) -> Result<()> {
+fn retranslate(
+    folder: &std::path::Path,
+    into: &std::path::Path,
+    view_limit: Option<u32>,
+    raw_views: Option<u32>,
+) -> Result<()> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let wanted = play::title_shaders(folder)?;
     let kept = play::find(folder)?.with_file_name("containers");
@@ -496,8 +503,17 @@ fn retranslate(folder: &std::path::Path, into: &std::path::Path, view_limit: u32
         }
     }
     println!("{} containers not found", missing.len());
-    victory_shader::emit::set_host_max_wave(64);
-    victory_shader::emit::set_host_rdna(true);
+    // As a run on this machine translates: its widest wave, RDNA or not, and
+    // its view heap (forcing wave 64 and RDNA here translated every wave64
+    // program in a form a 32-lane card never runs).
+    let (max_wave, rdna, live_limit, live_raw) = play::host_translator_settings(folder)?;
+    let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u32>().ok());
+    let max_wave = env("VICTORY_HOST_MAX_WAVE").or_else(|| env("VICTORY_HOST_WAVE")).unwrap_or(max_wave);
+    let rdna = std::env::var("VICTORY_HOST_RDNA").map_or(rdna, |v| v == "1");
+    let (view_limit, raw_views) = (view_limit.unwrap_or(live_limit), raw_views.unwrap_or(live_raw));
+    println!("translating as a run here does: host wave {max_wave}, rdna {rdna}, view limit {view_limit}, raw views {raw_views}");
+    victory_shader::emit::set_host_max_wave(max_wave);
+    victory_shader::emit::set_host_rdna(rdna);
     victory_shader::emit::set_view_heap_limit(view_limit);
     victory_shader::emit::set_raw_views(raw_views);
     let all: Vec<_> = wanted.iter().collect();
@@ -521,6 +537,24 @@ fn retranslate(folder: &std::path::Path, into: &std::path::Path, view_limit: u32
         }
     });
     println!("{} of {} shaders translated, {:.1} s", done.into_inner(), all.len(), started.elapsed().as_secs_f64());
+    // The check: with the recording's own build, every translation must be
+    // the one the run made (same bytes); otherwise the settings above are not
+    // the run's, and a replay with them tests other code than the game ran.
+    let recorded = play::recorded_translations(folder)?;
+    let (mut same, mut differ, mut absent) = (0usize, Vec::new(), 0usize);
+    for (_, hash) in &wanted {
+        let (Some(was), Ok(now)) = (recorded.get(hash), std::fs::read(into.join(format!("{hash}.dxil")))) else {
+            absent += 1;
+            continue;
+        };
+        if *was == now { same += 1 } else { differ.push(hash.as_str()) }
+    }
+    println!(
+        "against the recording: {same} the same, {} differ, {absent} not compared{}{}",
+        differ.len(),
+        if differ.is_empty() { "" } else { ": " },
+        differ.iter().take(12).copied().collect::<Vec<_>>().join(" ")
+    );
     Ok(())
 }
 

@@ -352,6 +352,40 @@ pub fn title_shaders(folder: &Path) -> Result<std::collections::BTreeSet<(String
     Ok(all)
 }
 
+/// The translator settings a run on this machine uses (a device is made on
+/// the capture's adapter): widest host wave, RDNA, the view heap's null slot,
+/// and where raw twins start (0: none). For `--retranslate`.
+pub fn host_translator_settings(folder: &Path) -> Result<(u32, bool, u32, u32)> {
+    let frame = Frame::read(&find(folder)?.join("frame.bin"))?;
+    let (device, _) = make_device(&frame, false, false)?;
+    let (max_wave, rdna) = crate::host::wave_settings(&device).context("the device's wave lanes")?;
+    let (views, twins) = crate::descriptor::host::view_settings(&device);
+    Ok((max_wave, rdna, views - 1, if twins { crate::descriptor::host::RAW_TWINS_AT } else { 0 }))
+}
+
+/// The capture's translations of the title's shaders, by the hash the
+/// runtime names them by: what the run that recorded the frame made.
+pub fn recorded_translations(folder: &Path) -> Result<HashMap<String, Vec<u8>>> {
+    let folder = find(folder)?;
+    let frame = Frame::read(&folder.join("frame.bin"))?;
+    let file = File::open(folder.join("shaders.bin"))?;
+    let mut out = HashMap::new();
+    for p in &frame.pipelines {
+        for part in &p.parts {
+            if let wire::Part::Code { blob, .. } = part
+                && let Some(hash) = title_hash(p, *blob)
+                && !out.contains_key(hash)
+                && let Some(c) = frame.codes.get(*blob as usize)
+            {
+                let mut bytes = vec![0; c.len as usize];
+                read_at(&file, &mut bytes, c.at)?;
+                out.insert(hash.to_owned(), bytes);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The hash by which the runtime names the title's shader that code blob
 /// `blob` of pipeline `p` is the translation of.
 fn title_hash(p: &wire::Pipeline, blob: u32) -> Option<&str> {

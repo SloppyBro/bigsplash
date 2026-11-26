@@ -929,16 +929,9 @@ fn create() -> windows::core::Result<Host> {
         }
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
-        let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
-        if device
-            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
-            .is_ok()
-        {
-            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host wave lanes");
-            victory_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
-            // (RDNA has waves of 32 and 64, the vendor's older cards of 64 alone.)
-            let amd = crate::indirect::amd(&device);
-            victory_shader::emit::set_host_rdna(amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
+        if let Some((max_wave, rdna)) = wave_settings(&device) {
+            victory_shader::emit::set_host_max_wave(max_wave);
+            victory_shader::emit::set_host_rdna(rdna);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -3226,6 +3219,23 @@ pub(crate) fn late_met_known(wait: &crate::list::ValueWait) -> Option<bool> {
 
 /// Settles the flights in the air, if any ([`Host::settle`]), for reason
 /// `why` (one of the `WHY_` places). Not from inside a submission.
+/// The translator's wave settings for this device, as a run sets them: the
+/// widest wave the GPU runs, and whether it is AMD RDNA (waves of 32 and 64;
+/// the vendor's older cards have 64 alone). `victory replay --retranslate`
+/// asks the same so that its translations are the run's.
+pub fn wave_settings(device: &ID3D12Device) -> Option<(u32, bool)> {
+    let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: a plain query into a local of the size given.
+    unsafe {
+        device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
+            .ok()?;
+    }
+    tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host wave lanes");
+    let amd = crate::indirect::amd(device);
+    Some((o1.WaveLaneCountMax, amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64))
+}
+
 pub(crate) fn settle_now(why: usize) {
     if !late() {
         return;

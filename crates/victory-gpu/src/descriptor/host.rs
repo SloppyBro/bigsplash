@@ -1418,6 +1418,39 @@ fn raw_twins() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_RAW_VIEWS").is_none_or(|v| v != "0"))
 }
 
+/// The host view heaps' size on this device, and whether they keep raw twins
+/// (then [`RAW_TWINS`] is where they start): what a run picks
+/// ([`probe_view_limit`]) and `victory replay --retranslate` asks, so that its
+/// translations clamp view indices as the run's do. The translator's limit is
+/// `views - 1`.
+pub fn view_settings(device: &ID3D12Device) -> (u32, bool) {
+    let fits = |count: u32| {
+        // SAFETY: plain heap creation; the heap is released at once.
+        let made: windows::core::Result<ID3D12DescriptorHeap> = unsafe {
+            device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                NumDescriptors: count,
+                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                NodeMask: 0,
+            })
+        };
+        made.is_ok()
+    };
+    let twins = raw_twins() && fits(2 * RAW_TWINS);
+    // (The twins lie past the null slot.)
+    let views = if twins {
+        RAW_TWINS
+    } else if fits(UNCAPPED_VIEWS) {
+        UNCAPPED_VIEWS
+    } else {
+        PORTABLE_VIEWS
+    };
+    (views, twins)
+}
+
+/// Where raw twins start in a heap that has them ([`view_settings`]).
+pub const RAW_TWINS_AT: u32 = RAW_TWINS;
+
 /// Picks, once, the null slot at the end of every host view heap and tells
 /// the translator now (`set_view_heap_limit`) instead of when the title's
 /// heap is made: a shader keeps the limit it was translated with, and the
@@ -1435,31 +1468,10 @@ pub(crate) fn probe_view_limit() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let Some(host) = host() else { return };
-        let fits = |count: u32| {
-            // SAFETY: plain heap creation; the heap is released at once.
-            let made: windows::core::Result<ID3D12DescriptorHeap> = unsafe {
-                host.device
-                    .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                        NumDescriptors: count,
-                        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                        NodeMask: 0,
-                    })
-            };
-            made.is_ok()
-        };
-        let twins = raw_twins() && fits(2 * RAW_TWINS);
+        let (views, twins) = view_settings(&host.device);
         if twins {
             victory_shader::emit::set_raw_views(RAW_TWINS);
         }
-        // (The twins lie past the null slot.)
-        let views = if twins {
-            RAW_TWINS
-        } else if fits(UNCAPPED_VIEWS) {
-            UNCAPPED_VIEWS
-        } else {
-            PORTABLE_VIEWS
-        };
         tracing::info!(
             views,
             raw_twins = twins,
