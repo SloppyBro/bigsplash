@@ -175,6 +175,12 @@ pub(crate) struct Replay {
     /// The last command that runs, `<list>:<command>`; after it only barriers.
     #[arg(long)]
     until: Option<String>,
+    /// With --images: several cuts in one process, `<list>:<command>,...`
+    /// and/or `end`: the capture is loaded once, and for each cut the frame
+    /// runs to it (as --until does) and its pictures go to
+    /// `<images>/cut-<list>-<command>` (`cut-end`).
+    #[arg(long)]
+    cuts: Option<String>,
     /// Say which commands change the pixel: `<x>,<y>` of the presented
     /// picture, or `<resource>[.<subresource>]:<x>,<y>` of a texture
     /// (repeatable). With --lists, only those are looked into.
@@ -321,7 +327,32 @@ pub(crate) fn run(r: Replay) -> Result<()> {
             raw: r.raw,
         };
         let mut player = play::Player::load(&r.folder, &options)?;
-        return player.images(&options, &images, &mut |line| println!("{line}"));
+        let Some(cuts) = &r.cuts else {
+            return player.images(&options, &images, &mut |line| println!("{line}"));
+        };
+        // One load, one run of the frame per cut: each run puts back what
+        // the one before changed, as the loops of a timing run do.
+        for cut in cuts.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+            let (until, name) = if cut == "end" {
+                (None, "cut-end".to_owned())
+            } else {
+                let (l, c) = cut
+                    .split_once(':')
+                    .and_then(|(l, c)| Some((l.parse::<u32>().ok()?, c.parse::<usize>().ok()?)))
+                    .with_context(|| format!("--cuts {cut}: not <list>:<command> or end"))?;
+                (Some((l, c)), format!("cut-{l}-{c}"))
+            };
+            let began = std::time::Instant::now();
+            let at = Options { until, ..options.clone() };
+            let here = play::look::Images {
+                folder: folder.join(&name),
+                ..images.clone()
+            };
+            println!("cut {cut}");
+            player.images(&at, &here, &mut |line| println!("{line}"))?;
+            println!("cut {cut} done in {:.1} s", began.elapsed().as_secs_f64());
+        }
+        return Ok(());
     }
     if !r.pixel.is_empty() {
         let mut player = play::Player::load(&r.folder, &options)?;
