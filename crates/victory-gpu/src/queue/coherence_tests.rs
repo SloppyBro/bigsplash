@@ -275,6 +275,12 @@ impl Reader {
     }
 
     fn record(&self, list: This, src: This, dst: This, n: u32) {
+        self.views(src, dst, n);
+        self.dispatch(list, n);
+    }
+
+    /// The two views the program reads, in the heap's first slots.
+    fn views(&self, src: This, dst: This, n: u32) {
         let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap);
         let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
         // Raw buffer views of `n` dwords (D3D12's SRV and UAV descriptions as
@@ -285,6 +291,10 @@ impl Reader {
         crate::descriptor::create_srv(std::ptr::null(), src, &srv, start);
         crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
         assert_eq!(step, 32, "the program reads its views 8 dwords apart");
+    }
+
+    /// The program bound and dispatched over the heap's first slots.
+    fn dispatch(&self, list: This, n: u32) {
         slot::<extern "system" fn(This, This)>(list, 0xc8)(list, self.pipeline);
         slot::<extern "system" fn(This, u32, *const This)>(list, 0x100)(list, 1, &self.heap);
         let gpu = slot::<extern "system" fn(This) -> u64>(self.heap, 0x50)(self.heap);
@@ -473,4 +483,42 @@ fn coherence_3_a_write_through_the_other_view_reaches_the_card() {
     // Control: the layer not told of the second view: the check must fail.
     let (_, broken) = scenario_3(false).expect("the same host");
     assert_ne!(broken, want(0x3000), "the broken mode passed: the scenario cannot fail");
+}
+
+/// Scenario 6 (X4): the title writes a descriptor of a table after the
+/// dispatch that reads the table is recorded and before the list is
+/// submitted; the card must use the descriptor as it is at submission (the
+/// console's card reads the heap when it runs).
+#[test]
+fn coherence_6_a_descriptor_written_after_recording_is_the_one_used() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(mut rig) = Rig::new() else { return };
+    const N: usize = 64 * 4;
+    let (a, b, dst) = (
+        crate::resource::test_buffer(N as u64),
+        crate::resource::test_buffer(N as u64),
+        crate::resource::test_buffer(N as u64),
+    );
+    let (pa, pb, d) = (mapped(a), mapped(b), mapped(dst));
+    // SAFETY: N bytes each, ours.
+    unsafe {
+        for i in 0..N / 4 {
+            pa.cast::<u32>().add(i).write(0x1000 + i as u32);
+            pb.cast::<u32>().add(i).write(0x5000 + i as u32);
+        }
+        d.write_bytes(0xEE, N);
+    }
+    let reader = Reader::new();
+    reader.views(a, dst, (N / 4) as u32);
+    reader.dispatch(rig.list, (N / 4) as u32);
+    // After recording, before submission: the table's first view is b's.
+    reader.views(b, dst, (N / 4) as u32);
+    rig.submit_and_wait();
+    let got: Vec<u32> = bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let want: Vec<u32> = (0..N as u32 / 4).map(|i| 0x5000 + i).collect();
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [a, b, dst] {
+        release(o);
+    }
+    assert_eq!(got, want, "the dispatch read the descriptor as it was when recorded");
 }
