@@ -522,7 +522,19 @@ impl State {
                 if !phys.is_empty() && phys.len() != n {
                     return Err(err!("copy {id}: {} phys entries for {n} chunks", phys.len()));
                 }
-                let pieces = (0..n).map(|i| Piece::Ref(gpu.get(i).cloned().unwrap_or_else(|| ZERO.into()))).collect();
+                // No GPU-side bytes (the writer had no host mapping of the copy: placed in title
+                // memory, or on the card): the copy holds what title memory held, so its title
+                // bytes stand in (cgcap1 seq 313 read zeros for the cell grid's size from the
+                // 182 MB cpu_write copy, whose title side holds 32 x 32).
+                let pieces = (0..n)
+                    .map(|i| {
+                        let r = match gpu.get(i) {
+                            Some(g) => g.clone(),
+                            None => title.get(i).filter(|t| t.as_str() != DROPPED).cloned().unwrap_or_else(|| ZERO.into()),
+                        };
+                        Piece::Ref(r)
+                    })
+                    .collect();
                 self.copies.insert(
                     *id,
                     CopyState { id: *id, va: *va, len: *len, phys: phys.clone(), pieces, created_seq: rec.seq },
