@@ -389,9 +389,17 @@ pub(crate) fn table_views(table: u64, entries: u64) {
             if !c.views.insert((index, generation)) {
                 continue;
             }
+            // (A texture view's resource: textures.jsonl lines carry the same "resource", and
+            // the texture events of a dispatch name its descriptors: lab's texture join.)
+            let mut resource = 0usize;
             let (kind, info) = match crate::descriptor::view(at) {
                 Some(v) => {
                     let i = crate::descriptor::host::view_info(&v);
+                    if i.kind == "texture"
+                        && let Some((r, _)) = texture_of(&v)
+                    {
+                        resource = r as usize;
+                    }
                     (i.kind, Some(i))
                 }
                 None => ("null", None),
@@ -403,7 +411,7 @@ pub(crate) fn table_views(table: u64, entries: u64) {
             }
             let frame = crate::frame::current();
             lines.push_str(&format!(
-                r#"{{"frame":{frame},"table":{table},"entry":{k},"index":{index},"generation":{generation},"kind":"{kind}","buffer_va":{va},"bytes":{bytes},"stride":{stride},"elements":{elements},"dxgi_format":{format},"raw":{raw}}}"#
+                r#"{{"frame":{frame},"table":{table},"entry":{k},"index":{index},"generation":{generation},"kind":"{kind}","buffer_va":{va},"bytes":{bytes},"stride":{stride},"elements":{elements},"dxgi_format":{format},"raw":{raw},"resource":{resource}}}"#
             ));
             lines.push('\n');
         }
