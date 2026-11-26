@@ -140,6 +140,15 @@ pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 /// 4K screen is about 10^13 iterations); a much lower limit shows whether
 /// such loops are what makes a frame slow. The value is part of the
 /// translation, so the shader cache must key on it (`victory-gpu`'s does).
+/// `VICTORY_LOOP_EXIT_LIMIT=1`: in compute programs whose code asks the wave, a loop closed by
+/// a plain jump tests the iteration limit at its own exits, not in its latch (darkworldhm
+/// 08fdf0b: tested in the latch, a wave operation after the loop lost lanes on NVIDIA and
+/// a program wrote wrong tile lists). `lower::LimitExits`.
+pub fn loop_exit_limit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LOOP_EXIT_LIMIT").is_some_and(|v| v == "1"))
+}
+
 pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
