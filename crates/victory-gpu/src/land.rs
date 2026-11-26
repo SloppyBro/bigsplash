@@ -579,6 +579,10 @@ unsafe fn piece_at(
     beside: bool,
     copy: *const crate::shadow::Shadow,
 ) -> u64 {
+    // Title memory unmapped since the flight was prepared stays as it is
+    // (`crate::remapland`).
+    let left = crate::remapland::parts_left(title, parts);
+    let parts = left.as_deref().unwrap_or(parts);
     let Some(end) = parts.last().map(|p| p.1) else {
         return 0;
     };

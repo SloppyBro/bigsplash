@@ -726,7 +726,6 @@ fn scenario_4(tell: bool) -> Option<Vec<u32>> {
 /// list that RUNS after the remap writes the new pages, on the console too:
 /// that is not this case.)
 #[test]
-#[ignore = "known bug (T4 finding 26 Nov): under the shipping set the card's bytes land on the remapped pages"]
 fn coherence_4_a_remap_under_a_list_in_flight_keeps_the_new_pages() {
     let _turn = crate::indirect::tests::warp_turn();
     if !production_defaults() {
@@ -739,6 +738,7 @@ fn coherence_4_a_remap_under_a_list_in_flight_keeps_the_new_pages() {
         return;
     }
     let Some(got) = scenario_4(true) else { return };
+    assert!(crate::remapland::stats()[1] > 0, "the new pages kept, but not by leaving the card's bytes out");
     let want: Vec<u32> = (0..64u32).map(|i| 0x9000 + i).collect();
     assert_eq!(got, want, "the new pages hold what the card wrote to the old ones");
     let broken = scenario_4(false).expect("the same host");

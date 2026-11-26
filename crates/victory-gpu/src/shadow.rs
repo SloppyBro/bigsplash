@@ -2186,6 +2186,15 @@ fn under_wide() -> bool {
 /// shortcut: a piece with very many runs has them joined over small gaps,
 /// where the old race is left.
 fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
+    // A landing leaves title memory unmapped since its flight was prepared
+    // as it is (`crate::remapland`).
+    if let Some(kept) = crate::remapland::kept(at, title, merged) {
+        return put_changed_now(at, title, &kept);
+    }
+    put_changed_now(at, title, merged)
+}
+
+fn put_changed_now(at: usize, title: &[u8], merged: &[u8]) -> usize {
     crate::watch::landing(at, title.len());
     if !exact_back() {
         crate::host::write_mapped(at as *mut u8, merged.as_ptr(), merged.len());

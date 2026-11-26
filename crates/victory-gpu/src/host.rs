@@ -800,13 +800,13 @@ fn refresh_split_line(frames: f64) {
     let v: Vec<f64> = REFRESH_SPLIT.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
     let why: Vec<f64> = crate::shadow::NOT_NOTHING.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
     tracing::info!(
-        "refreshes that could not be ruled out without asking, per frame: copy not watched or guarded {:.0}, overlapping          ranges shaders write {:.0}, the write-watch journal could not tell {:.0}",
+        "refreshes that could not be ruled out without asking, per frame: copy not watched or guarded {:.0}, overlapping ranges shaders write {:.0}, the write-watch journal could not tell {:.0}",
         why[0],
         why[1],
         why[2]
     );
     tracing::info!(
-        "refreshes of copies that had to ask, per frame: {:.0} copied nothing ({:.1} ms on their threads, {:.0} MB asked about),          {:.0} copied bytes ({:.1} ms, {:.0} MB asked about)",
+        "refreshes of copies that had to ask, per frame: {:.0} copied nothing ({:.1} ms on their threads, {:.0} MB asked about), {:.0} copied bytes ({:.1} ms, {:.0} MB asked about)",
         v[0],
         v[1] / 1e3,
         v[2] / (1 << 20) as f64,
@@ -2709,6 +2709,8 @@ type Declared = (std::sync::Arc<crate::shadow::Shadow>, Vec<(usize, usize)>);
 struct Sent {
     /// Its number among the submissions started.
     number: u64,
+    /// The unmappings told when it was prepared ([`crate::remapland`]).
+    seen: u64,
     card: Option<CardPlan>,
     back: Vec<Declared>,
     /// What was taken off it to be done on the card.
@@ -2724,6 +2726,8 @@ struct Sent {
 /// what is to be done once it has run.
 struct Flight {
     number: u64,
+    /// The unmappings told when it was prepared ([`crate::remapland`]).
+    seen: u64,
     /// The value signalled on the host's fence behind it.
     fence: u64,
     lists: Vec<crate::list::Detached>,
@@ -2733,6 +2737,24 @@ struct Flight {
     /// The list of ours that ran ahead of them ([`card_steps`]).
     own: Option<card_steps::Taken>,
     texture_back_ranges: Vec<(usize, usize)>,
+}
+
+/// What [`crate::remapland::landing`] needs of the flights about to land.
+fn remap_landing(items: &[Late]) -> Option<crate::remapland::Landing> {
+    if !crate::remapland::on() {
+        return None;
+    }
+    let flights: Vec<(u64, Vec<(usize, usize)>)> = items
+        .iter()
+        .filter_map(|l| match l {
+            Late::Run(f) => Some((
+                f.seen,
+                f.back.iter().flat_map(|(_, r)| r.iter().copied()).chain(f.texture_back_ranges.iter().copied()).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    crate::remapland::landing(&flights)
 }
 
 /// One thing in the line of what waits for the card, in order.
@@ -4965,6 +4987,9 @@ impl Host {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let landing = std::time::Instant::now();
+        // What the card wrote into title memory unmapped since its flight
+        // was prepared stays out (`crate::remapland`), until all is told.
+        let _remapped = remap_landing(&items);
         let mut stage = crate::timeline::span("landing: what is to be looked through");
         {
             let flights: Vec<&Flight> = items
@@ -5027,10 +5052,12 @@ impl Host {
         let mut last = 0;
         let mut landed = Vec::new();
         let mut telling = std::time::Instant::now();
+        let mut seen = 0;
         for item in items {
             telling = match item {
                 Late::Run(mut flight) => {
                     last = flight.number;
+                    seen = flight.seen;
                     for &i in &flight.order {
                         read_backs(flight.lists[i].host());
                     }
@@ -5047,7 +5074,9 @@ impl Host {
                     crate::land::spent(crate::land::stat::READ_BACKS, telling)
                 }
                 Late::Write(at, what, bytes) => {
-                    what.write(at as *mut u8, bytes);
+                    if !crate::remapland::unmapped_after(seen, at, bytes) {
+                        what.write(at as *mut u8, bytes);
+                    }
                     crate::land::spent(crate::land::stat::TOLD, telling)
                 }
                 Late::Signal(fence, value) => {
@@ -5315,6 +5344,7 @@ impl Host {
             *target = *submitted;
             items.push(Late::Run(Flight {
                 number: sent.number,
+                seen: sent.seen,
                 fence: *target,
                 lists,
                 order,
@@ -5355,7 +5385,7 @@ impl Host {
         let Some((submitted, sent)) = self.submit(&[list], &[], true) else {
             return 0;
         };
-        let number = sent.number;
+        let (number, seen) = (sent.number, sent.seen);
         {
             let mut line = line();
             let Line { line: items, written, lists: flying, target, .. } = &mut *line;
@@ -5370,6 +5400,7 @@ impl Host {
             *target = *submitted;
             items.push(Late::Run(Flight {
                 number,
+                seen,
                 fence: *target,
                 lists: Vec::new(),
                 order: Vec::new(),
@@ -5429,6 +5460,7 @@ impl Host {
                 std::mem::take(&mut line.line)
             };
             let flights = items.iter().filter(|i| matches!(i, Late::Run(_))).count();
+            let mut remapped = None;
             if !counted {
                 counted = true;
                 LATE_STATS[1].fetch_add(1, Ordering::Relaxed);
@@ -5480,6 +5512,7 @@ impl Host {
                 }
                 submitting(3, flights);
                 let copying = std::time::Instant::now();
+                remapped = remap_landing(&items);
                 let mut seen = std::collections::HashSet::new();
                 let mut back: Vec<Declared> = Vec::new();
                 for item in &items {
@@ -5508,10 +5541,12 @@ impl Host {
             // In the order given: what tells the title the card is done.
             let mut last = 0;
             let mut landed = Vec::new();
+            let mut unmappings_seen = 0;
             for item in items {
                 match item {
                     Late::Run(mut flight) => {
                         last = flight.number;
+                        unmappings_seen = flight.seen;
                         for &i in &flight.order {
                             read_backs(flight.lists[i].host());
                         }
@@ -5523,10 +5558,15 @@ impl Host {
                         }
                         landed.push((flight.lists, flight.order));
                     }
-                    Late::Write(at, what, bytes) => what.write(at as *mut u8, bytes),
+                    Late::Write(at, what, bytes) => {
+                        if !crate::remapland::unmapped_after(unmappings_seen, at, bytes) {
+                            what.write(at as *mut u8, bytes);
+                        }
+                    }
                     Late::Signal(fence, value) => crate::fence::set(fence as crate::object::This, value),
                 }
             }
+            drop(remapped);
             if last > 0 {
                 FINISHED.store(last, Ordering::Release);
                 bury(last);
@@ -5670,6 +5710,7 @@ impl Host {
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
         // The ranges shaders write are counted for it (with the relay).
         crate::shadow::preparing(this_submission);
+        let unmappings_seen = crate::remapland::seen();
         let started = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
         ahead.part(14);
@@ -5858,6 +5899,7 @@ impl Host {
             crate::copystat::submission_ends(lock);
             let sent = Sent {
                 number: this_submission,
+                seen: unmappings_seen,
                 card,
                 back,
                 own,
@@ -8895,6 +8937,7 @@ impl Meter {
         crate::shadow::exact_line(frames);
         crate::descriptor::sync_line(frames);
         late_line(frames);
+        crate::remapland::line();
         #[cfg(feature = "diagnostics")]
         refresh_split_line(frames);
         crate::queue::behind_line(frames);
