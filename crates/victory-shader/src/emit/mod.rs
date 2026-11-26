@@ -559,6 +559,25 @@ pub fn emit(
             && c.part(FourCC::ACCC).is_some()
             && matches!(&original, Err(ShaderError::Unsupported { what, .. })
                 if *what == lower::DIVERGENT_MASK_EXCHANGE);
+        // The paired form (exact), with threaded constant edges if the plain one is refused.
+        let paired_form = || {
+            let mut again = paired(c, native, p);
+            if matches!(again, Err(ShaderError::Unsupported { .. })) {
+                // as for the original form: threaded constant edges (a descriptor built on
+                // one path of a join only)
+                let edges = threading::constant_edges(p, st);
+                if !edges.is_empty()
+                    && let Ok(tp) = ir::thread_edges(p, &edges)
+                {
+                    let t = paired(c, native, &tp);
+                    if t.is_ok() {
+                        again = t;
+                    }
+                }
+            }
+            again
+        };
+        let mut paired_tried = false;
         // exact first: each host wave on its own where that is exact (the idiom, every
         // form; no barriers), then the other exact forms; then approximate
         for exact in [true, false] {
@@ -597,6 +616,16 @@ pub fn emit(
                 }
                 if strict {
                     break;
+                }
+                // `VICTORY_WAVE_PAIRED_FIRST=1`: the paired form (exact) before the approximate
+                // ones (each half-wave giving its own results), which it otherwise follows.
+                if paired_first() && paired_on() {
+                    paired_tried = true;
+                    let again = paired_form();
+                    report("paired lanes (before the approximate forms)", &again);
+                    if done(&again) {
+                        return again.map(|(shader, _)| shader);
+                    }
                 }
             }
             if !local_on || exact_only {
@@ -641,21 +670,8 @@ pub fn emit(
             }
         }
         // Last: the whole console wave in one host wave of 32, two lanes an invocation.
-        if paired_on() {
-            let mut again = paired(c, native, p);
-            if matches!(again, Err(ShaderError::Unsupported { .. })) {
-                // as for the original form: threaded constant edges (a descriptor built on
-                // one path of a join only)
-                let edges = threading::constant_edges(p, st);
-                if !edges.is_empty()
-                    && let Ok(tp) = ir::thread_edges(p, &edges)
-                {
-                    let t = paired(c, native, &tp);
-                    if t.is_ok() {
-                        again = t;
-                    }
-                }
-            }
+        if paired_on() && !paired_tried {
+            let again = paired_form();
             report("paired lanes", &again);
             if done(&again) {
                 return again.map(|(shader, _)| shader);
@@ -707,6 +723,15 @@ pub fn emit(
 }
 
 /// `VICTORY_WAVE_PAIRED=0`: no paired form ([`paired`]).
+/// `VICTORY_WAVE_PAIRED_FIRST=1`: wave64 compute programs that no exact form takes are tried
+/// paired (exact, two lanes an invocation) before the approximate local-wave forms. Off by
+/// default: shaders_v1 has 11 programs in approximate forms upstream of the lighting buffer,
+/// 9 of the 11 checked translate paired (the decal resolves need a lane mask from a carry).
+fn paired_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_some_and(|v| v == "1"))
+}
+
 fn paired_on() -> bool {
     std::env::var_os("VICTORY_WAVE_PAIRED").is_none_or(|v| v != "0")
 }
