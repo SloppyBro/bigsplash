@@ -339,7 +339,11 @@ fn main() -> Result<()> {
             run::run(&exe, unimplemented, strict, execute, console)
         }
         #[cfg(all(windows, feature = "diagnostics"))]
-        Command::Replay(options) => replay::run(options),
+        Command::Replay(options) => replay::run(options).inspect_err(|_| {
+            // Where a replay that lost the device stopped, and why.
+            #[cfg(all(windows, feature = "diagnostics"))]
+            eprint!("{}", victory_hle::replay::play::removal_report());
+        }),
         Command::Config => show_config(),
         Command::Dataflow { command } => match command {
             DataflowCommand::Index { paths, index, jobs } => dataflow::index(paths, index, jobs),

@@ -666,6 +666,8 @@ impl Player {
         let mut steps: Vec<(&str, std::time::Duration)> = Vec::new();
         let mut step = |what: &'static str, at: &mut Instant| {
             steps.push((what, at.elapsed()));
+            // Where a load that loses the device got to (stderr, at once).
+            eprintln!("replay: loaded {what} in {:.1} s", at.elapsed().as_secs_f64());
             *at = Instant::now();
         };
         let mut at = Instant::now();
@@ -3507,6 +3509,18 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
         }
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
         let mut adapter = None;
+        // `VICTORY_REPLAY_WARP=1`: the software adapter. Slow, but a fault
+        // there cannot hang the desktop's card (and WARP reports it).
+        if std::env::var_os("VICTORY_REPLAY_WARP").is_some_and(|v| v == "1") {
+            let warp: IDXGIAdapter1 = factory.EnumWarpAdapter()?;
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+            let device = device.context("no WARP device")?;
+            let _ = LAST_DEVICE.set(device.clone());
+            let info = device.cast::<ID3D12InfoQueue>().ok();
+            eprintln!("replay: on WARP (VICTORY_REPLAY_WARP=1)");
+            return Ok((device, info));
+        }
         for i in 0.. {
             let Ok(a) = factory.EnumAdapters1(i) else {
                 break;
@@ -3529,9 +3543,83 @@ fn make_device(frame: &Frame, debug: bool, breadcrumbs: bool) -> Result<(ID3D12D
             None => D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?,
         }
         let device = device.context("no device")?;
+        let _ = LAST_DEVICE.set(device.clone());
         let info = device.cast::<ID3D12InfoQueue>().ok();
         Ok((device, info))
     }
+}
+
+/// The replay's device, for [`removal_report`].
+static LAST_DEVICE: std::sync::OnceLock<ID3D12Device> = std::sync::OnceLock::new();
+
+/// After a replay failed: why the device was removed, the debug layer's
+/// messages (with `--debug-layer`), and with `--breadcrumbs` the page fault
+/// and each list's progress (done/count, its last breadcrumb op). Empty
+/// without a device.
+pub fn removal_report() -> String {
+    let Some(device) = LAST_DEVICE.get() else {
+        return String::new();
+    };
+    let mut out = String::new();
+    // SAFETY: plain queries; DRED outputs are the runtime's, walked as linked.
+    unsafe {
+        if let Err(e) = device.GetDeviceRemovedReason() {
+            out.push_str(&format!("removed reason: {e}\n"));
+        }
+        if let Ok(q) = device.cast::<ID3D12InfoQueue>() {
+            for line in debug_messages(&q) {
+                out.push_str(&format!("debug layer: {line}\n"));
+            }
+        }
+        if let Ok(dred) = device.cast::<ID3D12DeviceRemovedExtendedData1>() {
+            if let Ok(fault) = dred.GetPageFaultAllocationOutput1()
+                && fault.PageFaultVA != 0
+            {
+                out.push_str(&format!("page fault at {:#x}\n", fault.PageFaultVA));
+                for (what, head) in [
+                    ("inside", fault.pHeadExistingAllocationNode),
+                    ("inside freed", fault.pHeadRecentFreedAllocationNode),
+                ] {
+                    let mut node = head;
+                    let mut n = 0;
+                    while let Some(a) = node.as_ref()
+                        && n < 8
+                    {
+                        let name = if a.ObjectNameW.is_null() {
+                            "unnamed".to_owned()
+                        } else {
+                            a.ObjectNameW.to_string().unwrap_or_default()
+                        };
+                        out.push_str(&format!("  {what}: {name} (type {})\n", a.AllocationType.0));
+                        node = a.pNext;
+                        n += 1;
+                    }
+                }
+            }
+            if let Ok(crumbs) = dred.GetAutoBreadcrumbsOutput1() {
+                let mut node = crumbs.pHeadAutoBreadcrumbNode;
+                let mut n = 0;
+                while let Some(p) = node.as_ref()
+                    && n < 64
+                {
+                    let done = p.pLastBreadcrumbValue.as_ref().copied().unwrap_or(0);
+                    if done < p.BreadcrumbCount {
+                        let name = if p.pCommandListDebugNameW.is_null() {
+                            String::new()
+                        } else {
+                            p.pCommandListDebugNameW.to_string().unwrap_or_default()
+                        };
+                        let op = (done < p.BreadcrumbCount && !p.pCommandHistory.is_null())
+                            .then(|| (*p.pCommandHistory.add(done as usize)).0);
+                        out.push_str(&format!("list {name:?}: {done}/{} done, stopped at op {op:?}\n", p.BreadcrumbCount));
+                    }
+                    node = p.pNext;
+                    n += 1;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The debug layer's errors: how many of each kind, and its first text.
