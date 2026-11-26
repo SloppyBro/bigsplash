@@ -1150,6 +1150,7 @@ pub(crate) fn record_befores(list: &crate::host::HostList, afters: &Afters) {
     let Some((seq, copies, textures)) = afters else {
         return;
     };
+    tag(list, *seq);
     if !ranges.is_empty() {
         let seq = *seq;
         list.defer(move || ranges_at_submit(seq, &ranges));
@@ -1371,6 +1372,44 @@ fn after_wanted(name: &str) -> bool {
             .collect()
     });
     only.is_empty() || only.iter().any(|t| name.contains(t.as_str()))
+}
+
+/// With the frame recorder on (`VICTORY_RECORD`, diagnostics): the capsule seq of the dispatch
+/// about to be recorded, written into a small buffer of ours ("capsule tag") with
+/// `WriteBufferImmediate`. The recorder keeps it as a command of the list, so a replay of the
+/// recorded frame knows which `<list>:<command>` each capsule dispatch is (the bridge,
+/// TECH_PLAN 5.3: `victory replay <capture> --capsule <dir>`). The buffer is ours alone; the
+/// frame's own work does not read it.
+fn tag(list: &crate::host::HostList, seq: u64) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface;
+    if !crate::replay::record::on() {
+        return;
+    }
+    static TAG: OnceLock<Option<ID3D12Resource>> = OnceLock::new();
+    let Some(buffer) = TAG
+        .get_or_init(|| {
+            let b = crate::host::host()?.uav_buffer(4096)?;
+            crate::host::name(&b, || "capsule tag".to_owned());
+            Some(b)
+        })
+        .as_ref()
+    else {
+        return;
+    };
+    let Ok(list2) = list.list.cast::<ID3D12GraphicsCommandList2>() else {
+        return;
+    };
+    // SAFETY: a live buffer of ours; an open list; the buffer rests in the common state
+    // between lists (as `zero_card_budget`'s does).
+    unsafe {
+        let at = buffer.GetGPUVirtualAddress();
+        let word = [D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: at, Value: seq as u32 }];
+        list.list.ResourceBarrier(&[crate::host::transition(buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)]);
+        list2.WriteBufferImmediate(1, word.as_ptr(), None);
+        list.list.ResourceBarrier(&[crate::host::transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)]);
+    }
+    list.keep(buffer);
 }
 
 /// After-event ids of a copy's state on the card just BEFORE the dispatch: the copy id | bit 60.
