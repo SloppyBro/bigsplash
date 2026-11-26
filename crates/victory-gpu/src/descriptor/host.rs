@@ -1787,6 +1787,14 @@ impl HostHeap {
     }
 
     /// The table's buffer, for a list to hold.
+    /// The table of element strides by slot as the shaders read it (capsules).
+    pub(crate) fn strides_bytes(&self) -> Option<&[u8]> {
+        let (_, _, data) = self.strides.as_ref()?;
+        let bytes = victory_shader::emit::SLOT_STRIDES_COUNT as usize * 4;
+        // SAFETY: the upload buffer's mapping holds the whole table.
+        Some(unsafe { std::slice::from_raw_parts(*data as *const u8, bytes) })
+    }
+
     pub(crate) fn strides_buffer(&self) -> Option<&ID3D12Resource> {
         self.strides.as_ref().map(|s| &s.0)
     }
@@ -3575,6 +3583,57 @@ pub(crate) fn view_address(view: &View) -> Option<u64> {
         }
         _ => buffer_range(view).map(|range| range.0),
     }
+}
+
+/// What a view is, for capsules (`views.jsonl`): kind ("cbv", "srv", "uav", "texture",
+/// "sampler"), the title address of its first byte and its bytes (buffers and constant
+/// buffers), structure stride (0 if none), elements, DXGI format (the host's) and whether it
+/// is a raw (byte address) view.
+#[cfg(feature = "capsule")]
+pub(crate) struct ViewInfo {
+    pub kind: &'static str,
+    pub va: u64,
+    pub bytes: u64,
+    pub stride: u32,
+    pub elements: u64,
+    pub format: u32,
+    pub raw: bool,
+}
+
+#[cfg(feature = "capsule")]
+pub(crate) fn view_info(view: &View) -> ViewInfo {
+    let none = |kind| ViewInfo { kind, va: 0, bytes: 0, stride: 0, elements: 0, format: 0, raw: false };
+    let (uav, words): (bool, [u32; 10]) = match view {
+        View::Constant(address, size) => {
+            return ViewInfo { kind: "cbv", va: *address, bytes: u64::from(*size), stride: 0, elements: 0, format: 0, raw: false };
+        }
+        View::Sampler(_) | View::ConsoleSampler(_) => return none("sampler"),
+        View::Shader(_, Some(d)) => (false, *d),
+        View::Unordered(_, _, Some(d)) => (true, *d),
+        View::Placed(u, resource, d) if resource[0] == 1 => match d[..10].try_into() {
+            Ok(w) => (*u, w),
+            Err(_) => return none(if *u { "uav" } else { "srv" }),
+        },
+        View::Shader(..) | View::Placed(false, ..) => return none("texture"),
+        View::Unordered(..) | View::Placed(true, ..) => return none("texture"),
+    };
+    let Some((va, bytes)) = buffer_range(view) else {
+        let mut t = none("texture");
+        t.format = crate::resource::pc_format(words[0]);
+        return t;
+    };
+    let (format, stride, elements, raw) = if uav {
+        let d = uav_desc(&words);
+        // SAFETY: a buffer view's union member.
+        let b = unsafe { d.Anonymous.Buffer };
+        (d.Format.0 as u32, b.StructureByteStride, u64::from(b.NumElements), b.Flags.0 & D3D12_BUFFER_UAV_FLAG_RAW.0 != 0)
+    } else {
+        let d = srv_desc(&words);
+        // SAFETY: a buffer view's union member.
+        let b = unsafe { d.Anonymous.Buffer };
+        (d.Format.0 as u32, b.StructureByteStride, u64::from(b.NumElements), b.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0)
+    };
+    ViewInfo { kind: if uav { "uav" } else { "srv" }, va, bytes, stride, elements, format, raw }
 }
 
 /// The title memory the host slot of buffer view `view` is made on
@@ -5520,15 +5579,15 @@ mod tests {
         let (queued, write) = heap.texture_slots_due(u64::MAX, 8).0[0];
         assert_eq!(queued, 1);
         heap.texture_slot_done(1, write, None);
-        assert_eq!(slots(u64::MAX), []);
+        assert!(slots(u64::MAX).is_empty());
         // Uploaded and out of the queue. Memory elsewhere: nothing.
         assert_eq!(heap.slots_written_under(&[(at + 0x10_0000, at + 0x10_1000)], 60, true), [0, 0, 0]);
         // Under it, counted only: it stays out of the queue.
         assert_eq!(heap.slots_written_under(&written, 60, false), [1, 1, 0]);
-        assert_eq!(slots(u64::MAX), []);
+        assert!(slots(u64::MAX).is_empty());
         // Under it, asked for: due two frames on, not before.
         assert_eq!(heap.slots_written_under(&written, 60, true), [1, 1, 1]);
-        assert_eq!(slots(61), []);
+        assert!(slots(61).is_empty());
         assert_eq!(slots(62), [1]);
     }
 
@@ -5600,12 +5659,12 @@ mod tests {
         let (queued, write) = heap.texture_slots_due(u64::MAX, 8).0[0];
         assert_eq!(queued, 1);
         heap.texture_slot_done(1, write, None);
-        assert_eq!(slots(u64::MAX), []);
+        assert!(slots(u64::MAX).is_empty());
         // Memory elsewhere: nothing. Under the texture: due from the next frame.
         remapped((at + 2 * len) as usize, 0x1000);
         remapped(at as usize, 0x1000);
         assert_eq!(heap.texture_slots_remapped(50), 1);
-        assert_eq!(slots(50), []);
+        assert!(slots(50).is_empty());
         assert_eq!(slots(51), [1]);
         // A wider texture written at the same address: slot 1 is stale.
         assert_eq!(heap.note_buffer(2, Some(&view(at, 128)), false), [(1, 0)]);
@@ -5657,7 +5716,7 @@ mod tests {
         heap.tabled_in(2, false, frame + 1);
         assert_eq!(slots(frame + 1), [2]);
         heap.queue_texture(2, true, false, frame + 2);
-        assert_eq!(slots(frame + 2), []);
+        assert!(slots(frame + 2).is_empty());
         // Long after the last table, a write is due at once.
         heap.queue_texture(2, true, false, frame + 3 + TABLED_FRAMES);
         assert_eq!(slots(frame + 3 + TABLED_FRAMES), [2]);

@@ -1,0 +1,8 @@
+[package]
+name = "trace_view"
+edition.workspace = true
+version.workspace = true
+description = "Compare and visualise wave_interp traces"
+
+[dependencies]
+wave_interp = { path = "../wave_interp" }

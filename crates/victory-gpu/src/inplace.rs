@@ -1265,6 +1265,20 @@ pub(crate) fn tick() {
     }
 }
 
+/// The physical page (section, byte offset) a 64 KiB title page at `va`
+/// shows, and every other address that shows it too.
+pub(crate) fn physical_of(va: usize) -> Option<((usize, u64), Vec<usize>)> {
+    let page = va & !(K64 - 1);
+    let v = views();
+    let (base, &(len, section, offset)) = v.views.range(..=page).next_back()?;
+    if page >= base + len {
+        return None;
+    }
+    let key = (section, offset + (page - base) as u64);
+    let others = v.pages.get(&key).map(|p| p.iter().copied().filter(|&a| a != page).collect()).unwrap_or_default();
+    Some((key, others))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -922,6 +922,13 @@ pub(crate) fn ready(
     if use_ != Use::Reads {
         m.trace.dispatch(frame, list, addresses, written, constants, threads);
     }
+    // `VICTORY_CAPSULE`: the numbered copies and the directory (harness/docs/tools/capture.md).
+    #[cfg(windows)]
+    if crate::capsule_cap::wanted() && crate::capsule_cap::copies(&m.copies) {
+        // SAFETY: the directory's mapping holds MEMORY_PAGES * 2 dwords.
+        let words = unsafe { std::slice::from_raw_parts(m.directory.0.cast_const(), MEMORY_PAGES as usize * 2) };
+        crate::capsule_cap::directory(words);
+    }
     let builds = use_ != Use::Reads;
     if builds && sizes_wait() && asks_size(written, constants, threads) {
         list.first_use(SIZES);

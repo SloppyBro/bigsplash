@@ -2886,6 +2886,18 @@ impl Shadow {
         self.gpu + (address - self.start)
     }
 
+    /// The copy's bytes for title addresses `[va, va + len)`, if it holds
+    /// them all in the PC's memory (capsules).
+    #[cfg(feature = "capsule")]
+    pub(crate) fn host_bytes(&self, va: usize, len: usize) -> Option<&[u8]> {
+        let start = self.start as usize;
+        if self.card.is_some() || self.place.is_some() || va < start || va + len > start + self.len as usize {
+            return None;
+        }
+        // SAFETY: inside the copy's mapping.
+        Some(unsafe { std::slice::from_raw_parts(self.data.add(va - start).cast_const(), len) })
+    }
+
     /// The title memory the copy is of: its start and length.
     pub(crate) fn span(&self) -> (u64, u64) {
         (self.start, self.len)
@@ -3020,6 +3032,9 @@ impl Shadow {
         // inside this one with a copy of its own, a texture in it) is not
         // told: the card's writes are not seen by write watching.
         if self.place.is_some() {
+            if crate::capsule_cap::wanted() {
+                crate::capsule_cap::declared_write(std::ptr::from_ref(list) as usize, self, address, len.min(self.left(address)));
+            }
             return;
         }
         self.written.store(true, Ordering::Relaxed);
@@ -3756,6 +3771,18 @@ impl Shadow {
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
     /// shader writes.
     fn update_free(&self, from: usize, to: usize) -> usize {
+        let copied = self.update_free_inner(from, to);
+        #[cfg(feature = "capsule")]
+        if copied > 0
+            && crate::capsule_cap::wanted()
+            && let Some(bytes) = self.host_bytes(from, to - from)
+        {
+            crate::capsule_cap::cpu_write(self.id(), from - self.start as usize, bytes);
+        }
+        copied
+    }
+
+    fn update_free_inner(&self, from: usize, to: usize) -> usize {
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
             if let Some((now, written)) = crate::watch::writes(from, to, true) {
                 // (A range whose blocks rest after a write has no guard now.)

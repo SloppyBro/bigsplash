@@ -1262,6 +1262,12 @@ fn view_at(i: u32, generation: u32) -> Option<View> {
     }
 }
 
+/// The (index, generation) of the view record at `handle`, if one is there.
+#[cfg(feature = "capsule")]
+pub(crate) fn record_words(handle: u64) -> Option<(u32, u32)> {
+    record_at(handle).map(|w| (w[1], w[2]))
+}
+
 /// The words of the record at `handle`, if they are a view's.
 pub(crate) fn record_at(handle: u64) -> Option<[u32; 3]> {
     if handle == 0 {

@@ -74,6 +74,22 @@ impl std::fmt::Debug for Shader {
     }
 }
 
+/// The structure builder has run a stage in this run.
+static BUILDER_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the structure builder has started in this run (capsule captures start there).
+#[cfg(feature = "capsule")]
+pub(crate) fn builder_started() -> bool {
+    BUILDER_STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Shader {
+    /// The container as the title gave it.
+    pub(crate) fn container(&self) -> &[u8] {
+        &self.container
+    }
+}
+
 /// Every container seen, by full content hash.
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
@@ -367,6 +383,7 @@ pub(crate) fn builder_runs() -> bool {
         "the ray-tracing structure builder runs: all of its programs have host pipelines"
     );
     b.whole = true;
+    BUILDER_STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
     true
 }
 
