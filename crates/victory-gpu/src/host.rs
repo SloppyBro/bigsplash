@@ -2272,6 +2272,10 @@ impl CardPlan {
     }
 }
 
+/// Of what goes up to copies in the card's memory: bytes and ranges to copies
+/// no shader was declared writing, then to the others.
+static CARD_SPLIT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
 /// What a submission does for copies in the card's memory.
 struct CardPlan {
     ranges: Vec<CardRange>,
@@ -4470,6 +4474,12 @@ impl Host {
                             }
                         }
                         let bytes: u64 = ranges.iter().map(|&(a, b)| (b - a) as u64).sum();
+                        // By whether shaders were ever declared writing the
+                        // copy (it has hashes of its pieces): what a copy in
+                        // a GPU upload heap would not send up (`CARD_SPLIT`).
+                        let k = if before.is_some() { 2 } else { 0 };
+                        CARD_SPLIT[k].fetch_add(bytes, Ordering::Relaxed);
+                        CARD_SPLIT[k + 1].fetch_add(ranges.len() as u64, Ordering::Relaxed);
                         crate::shadow::CARD_STATS[0].fetch_add(bytes, Ordering::Relaxed);
                         crate::shadow::CARD_STATS[1].fetch_add(ranges.len() as u64, Ordering::Relaxed);
                         #[cfg(feature = "diagnostics")]
@@ -9117,6 +9127,14 @@ impl Meter {
                     per_frame(4) / 1e6,
                     per_frame(5),
                     per_frame(6) / 1e3
+                );
+                let split: Vec<f64> = CARD_SPLIT.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+                tracing::info!(
+                    "sent up to copies in the card's memory per frame: to copies no shader writes {:.1} MB in {:.0} ranges, to written copies {:.1} MB in {:.0} ranges",
+                    split[0] / 1e6,
+                    split[1],
+                    split[2] / 1e6,
+                    split[3]
                 );
             }
             tracing::info!(
