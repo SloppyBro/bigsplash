@@ -736,3 +736,478 @@ fn the_lanes_past_a_count_of_threads_do_not_run() {
         }
     }
 }
+
+/// The shape of the title's culling program (one console wave of 64 threads, no
+/// `s_barrier`): lane 0 zeroes an LDS counter, the lanes below s0 take slots with
+/// `ds_add_rtn_u32` and store `t + 1` at dword `1 + slot`, then lane 0 reads the counter back
+/// and stores it at dword 0. On the console the 64 lanes are one wave, so the LDS accesses
+/// keep program order with no barrier; on a host of 32-lane waves the two halves are two
+/// waves that must still see lane 0's zero before their adds and every add before lane 0's
+/// read. Synthetic words, written from the ISA.
+fn lds_allocation_program() -> NativeProgram {
+    const S_WAITCNT_LGKM0: u32 = 0xBF8C_C07F;
+    const SAVE: u32 = 0xBE8C_246A; // s_and_saveexec_b64 s[12:13], vcc
+    const RESTORE: u32 = 0xBEFE_040C; // s_mov_b64 exec, s[12:13]
+    const LANE0: u32 = 0x7D84_0080; // v_cmp_eq_u32 vcc, 0, v0
+    const EXECZ: u32 = 0xBF88_0000; // s_cbranch_execz, + dwords to skip
+    let ds = |op: u32, vdst: u32, addr: u32, data0: u32| [0x36 << 26 | op << 18, vdst << 24 | data0 << 8 | addr];
+    // `if (lanes) { body }` as the console compiler writes it: save and mask EXEC, skip
+    // the body when no lane is left, restore.
+    let region = |words: &mut Vec<u32>, cmp: u32, body: &[u32]| {
+        words.extend([cmp, SAVE, EXECZ | body.len() as u32]);
+        words.extend_from_slice(body);
+        words.push(RESTORE);
+    };
+    let mut words = vec![0x7E0A_0280]; // v_mov_b32 v5, 0
+    // lane 0: LDS[0] = 0
+    let mut body = ds(0x0D, 0, 5, 5).to_vec(); // ds_write_b32 v5, v5
+    body.push(S_WAITCNT_LGKM0);
+    region(&mut words, LANE0, &body);
+    // A loop over the items in blocks of 64 (s20 = the block's first item), as the culling
+    // program walks its instances: the lanes whose item i = s20 + t is below s0 take a slot
+    // (slot = LDS[0]++) and store i + 1 at dword 1 + slot.
+    words.push(0xBE94_0380); // s_mov_b32 s20, 0
+    let top = words.len();
+    let mut body = vec![0x7E0C_0281]; // v_mov_b32 v6, 1
+    body.extend(ds(0x20, 7, 5, 6)); // ds_add_rtn_u32 v7, v5, v6
+    body.extend([
+        S_WAITCNT_LGKM0,
+        0x25 << 25 | 8 << 17 | 1 << 9 | 0x81, // v_add_nc_u32 v8, 1, v1
+        0x1A << 25 | 9 << 17 | 7 << 9 | 0x82, // v_lshlrev_b32 v9, 2, v7
+        // buffer_store_dword v8, v9, s[8:11], 0 offen offset:4
+        0x38 << 26 | 0x1C << 18 | 1 << 12 | 4,
+        0x80 << 24 | 2 << 16 | 8 << 8 | 9,
+    ]);
+    words.extend([
+        0x25 << 25 | 1 << 17 | 20, // v_add_nc_u32 v1, s20, v0
+        0xBE96_047E,               // s_mov_b64 s[22:23], exec
+        0x7DA8_0200,               // v_cmpx_gt_u32 s0, v1
+        EXECZ | body.len() as u32,
+    ]);
+    words.extend_from_slice(&body);
+    words.extend([
+        0xBEFE_0416, // s_mov_b64 exec, s[22:23]
+        0x8014_C014, // s_add_u32 s20, s20, 64
+        0xBF0A_0014, // s_cmp_lt_u32 s20, s0
+    ]);
+    let back = -((words.len() + 1 - top) as i32);
+    words.push(0xBF85_0000 | (back as u32 & 0xFFFF)); // s_cbranch_scc1 to the top
+    // lane 0: the count, read and reset in one region (as the culling program's lane 0
+    // reads its totals and zeroes them for the next pass); dword 0 = the count
+    let mut body = ds(0x36, 10, 5, 0).to_vec(); // ds_read_b32 v10, v5
+    body.push(S_WAITCNT_LGKM0);
+    body.extend(ds(0x0D, 0, 5, 5)); // ds_write_b32 v5, v5
+    body.extend([
+        S_WAITCNT_LGKM0,
+        0x38 << 26 | 0x1C << 18,
+        0x80 << 24 | 2 << 16 | 10 << 8, // buffer_store_dword v10, off, s[8:11], 0
+    ]);
+    region(&mut words, LANE0, &body);
+    let mut native = native_of(&words, true, 64);
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.rsrc2 |= 1 << 15; // 512 bytes of LDS
+    }
+    native
+}
+
+/// The console's result of [`lds_allocation_program`] for `below` = s0: the count, then
+/// the numbers 1..=n in some order (the order of the slots is the hardware's), then zeros.
+fn lds_allocation_reference(below: u32, got: &[u32]) -> Result<(), String> {
+    let n = below.min(128) as usize;
+    if got[0] != n as u32 {
+        return Err(format!("count {} (want {n})", got[0]));
+    }
+    let mut taken: Vec<u32> = got[1..=n].to_vec();
+    taken.sort_unstable();
+    if taken != (1..=n as u32).collect::<Vec<_>>() {
+        return Err(format!("slots {:?}", &got[1..=n]));
+    }
+    if let Some(i) = got[n + 1..129].iter().position(|&w| w != 0) {
+        return Err(format!("dword {} written: {:#x}", n + 1 + i, got[n + 1 + i]));
+    }
+    Ok(())
+}
+
+/// [`lds_allocation_program`] through the whole translation for a 32-lane host (`paired`:
+/// straight to the paired form, [`super::paired`]), validated.
+fn lds_allocation_shader(paired: bool) -> HostShader {
+    let native = lds_allocation_program();
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let st = structure::structure(&p).expect("structure");
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+    let io = io::raise(&p, &native).expect("io::raise");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = if paired {
+        super::paired(&c, &native, &p).map(|(s, wave)| {
+            assert_eq!(wave, Some(32), "the paired form's wave");
+            s
+        })
+    } else {
+        super::emit(&c, &native, &p, &st, &io, &res)
+    };
+    lower::TEST_HOST_WAVE.set(was);
+    let shader = shader.expect("translation");
+    if let Some(path) = std::env::var_os("ZZ_DXIL") {
+        let _ = std::fs::write(path, &shader.dxil);
+    }
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = shader.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+    shader
+}
+
+/// Runs [`lds_allocation_program`]'s translation on WARP and, with `VICTORY_TEST_CARD=1`, on
+/// the hardware device (lanes share the card with game runs: a test on it is started under
+/// the run slot's lock), each `s0` twenty times, against the console's result.
+fn run_lds_allocation(shader: &HostShader) {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut devices = vec![("WARP", true)];
+    if std::env::var_os("VICTORY_TEST_CARD").is_some_and(|v| v == "1") {
+        devices.push(("hardware", false));
+    }
+    let mut ran = Vec::new();
+    for (name, warp) in devices {
+        let host = match Host::new(warp) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("{name}: no device ({e}); not run");
+                continue;
+            }
+        };
+        let (root, pso) = match host.compute_pipeline(shader) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{name}: refuses the translation ({e})");
+                continue;
+            }
+        };
+        // (every group writes the same dwords, so one group a dispatch, repeated)
+        for below in [128u32, 100, 64, 40, 33, 32, 31, 5, 1, 0].repeat(20) {
+            let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+            for u in &shader.user_data {
+                if let (RootType::Constants, 0, 0) = (u.root, u.slot, u.dword) {
+                    ud[u.index as usize] = below;
+                }
+            }
+            let out = host
+                .dispatch(
+                    &root,
+                    &pso,
+                    &Dispatch {
+                        roots: vec![(0, Root::Constants(ud))],
+                        views: &[View::RawUav(129)],
+                        samplers: &[],
+                        groups: [1, 1, 1],
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{name}: dispatch failed: {e}"));
+            if let Err(e) = lds_allocation_reference(below, &out[0]) {
+                panic!("{name}: s0 = {below}: {e}");
+            }
+        }
+        ran.push(name);
+    }
+    assert!(!ran.is_empty(), "no device took the translation");
+    eprintln!("ran on {ran:?}: counts and slots as the console's");
+}
+
+/// [`lds_allocation_program`] as the translator picks its form for a 32-lane host.
+#[test]
+fn one_console_wave_allocating_through_lds_runs_on_a_32_lane_host() {
+    run_lds_allocation(&lds_allocation_shader(false));
+}
+
+/// [`lds_allocation_program`] in the paired form: one host wave of 32 for the console wave,
+/// `WaveSize(32)` (which WARP, of 4 lanes, refuses: hardware only).
+#[test]
+fn one_console_wave_allocating_through_lds_runs_paired() {
+    run_lds_allocation(&lds_allocation_shader(true));
+}
+
+/// `VICTORY_PROBE=<dir>`: translates every `*.compute.cdxil` there as on a 32-lane host and
+/// prints the outcome (drops lane census; no GPU).
+#[test]
+#[ignore]
+fn probe_refused_compute() {
+    let Some(dir) = std::env::var_os("VICTORY_PROBE") else { return };
+    super::lower::TEST_HOST_WAVE.set(Some(32));
+    let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths.iter().filter(|p| p.to_string_lossy().ends_with(".cdxil")) {
+        let bytes = std::fs::read(path).unwrap();
+        let r = super::translate(&bytes);
+        let name = path.file_name().unwrap().to_string_lossy();
+        match r {
+            Ok(s) => eprintln!("PROBE {name}: ok, {} bytes", s.dxil.len()),
+            Err(e) => eprintln!("PROBE {name}: {e}"),
+        }
+    }
+}
+
+/// Paired form ([`super::paired`]) of a console wave64 program, validated; `None` when the
+/// form refuses it.
+fn paired_shader(native: &NativeProgram) -> HostShader {
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = super::paired(&c, native, &p);
+    lower::TEST_HOST_WAVE.set(was);
+    let (shader, wave) = shader.expect("paired translation");
+    assert_eq!(wave, Some(32), "the paired form's wave");
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = shader.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+    shader
+}
+
+/// Runs `shader` (one group) on the card with root constants `s0`, `s1`, gives `n` dwords
+/// of the UAV; None without a device that takes it.
+fn paired_run(shader: &HostShader, constants: [u32; 2], n: u32) -> Option<Vec<u32>> {
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return None;
+    };
+    let (root, pso) = match host.compute_pipeline(shader) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("the hardware device does not take this program: {e}; not run");
+            return None;
+        }
+    };
+    let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+    for u in &shader.user_data {
+        if let (RootType::Constants, 0, d @ 0..=1) = (u.root, u.slot, u.dword) {
+            ud[u.index as usize] = constants[d as usize];
+        }
+    }
+    let out = host
+        .dispatch(
+            &root,
+            &pso,
+            &Dispatch {
+                roots: vec![(0, Root::Constants(ud))],
+                views: &[View::RawUav(n)],
+                samplers: &[],
+                groups: [1, 1, 1],
+            },
+        )
+        .unwrap_or_else(|e| panic!("dispatch failed: {e}"));
+    Some(out[0].clone())
+}
+
+/// Paired: the whole-wave OR section inside a lane branch (both skips), one host wave of 32.
+#[test]
+fn paired_a_wave_or_section_is_of_both_halves() {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for skip in [0xBF88_0000u32, 0xBF84_0000] {
+        let shader = paired_shader(&program(skip));
+        for (below, expected) in [(64u32, u32::MAX), (40, 0x000F_FFFF), (33, 0x0001_FFFF), (10, 0x1F), (1, 1)] {
+            let Some(out) = paired_run(&shader, [below, 0], 1) else { return };
+            assert_eq!(out[0], expected, "skip {skip:#x}: {below} threads in the branch");
+        }
+    }
+    eprintln!("ran paired on the card: wave OR of both halves");
+}
+
+/// Paired: a mask read as a number (`s_bcnt1_i32_b64` of a compare), `v_readlane` of a lane
+/// in the upper half, `v_mbcnt_lo/hi` of all ones (the console lane), and a quad-permute DPP.
+/// Dword t: lane t's mbcnt; 64: the count of lanes below s0; 65: lane 45's v0; 66 + t: v0 of
+/// lane t ^ 1 (quad_perm [1,0,3,2]).
+fn paired_lanes_program() -> NativeProgram {
+    let words = vec![
+        0x7D88_0000, // v_cmp_gt_u32 vcc, s0, v0
+        0xBE82_106A, // s_bcnt1_i32_b64 s2, vcc
+        0xD760_0003, 0x0001_5B00, // v_readlane_b32 s3, v0, 45
+        0xD765_0002, 0x0001_00C1, // v_mbcnt_lo_u32_b32 v2, -1, 0
+        0xD766_0002, 0x0002_04C1, // v_mbcnt_hi_u32_b32 v2, -1, v2
+        0x1A << 25 | 4 << 17 | 0x82, // v_lshlrev_b32 v4, 2, v0
+        0x38 << 26 | 0x1C << 18 | 1 << 12, 0x80 << 24 | 2 << 16 | 2 << 8 | 4, // buffer_store_dword v2, v4 offen
+        0x7E0A_0202, // v_mov_b32 v5, s2
+        0x7E0C_0203, // v_mov_b32 v6, s3
+        0x38 << 26 | 0x1C << 18 | 256, 0x80 << 24 | 2 << 16 | 5 << 8, // store v5 at dword 64
+        0x38 << 26 | 0x1C << 18 | 260, 0x80 << 24 | 2 << 16 | 6 << 8, // store v6 at dword 65
+        // v_mov_b32_dpp v7, v0 quad_perm:[1,0,3,2] row_mask:0xf bank_mask:0xf
+        0x7E0E_02FA, 0xFF00_B100,
+        0x38 << 26 | 0x1C << 18 | 1 << 12 | 264, 0x80 << 24 | 2 << 16 | 7 << 8 | 4, // store v7 at 66 + t
+    ];
+    native(&words)
+}
+
+#[test]
+fn paired_mask_numbers_lane_reads_mbcnt_and_dpp_are_the_consoles() {
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let shader = paired_shader(&paired_lanes_program());
+    for below in [64u32, 45, 33, 32, 31, 7, 0] {
+        let Some(out) = paired_run(&shader, [below, 0], 130) else { return };
+        for t in 0..64 {
+            assert_eq!(out[t], t as u32, "mbcnt of lane {t}");
+            assert_eq!(out[66 + t], (t ^ 1) as u32, "dpp quad_perm of lane {t}");
+        }
+        assert_eq!(out[64], below, "bcnt of the lanes below {below}");
+        assert_eq!(out[65], 45, "readlane 45");
+    }
+    eprintln!("ran paired on the card: ballots, readlane, mbcnt, dpp as the console's");
+}
+
+/// REVIEW_CODE #2: a wave64 program whose group is not whole console waves (16 threads)
+/// does not take the paired form (nor the all-wide ordinary form paired used to fall into).
+#[test]
+fn paired_refuses_a_group_that_is_not_whole_console_waves() {
+    let mut native = paired_lanes_program();
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.threads = [16, 1, 1];
+    }
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let c = crate::dxbc::Container { digest: [0; 16], version: (1, 0), parts: Vec::new() };
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let shader = super::paired(&c, &native, &p);
+    lower::TEST_HOST_WAVE.set(was);
+    assert!(matches!(shader, Err(ShaderError::Unsupported { .. })), "16-thread wave64 group taken paired");
+}
+
+/// One console wave of 64 threads with 512 bytes of LDS. The threads clear
+/// the flag, then the threads below s0 raise it and read it back inside
+/// their branch. Every thread stores the final flag plus one at its own
+/// UAV offset. `second` adds another write in the branch after the read.
+fn flag_program(second: Option<u32>) -> NativeProgram {
+    let mut body = vec![
+        0x7E12_0280, // v_mov_b32 v9, 0
+    ];
+    body.extend_from_slice(&ds(DS_WRITE_B32, 0, 9, 9)); // ds_write_b32 v9, v9
+    let mut branch = vec![0x7E04_0281]; // v_mov_b32 v2, 1
+    branch.extend_from_slice(&ds(DS_WRITE_B32, 0, 9, 2)); // ds_write_b32 v9, v2
+    // (a scalar exit from the branch makes it blocks of their own, which only its lanes run)
+    let mut rest = ds(DS_READ_B32, 3, 9, 0).to_vec(); // ds_read_b32 v3, v9
+    if let Some(k) = second {
+        rest.push(0x7E0C_02FF); // v_mov_b32 v6, lit
+        rest.push(k);
+        rest.extend_from_slice(&ds(DS_WRITE_B32, 0, 9, 6)); // ds_write_b32 v9, v6
+    }
+    branch.extend_from_slice(&[
+        0xBF07_8001,                       // s_cmp_lg_u32 s1, 0
+        0xBF85_0000 | rest.len() as u32, // s_cbranch_scc1 past the rest
+    ]);
+    branch.extend_from_slice(&rest);
+    body.extend_from_slice(&[
+        0x7D88_0000, // v_cmp_gt_u32 vcc, s0, v0
+        0xBE8C_246A, // s_and_saveexec_b64 s[12:13], vcc
+        0xBF88_0000 | branch.len() as u32, // s_cbranch_execz past the branch
+    ]);
+    body.extend_from_slice(&branch);
+    body.push(0xBEFE_040C); // s_mov_b64 exec, s[12:13]
+    body.extend_from_slice(&ds(DS_READ_B32, 5, 9, 0)); // ds_read_b32 v5, v9
+    body.extend_from_slice(&[
+        0x4A0A_0A81, // v_add_nc_u32 v5, 1, v5
+        0x3402_0082, // v_lshlrev_b32 v1, 2, v0
+        0x38 << 26 | 0x1C << 18 | 1 << 12,
+        0x80 << 24 | 2 << 16 | 5 << 8 | 1, // buffer_store_dword v5, v1, s[8:11], 0 offen
+    ]);
+    let mut native = native(&body);
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.rsrc2 |= 1 << 15; // 512 bytes of LDS
+    }
+    native
+}
+
+/// DS `op vdst, addr, data0` at offset 0.
+const fn ds(op: u8, vdst: u8, addr: u8, data0: u8) -> [u32; 2] {
+    [0x36 << 26 | (op as u32) << 18, (vdst as u32) << 24 | (data0 as u32) << 8 | addr as u32]
+}
+
+const DS_WRITE_B32: u8 = 0x0D;
+const DS_READ_B32: u8 = 0x36;
+
+/// The wave size `native` lowers to on a host of 32-lane waves.
+fn flag_wave(native: &NativeProgram) -> Option<u32> {
+    let p = crate::spill::build(native).expect("build");
+    let st = structure::structure(&p).expect("structure");
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+    let io = io::raise(&p, native).expect("io::raise");
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let lowered = lower::lower(&lower::Parts {
+        native,
+        p: &p,
+        st: &st,
+        io: &io,
+        res: &res,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        prims: Vec::new(),
+        mesh_stride: 0,
+    });
+    lower::TEST_HOST_WAVE.set(was);
+    lowered.expect("lower").wave_size
+}
+
+#[test]
+fn a_branch_that_only_raises_an_lds_flag_runs_in_waves_of_32() {
+    // a read that misses the other host wave's write changes nothing the branch leaves behind
+    assert_eq!(flag_wave(&flag_program(None)), Some(32));
+    // after the read the branch writes the flag again, with the same constant
+    assert_eq!(flag_wave(&flag_program(Some(1))), Some(32));
+}
+
+#[test]
+fn a_branch_that_writes_lds_two_different_values_keeps_64_lanes() {
+    // a second value after the read: what the flag ends up holding depends on what was read
+    assert_eq!(flag_wave(&flag_program(Some(2))), Some(64));
+}
+
+#[test]
+fn both_host_waves_observe_the_lds_flag_after_the_join() {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_FEATURE_D3D12_OPTIONS1, D3D12_FEATURE_DATA_D3D12_OPTIONS1,
+    };
+
+    let native = flag_program(Some(1));
+    let p = crate::spill::build(&native).expect("build");
+    let shader = lowered(&native, &p, &HashSet::new()).expect("lower");
+    if let Ok(mut validator) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut dxil = shader.dxil.clone();
+        validator.validate(&mut dxil).expect("validate the split wave shader");
+    }
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware adapter, skipping flag dispatches");
+        return;
+    };
+    let mut waves = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
+    // SAFETY: the output points at a feature structure of the specified size.
+    unsafe {
+        host.device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS1,
+            (&raw mut waves).cast(),
+            size_of_val(&waves) as u32,
+        )
+    }
+    .expect("query host wave sizes");
+    if !waves.WaveOps.as_bool() || waves.WaveLaneCountMax != 32 {
+        eprintln!("not a 32-lane host, skipping flag dispatches");
+        return;
+    }
+    let (root, pso) = host.compute_pipeline(&shader).expect("create the split wave pipeline");
+    for active in [0, 1, 31, 32, 33, 63, 64] {
+        // Exercise both sides of the branch's scalar skip.
+        for skip in [0, 1] {
+            let mut ud = vec![0; shader.user_data_dwords() as usize];
+            for u in &shader.user_data {
+                if let (RootType::Constants, 0, d @ 0..=1) = (u.root, u.slot, u.dword) {
+                    ud[u.index as usize] = [active, skip][d as usize];
+                }
+            }
+            let out = host
+                .dispatch(&root, &pso, &Dispatch {
+                    roots: vec![(0, Root::Constants(ud))],
+                    views: &[View::RawUav(64)],
+                    samplers: &[],
+                    groups: [1, 1, 1],
+                })
+                .expect("dispatch the split wave pipeline");
+            assert_eq!(out[0], [1 + u32::from(active != 0); 64], "{active} active lanes, skip {skip}");
+        }
+    }
+    eprintln!("all 14 flag dispatches passed on a 32-lane hardware adapter");
+}

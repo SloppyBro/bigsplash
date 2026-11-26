@@ -140,6 +140,15 @@ pub const DEFAULT_LOOP_LIMIT: u32 = lower::LOOP_LIMIT;
 /// 4K screen is about 10^13 iterations); a much lower limit shows whether
 /// such loops are what makes a frame slow. The value is part of the
 /// translation, so the shader cache must key on it (`victory-gpu`'s does).
+/// `VICTORY_LOOP_EXIT_LIMIT=1`: in compute programs whose code asks the wave, a loop closed by
+/// a plain jump tests the iteration limit at its own exits, not in its latch (darkworldhm
+/// 08fdf0b: tested in the latch, a wave operation after the loop lost lanes on NVIDIA and
+/// a program wrote wrong tile lists). `lower::LimitExits`.
+pub fn loop_exit_limit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LOOP_EXIT_LIMIT").is_some_and(|v| v == "1"))
+}
+
 pub fn loop_limit() -> u32 {
     static LIMIT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
@@ -559,6 +568,25 @@ pub fn emit(
             && c.part(FourCC::ACCC).is_some()
             && matches!(&original, Err(ShaderError::Unsupported { what, .. })
                 if *what == lower::DIVERGENT_MASK_EXCHANGE);
+        // The paired form (exact), with threaded constant edges if the plain one is refused.
+        let paired_form = || {
+            let mut again = paired(c, native, p);
+            if matches!(again, Err(ShaderError::Unsupported { .. })) {
+                // as for the original form: threaded constant edges (a descriptor built on
+                // one path of a join only)
+                let edges = threading::constant_edges(p, st);
+                if !edges.is_empty()
+                    && let Ok(tp) = ir::thread_edges(p, &edges)
+                {
+                    let t = paired(c, native, &tp);
+                    if t.is_ok() {
+                        again = t;
+                    }
+                }
+            }
+            again
+        };
+        let mut paired_tried = false;
         // exact first: each host wave on its own where that is exact (the idiom, every
         // form; no barriers), then the other exact forms; then approximate
         for exact in [true, false] {
@@ -597,6 +625,16 @@ pub fn emit(
                 }
                 if strict {
                     break;
+                }
+                // `VICTORY_WAVE_PAIRED_FIRST=1`: the paired form (exact) before the approximate
+                // ones (each half-wave giving its own results), which it otherwise follows.
+                if paired_first() && paired_on() {
+                    paired_tried = true;
+                    let again = paired_form();
+                    report("paired lanes (before the approximate forms)", &again);
+                    if done(&again) {
+                        return again.map(|(shader, _)| shader);
+                    }
                 }
             }
             if !local_on || exact_only {
@@ -638,6 +676,14 @@ pub fn emit(
                 if done(&local) {
                     return local.map(|(shader, _)| shader);
                 }
+            }
+        }
+        // Last: the whole console wave in one host wave of 32, two lanes an invocation.
+        if paired_on() && !paired_tried {
+            let again = paired_form();
+            report("paired lanes", &again);
+            if done(&again) {
+                return again.map(|(shader, _)| shader);
             }
         }
     }
@@ -683,6 +729,61 @@ pub fn emit(
     let io = io::raise(&p, native)?;
     let res = resource::track(&p, &native.layout, native.stage, Some(&st))?;
     emit_program(c, native, &p, &st, &io, &res).and_then(supported)
+}
+
+/// `VICTORY_WAVE_PAIRED=0`: no paired form ([`paired`]).
+/// `VICTORY_WAVE_PAIRED_FIRST=1`: wave64 compute programs that no exact form takes are tried
+/// paired (exact, two lanes an invocation) before the approximate local-wave forms. Off by
+/// default: shaders_v1 has 11 programs in approximate forms upstream of the lighting buffer,
+/// 9 of the 11 checked translate paired (the decal resolves need a lane mask from a carry).
+fn paired_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_some_and(|v| v == "1"))
+}
+
+fn paired_on() -> bool {
+    std::env::var_os("VICTORY_WAVE_PAIRED").is_none_or(|v| v != "0")
+}
+
+/// `p` (a console wave64 compute program on a host of 32-lane waves) lowered paired
+/// ([`lower::with_paired`]): every per-lane branch taken by the wave together, one host wave
+/// of 32 per console wave, each invocation two console lanes.
+fn paired(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+) -> Result<(HostShader, Option<u32>), ShaderError> {
+    // Not a whole console wave per group (or not wave64 on a 32-lane host): the
+    // lowering would not take the paired form, and the all-wide structure below
+    // in the ordinary form is `widen`'s, without its guards (REVIEW_CODE #2).
+    if !lower::paired_fits(native) {
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "the paired form for a group that is not whole console waves",
+        });
+    }
+    // Every branch on a lane mask wave-wide; widening one can make others lane branches
+    // (a join's mask), so until none is left.
+    let mut wide = std::collections::HashSet::new();
+    let st = loop {
+        let st = structure::structure_wide(p, &wide)?;
+        let more: Vec<usize> = (0..p.blocks.len())
+            .filter(|b| !wide.contains(b) && st.wave_any.get(*b).copied().flatten().is_some())
+            .collect();
+        if more.is_empty() {
+            break st;
+        }
+        wide.extend(more);
+    };
+    let io = io::raise(p, native)?;
+    // Descriptors follow the console's lane paths, not the widened host branches: with the
+    // wide structure a descriptor loaded behind a lane branch traced back to EXEC masks
+    // (2da4beb3). The wide one only where the normal one cannot.
+    let res = match structure::structure(p).ok().and_then(|n| resource::track(p, &native.layout, native.stage, Some(&n)).ok()) {
+        Some(res) => res,
+        None => resource::track(p, &native.layout, native.stage, Some(&st))?,
+    };
+    lower::with_paired(|| emit_program(c, native, p, &st, &io, &res))
 }
 
 /// `p` (a console wave64 compute program on a host of 32-lane waves) with the per-lane

@@ -1216,6 +1216,16 @@ impl<'a> Tracer<'a> {
             matches!(*w, Term::Value(v)
                 if self.def(v).is_some_and(|i| i.name().starts_with("s_load_")))
         };
+        if std::env::var_os("VICTORY_DESC_WHY").is_some() {
+            let show: Vec<String> = words
+                .iter()
+                .map(|w| match *w {
+                    Term::Const(c) => format!("{c:#x}"),
+                    Term::Value(v) => format!("{v:?}={:?}", self.def(v).map(|i| i.name())),
+                })
+                .collect();
+            eprintln!("DESC-WHY {show:?}");
+        }
         Err(if words.iter().any(loaded) {
             "a descriptor changed after loading"
         } else {
@@ -1362,7 +1372,19 @@ impl<'a> Tracer<'a> {
                     Ok(source) if self.anywhere(&source) => Ok(source),
                     _ => Err(e),
                 },
-                None => Err(e),
+                // shortcut: one edge holds a constant descriptor (a sampler the compiler
+                // rebuilt inside a branch that skips when no lane is left) and the others
+                // hold none: the constant (a wave that skipped had it from before, or reads
+                // junk on the console as well)
+                None => {
+                    let ok: Vec<Source> = (0..self.p.blocks[block].preds.len())
+                        .filter_map(|j| self.classify(&edge(j), joins, known).ok())
+                        .collect();
+                    match ok.as_slice() {
+                        [c @ Source::Constant(_)] => Ok(c.clone()),
+                        _ => Err(e),
+                    }
+                }
             },
         };
         joins.pop();
