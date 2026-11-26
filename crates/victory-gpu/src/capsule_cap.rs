@@ -292,6 +292,15 @@ fn with<R>(f: impl FnOnce(&mut Capture) -> R) -> Option<R> {
         if IN_FLIGHT.load(std::sync::atomic::Ordering::Relaxed) > 0 && since.elapsed() < std::time::Duration::from_secs(30) {
             return None;
         }
+        // The bridge: the frame recorder armed with the capsule writes its frame first (the run's
+        // watcher ends the game at the closed marker), 5 minutes at most.
+        if std::env::var_os("VICTORY_RECORD").is_some()
+            && crate::replay::record::on()
+            && crate::replay::record::finished().is_none()
+            && since.elapsed() < std::time::Duration::from_secs(300)
+        {
+            return None;
+        }
         let frame = at;
         c.closed = true;
         // Read-backs still in flight now are lost (counted as dropped, with those that arrive later).
