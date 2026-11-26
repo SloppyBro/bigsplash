@@ -25,6 +25,10 @@ struct Rig {
 
 impl Rig {
     fn new() -> Option<Rig> {
+        // `VICTORY_T4_LOG=1`: the layer's log on stderr.
+        if std::env::var_os("VICTORY_T4_LOG").is_some() {
+            let _ = tracing_subscriber::fmt().with_writer(std::io::stderr).with_max_level(tracing::Level::INFO).try_init();
+        }
         if crate::host::host().is_none() {
             // With the software adapter asked for, a missing host is a failure.
             assert!(std::env::var_os("VICTORY_D3D12_WARP").is_none(), "no host device on the software adapter");
@@ -121,4 +125,215 @@ fn coherence_1_a_copy_reads_its_source_as_it_is_when_submitted() {
     crate::list::BREAK_COPY_AT_RECORD.set(false);
     let broken = broken.expect("the same host");
     assert!(!broken.iter().all(|&b| b == 2), "the broken mode passed the check: the scenario cannot fail");
+}
+
+/// A console compute program, ours, that copies `threads` dwords from the
+/// buffer view at dword 0 of the descriptor table in user SGPR 4 to the
+/// buffer view at dword 8 of it, one dword per thread (wave32), wrapped as
+/// the FSPX container victory-shader reads (`native::fspx_program`), inside a
+/// DXBC container with that part as its DXIL part.
+pub(crate) fn copy_program(threads: u16) -> Vec<u8> {
+    let code: [u32; 13] = [
+        0xBE85_0380,                                   // s_mov_b32 s5, 0 (table address high)
+        0x3D << 26 | 0x02 << 18 | 8 << 6 | 2,          // s_load_dwordx4 s[8:11], s[4:5], 0x0
+        125 << 25,
+        0x3D << 26 | 0x02 << 18 | 12 << 6 | 2,         // s_load_dwordx4 s[12:15], s[4:5], 0x20
+        125 << 25 | 0x20,
+        0x340E_0082,                                   // v_lshlrev_b32 v7, 2, v0
+        0xBF8C_0070,                                   // s_waitcnt lgkmcnt(0)
+        0x38 << 26 | 0x0C << 18 | 1 << 12,             // buffer_load_dword v6, v7, s[8:11], 0 offen
+        0x80 << 24 | 2 << 16 | 6 << 8 | 7,
+        0xBF8C_0070,                                   // s_waitcnt vmcnt(0)
+        0x38 << 26 | 0x1C << 18 | 1 << 12,             // buffer_store_dword v6, v7, s[12:15], 0 offen
+        0x80 << 24 | 3 << 16 | 6 << 8 | 7,
+        0xBF81_0000,                                   // s_endpgm
+    ];
+    let code: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+    // Pipeline registers: thread-group size, wave32, RSRC1 (VGPR granules
+    // 0: 8 VGPRs), RSRC2 (user SGPRs 5, at bit 1).
+    let mut packet = vec![0u8; 0x1c];
+    packet[0x0c..0x0e].copy_from_slice(&threads.to_le_bytes());
+    packet[0x0e..0x10].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x12..0x14].copy_from_slice(&(1u16 << 4).to_le_bytes());
+    packet[0x14..0x18].copy_from_slice(&0u32.to_le_bytes());
+    packet[0x18..0x1c].copy_from_slice(&(5u32 << 1).to_le_bytes());
+    // Program metadata: two used resources (SRV at table dword 0, UAV at 8),
+    // then the hash record.
+    let record = |tag: u8, kind: u8, table: u32, register: u32| {
+        let mut r = vec![0u8; 32];
+        r[0] = tag;
+        r[4] = kind;
+        r[5] = 3; // root type: a table
+        r[8..12].copy_from_slice(&table.to_le_bytes());
+        r[12..16].copy_from_slice(&register.to_le_bytes());
+        r[16..20].copy_from_slice(&1u32.to_le_bytes()); // a buffer view
+        r[20] = 4; // descriptor dwords
+        r[21] = 4; // user-data dword
+        r[22] = 1; // root slot
+        r[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        r
+    };
+    let mut meta = vec![0u8; 0x18];
+    meta[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+    meta[8..12].copy_from_slice(&((code.len() / 4) as u32).to_le_bytes());
+    meta[0x14] = 0x40;
+    meta[0x15] = 4;
+    meta[0x16] = 2;
+    meta.extend(record(0x41, 0, 0, 0));
+    meta.extend(record(0x41, 3, 8, 0));
+    let mut hash = vec![0u8; 32];
+    hash[0] = 0x43;
+    meta.extend(hash);
+    let size = meta.len() as u32;
+    meta[4..8].copy_from_slice(&(size - 0x14).to_le_bytes());
+    // FSPX: header, three 16-byte entries, then the parts.
+    let parts: [(u32, &[u8]); 3] = [(0, &packet), (6, &code), (7, &meta)];
+    let mut fspx = Vec::new();
+    fspx.extend(b"FSPX");
+    fspx.extend(1u32.to_le_bytes());
+    fspx.extend(3u32.to_le_bytes());
+    fspx.extend(0u32.to_le_bytes());
+    let mut at = 0x10 + 16 * parts.len();
+    for (kind, body) in &parts {
+        fspx.extend(kind.to_le_bytes());
+        fspx.extend((at as u32).to_le_bytes());
+        fspx.extend((body.len() as u32).to_le_bytes());
+        fspx.extend(0u32.to_le_bytes());
+        at += body.len();
+    }
+    for (_, body) in &parts {
+        fspx.extend(*body);
+    }
+    let total = (fspx.len() as u32 + 0x20 + 4 + 8).to_le_bytes();
+    let mut dxbc = Vec::new();
+    dxbc.extend(b"DXBC");
+    dxbc.extend([0u8; 16]);
+    dxbc.extend(1u16.to_le_bytes());
+    dxbc.extend(0u16.to_le_bytes());
+    dxbc.extend(total);
+    dxbc.extend(1u32.to_le_bytes());
+    dxbc.extend(0x24u32.to_le_bytes());
+    dxbc.extend(b"DXIL");
+    dxbc.extend((fspx.len() as u32).to_le_bytes());
+    dxbc.extend(fspx);
+    dxbc
+}
+
+/// The copy program translates, as any title program, and passes the validator.
+#[test]
+fn coherence_the_copy_program_translates() {
+    let container = copy_program(64);
+    let shader = victory_shader::emit::translate(&container).unwrap_or_else(|e| panic!("does not translate: {e}"));
+    assert!(!shader.dxil.is_empty());
+}
+
+#[repr(C)]
+struct HeapDesc {
+    kind: u32,
+    count: u32,
+    flags: u32,
+    nodes: u32,
+}
+
+#[repr(C)]
+struct ComputeHead {
+    root: This,
+    code: *const u8,
+    size: usize,
+}
+
+/// A GPU reader of host copies: [`copy_program`] bound through the title's
+/// descriptor heap, pipeline and list methods; `record` puts its dispatch in
+/// the rig's list, copying `n` dwords of `src` to `dst`.
+struct Reader {
+    heap: This,
+    pipeline: This,
+    container: Vec<u8>,
+}
+
+impl Reader {
+    fn new() -> Reader {
+        let null = std::ptr::null();
+        let desc = HeapDesc { kind: 0, count: 16, flags: 1, nodes: 0 };
+        let mut heap = null;
+        let hr = crate::descriptor::create_heap(null, (&raw const desc).cast(), &crate::descriptor::HEAP_IIDS[0], &mut heap);
+        assert_eq!(hr, S_OK);
+        let container = copy_program(64);
+        let head = ComputeHead { root: null, code: container.as_ptr(), size: container.len() };
+        let mut pipeline = null;
+        let hr = crate::pipeline::create_compute(null, (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline);
+        assert_eq!(hr, S_OK);
+        // The host pipeline is made on threads of ours: until it exists a
+        // dispatch is dropped (as for the title's first frames).
+        let started = std::time::Instant::now();
+        while crate::pipeline::host_pipeline(pipeline).is_none() {
+            assert!(started.elapsed().as_secs() < 60, "the copy program got no host pipeline");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Reader { heap, pipeline, container }
+    }
+
+    fn record(&self, list: This, src: This, dst: This, n: u32) {
+        let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap);
+        let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+        // Raw buffer views of `n` dwords (D3D12's SRV and UAV descriptions as
+        // dwords: R32_TYPELESS, BUFFER, ..., RAW).
+        // (the SRV's buffer part is 8-byte aligned: from dword 4)
+        let srv: [u32; 10] = [39, 1, 0x1688, 0, 0, 0, n, 0, 1, 0];
+        let uav: [u32; 10] = [39, 1, 0, 0, n, 0, 0, 0, 1, 0];
+        crate::descriptor::create_srv(std::ptr::null(), src, &srv, start);
+        crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
+        assert_eq!(step, 32, "the program reads its views 8 dwords apart");
+        slot::<extern "system" fn(This, This)>(list, 0xc8)(list, self.pipeline);
+        slot::<extern "system" fn(This, u32, *const This)>(list, 0x100)(list, 1, &self.heap);
+        let gpu = slot::<extern "system" fn(This) -> u64>(self.heap, 0x50)(self.heap);
+        slot::<extern "system" fn(This, u32, u64)>(list, 0x118)(list, 1, gpu);
+        slot::<extern "system" fn(This, u32, u32, u32)>(list, 0x70)(list, n.div_ceil(64), 1, 1);
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+        release(self.pipeline);
+        release(self.heap);
+        let _ = &self.container;
+    }
+}
+
+/// Scenario 2's first half and the reader itself: a dispatch reads a buffer
+/// through a table and writes another; the CPU sees the result after the
+/// fence (what shaders wrote comes back into title memory).
+#[test]
+fn coherence_2a_a_dispatch_copies_a_buffer_and_the_cpu_sees_it() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(mut rig) = Rig::new() else { return };
+    const N: usize = 64 * 4;
+    let (src, dst) = (crate::resource::test_buffer(N as u64), crate::resource::test_buffer(N as u64));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: N bytes each, ours.
+    unsafe {
+        for i in 0..N / 4 {
+            s.cast::<u32>().add(i).write(0x1000 + i as u32);
+        }
+        d.write_bytes(0xEE, N);
+    }
+    let reader = Reader::new();
+    let (dispatched, _) = (crate::draw::dispatched(), crate::draw::take_dropped());
+    let _ = crate::pipeline::take_drops();
+    reader.record(rig.list, src, dst, (N / 4) as u32);
+    rig.submit_and_wait();
+    eprintln!(
+        "dispatched {} dropped {} drops {:?}",
+        crate::draw::dispatched() - dispatched,
+        crate::draw::take_dropped(),
+        crate::pipeline::take_drops()
+    );
+    let got: Vec<u32> = bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let want: Vec<u32> = (0..N as u32 / 4).map(|i| 0x1000 + i).collect();
+    assert_eq!(got, want, "the dispatch's copy is not in title memory");
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
 }
