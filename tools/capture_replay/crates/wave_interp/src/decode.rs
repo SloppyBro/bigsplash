@@ -790,7 +790,28 @@ pub fn disasm(i: &Inst) -> String {
                 }
             }
         }
-        Fmt::Mimg | Fmt::Exp | Fmt::Vintrp => {
+        Fmt::Mimg => {
+            // RDNA2 MIMG: NSA[2:1] DIM[5:3] DMASK[11:8] UNRM[12] GLC[13] TFE[16]; VADDR, VDATA,
+            // SRSRC/4, SSAMP/4, A16[62], D16[63].
+            let (w0, w1) = (i.words[0], i.words[1]);
+            let mut a = vec![bits(w1, 0, 8)];
+            for x in i.words.iter().skip(2) {
+                a.extend((0..4).map(|b| (x >> (8 * b)) & 0xFF));
+            }
+            let addr = if a.len() == 1 { format!("v{}", a[0]) } else { format!("[{}]", a.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ")) };
+            let (srsrc, ssamp) = (bits(w1, 16, 5) * 4, bits(w1, 21, 5) * 4);
+            let _ = write!(s, " v{}, {addr}, s[{}:{}]", bits(w1, 8, 8), srsrc, srsrc + 7);
+            if i.name.contains("sample") || i.name.contains("gather") || i.name.contains("get_lod") {
+                let _ = write!(s, ", s[{}:{}]", ssamp, ssamp + 3);
+            }
+            let _ = write!(s, " dmask:0x{:x} dim:{}", bits(w0, 8, 4), bits(w0, 3, 3));
+            for (f, t) in [(bits(w0, 12, 1), " unorm"), (bits(w0, 13, 1), " glc"), (bits(w0, 16, 1), " tfe"), (bits(w1, 30, 1), " a16"), (bits(w1, 31, 1), " d16")] {
+                if f != 0 {
+                    s.push_str(t);
+                }
+            }
+        }
+        Fmt::Exp | Fmt::Vintrp => {
             s.push_str(" ...");
         }
     }

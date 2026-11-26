@@ -414,7 +414,7 @@ pub(crate) fn exec_inst(w: &mut Wave, i: &Inst, cx: &mut Ctx) -> Result<Flow> {
         Fmt::Mubuf => mubuf(w, i, cx).map(|_| Flow::Next),
         Fmt::Flat => flat(w, i, cx).map(|_| Flow::Next),
         Fmt::Mtbuf => Err(unsupported(i, "typed buffer access (MTBUF) not modelled")),
-        Fmt::Mimg => Err(unsupported(i, "image instructions not modelled")),
+        Fmt::Mimg => crate::image::mimg(w, i, cx).map(|_| Flow::Next),
         Fmt::Exp => Err(unsupported(i, "export not valid in compute")),
         Fmt::Vintrp => Err(unsupported(i, "interpolation not valid in compute")),
     }
@@ -898,7 +898,7 @@ impl Vsharp {
 // ------------------------------------------------------------------------------ MUBUF
 
 /// Atomic read-modify-write. `data` is the source (2 values for cmpswap: [src, cmp]).
-fn atomic_op(i: &Inst, op: &str, old: u64, data: u64, cmp: u64, bits: u32) -> Result<u64> {
+pub(crate) fn atomic_op(i: &Inst, op: &str, old: u64, data: u64, cmp: u64, bits: u32) -> Result<u64> {
     let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
     let sx = |v: u64| if bits == 64 { v as i64 } else { v as u32 as i32 as i64 };
     Ok(mask
@@ -1059,8 +1059,38 @@ pub fn buffer_format(format: u32) -> Option<(&'static [u32], Numeric)> {
     None
 }
 
+/// An f32 as an unsigned small float (R11G11B10 channels): 5-bit exponent (bias 15), `mant`
+/// mantissa bits, round to nearest even; negatives and -0 become 0, NaN stays NaN, values past
+/// the largest finite one become infinity.
+pub(crate) fn small_float(v: u32, mant: u32) -> u64 {
+    let f = f32::from_bits(v);
+    let inf = 0x1Fu64 << mant;
+    if f.is_nan() {
+        return inf | 1 << (mant - 1);
+    }
+    if f <= 0.0 {
+        return 0;
+    }
+    let e = ((v >> 23) & 0xFF) as i32 - 127 + 15;
+    let m = (v & 0x7F_FFFF) | 0x80_0000;
+    // significand with the hidden bit, shifted to `mant` fraction bits (more for denormals)
+    let shift = 23 - mant as i32 + if e < 1 { 1 - e } else { 0 };
+    if shift > 31 {
+        return 0;
+    }
+    let keep = (m >> shift) as u64;
+    let rest = m & ((1u32 << shift) - 1);
+    let half = 1u32 << (shift - 1);
+    let mut r = keep + u64::from(rest > half || (rest == half && keep & 1 == 1));
+    // normal: drop the hidden bit and add the exponent (a carry into it is the right result)
+    if e >= 1 {
+        r = r - (1 << mant) + ((e as u64) << mant);
+    }
+    r.min(inf)
+}
+
 /// One channel of `width` bits converted to its 32-bit register value.
-fn convert_channel(i: &Inst, raw: u64, width: u32, num: Numeric) -> Result<u32> {
+pub(crate) fn convert_channel(i: &Inst, raw: u64, width: u32, num: Numeric) -> Result<u32> {
     let max = if width == 64 { u64::MAX } else { (1u64 << width) - 1 };
     let raw = raw & max;
     let signed = || (raw << (64 - width)) as i64 >> (64 - width);
@@ -1086,7 +1116,7 @@ fn convert_channel(i: &Inst, raw: u64, width: u32, num: Numeric) -> Result<u32> 
 
 /// A 32-bit register value converted to one channel of `width` bits (typed stores).
 /// Normalized formats round to nearest after clamping (D3D conversion rules).
-fn pack_channel(i: &Inst, v: u32, width: u32, num: Numeric) -> Result<u64> {
+pub(crate) fn pack_channel(i: &Inst, v: u32, width: u32, num: Numeric) -> Result<u64> {
     let max = (1u64 << width) - 1;
     let f = f32::from_bits(v);
     Ok(match num {
@@ -1105,6 +1135,7 @@ fn pack_channel(i: &Inst, v: u32, width: u32, num: Numeric) -> Result<u64> {
         Numeric::Float => match width {
             32 => v as u64,
             16 => crate::float::f32_to_f16(v, crate::float::Round::Nearest) as u64,
+            11 | 10 => small_float(v, width - 5),
             _ => return Err(unsupported(i, format!("{width}-bit float channel store"))),
         },
     })
@@ -1648,6 +1679,14 @@ mod tests {
         assert_eq!(convert_channel(&i, 0xFF, 8, Sint).unwrap(), u32::MAX);
         assert_eq!(f32::from_bits(convert_channel(&i, 0x81, 8, Snorm).unwrap()), -1.0);
         assert_eq!(pack_channel(&i, 300, 8, Uint).unwrap(), 300 & 0xFF);
+        // small floats: pack then unpack is the identity on representable values
+        for raw in [0u64, 1, 0x3F, 15 << 6, (15 << 6) | 0x2A, 30 << 6 | 0x3F] {
+            let f = convert_channel(&i, raw, 11, Float).unwrap();
+            assert_eq!(pack_channel(&i, f, 11, Float).unwrap(), raw, "{raw:#x}");
+        }
+        assert_eq!(pack_channel(&i, 1.0f32.to_bits(), 10, Float).unwrap(), 15 << 5);
+        assert_eq!(pack_channel(&i, (-2.0f32).to_bits(), 11, Float).unwrap(), 0);
+        assert_eq!(pack_channel(&i, 1.0e9f32.to_bits(), 11, Float).unwrap(), 0x1F << 6);
     }
 
     #[test]

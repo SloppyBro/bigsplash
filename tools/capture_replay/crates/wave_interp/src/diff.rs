@@ -96,6 +96,21 @@ pub fn verdict_table(o: &mut String, results: &[DispatchResult]) {
             v = format!("FAILED: {e}");
         }
         out!(o, "{:>8}  {:<18} {:>8} {:<14} {:>6} {:>9}  {v}", r.seq, r.pipeline, r.groups, lim, r.pieces_changed, af);
+        // Views of one resource repeat the same texel note: show each text once, at most 6.
+        let mut seen = std::collections::BTreeSet::new();
+        let mut shown = 0;
+        for n in &r.after.notes {
+            let key = n.split_once(": ").map(|(_, t)| t).unwrap_or(n);
+            if !seen.insert(key.to_string()) {
+                continue;
+            }
+            if shown == 6 {
+                out!(o, "          ... ({} notes)", r.after.notes.len());
+                break;
+            }
+            shown += 1;
+            out!(o, "          {n}");
+        }
     }
 }
 

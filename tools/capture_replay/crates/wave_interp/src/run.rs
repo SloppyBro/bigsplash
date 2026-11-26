@@ -17,6 +17,7 @@ use crate::access::{AccessSink, StoreHit, Tee};
 use crate::census::listing;
 use crate::decode;
 use crate::exec::{self, Config, TraceSink};
+use crate::image::{Image, Sub};
 use crate::mem::CapsuleMemory;
 use crate::trace::{Header, TraceWriter};
 use capsule::event::Event;
@@ -60,6 +61,8 @@ pub struct AfterVerdict {
     pub unknown: usize,
     /// (copy, piece index, interpreter ref, captured ref).
     pub differ: Vec<(u64, usize, String, String)>,
+    /// Texel-level summaries of differing texture pieces.
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +134,147 @@ pub fn container_code(container: &[u8]) -> Result<Vec<u8>, String> {
     Ok(p.patched_code())
 }
 
+/// Where each root slot's words arrive in the console program's user SGPRs: slot -> (first
+/// user-data dword, SGPR count). Empty if the pipeline has no console container.
+pub fn root_layout(cap: &Capsule, s: &State, pipeline: &str) -> Result<BTreeMap<u8, (u8, u32)>, String> {
+    use victory_shader::{Container, FourCC, HwStage, native_programs};
+    let p = s.pipelines.get(pipeline).ok_or_else(|| format!("unknown pipeline {pipeline}"))?;
+    let bytes = cap.store.get(&p.console).map_err(|e| e.0)?;
+    let mut m = BTreeMap::new();
+    if !bytes.starts_with(b"DXBC") {
+        return Ok(m);
+    }
+    let c = Container::parse(&bytes).map_err(|e| e.to_string())?;
+    let Some(part) = c.part(FourCC::DXIL).or(c.part(FourCC::ACCC)) else { return Ok(m) };
+    let progs = native_programs(part.data).map_err(|e| e.to_string())?;
+    if let Some(n) = progs.iter().find(|p| p.stage == HwStage::Cs).or(progs.first()) {
+        // Immediate (static) samplers carry slot numbers too but no SGPRs.
+        for r in n.layout.iter().filter(|r| r.sgprs > 0) {
+            m.entry(r.slot).or_insert((r.user_data, r.sgprs));
+        }
+    }
+    Ok(m)
+}
+
+/// Every captured texture state: by (dispatch, texture id, before), and by host resource in
+/// dispatch order (to stand in where a dispatch's own `before` event is missing: the capture
+/// writes a texture's state only when it changed).
+/// A captured texture state: (dispatch, before it, piece hashes).
+type TexState<'a> = (u64, bool, &'a Vec<String>);
+
+#[derive(Default)]
+struct TexStates<'a> {
+    by_key: BTreeMap<(u64, u64, bool), &'a Vec<String>>,
+    by_res: BTreeMap<u64, Vec<TexState<'a>>>,
+}
+
+impl<'a> TexStates<'a> {
+    fn new(evs: &'a [capsule::event::Record], infos: &BTreeMap<(u64, u64), capsule::sidecar::TextureInfo>) -> TexStates<'a> {
+        let mut t = TexStates::default();
+        for r in evs {
+            if let Event::Texture { dispatch, texture, before, piece_hashes } = &r.ev {
+                t.by_key.insert((*dispatch, *texture, *before), piece_hashes);
+                if let Some(i) = infos.get(&(*dispatch, *texture)).filter(|i| i.resource != 0) {
+                    t.by_res.entry(i.resource).or_default().push((*dispatch, *before, piece_hashes));
+                }
+            }
+        }
+        for v in t.by_res.values_mut() {
+            // Per dispatch the state after it comes after the one before it.
+            v.sort_by_key(|&(d, before, _)| (d, !before));
+        }
+        t
+    }
+
+    /// The texture's state before dispatch `seq`: its own `before` event, else the last
+    /// state captured for the same resource by an earlier dispatch (and that dispatch).
+    fn before(&self, seq: u64, id: u64, resource: u64) -> Option<(&'a Vec<String>, Option<u64>)> {
+        if let Some(h) = self.by_key.get(&(seq, id, true)) {
+            return Some((h, None));
+        }
+        let v = self.by_res.get(&resource)?;
+        v.iter().rev().find(|&&(d, _, _)| d < seq).map(|&(d, _, h)| (h, Some(d)))
+    }
+}
+
+/// A dispatch's captured textures (`textures.jsonl`, their states from `texture` events, the
+/// views in `heap_slot` events) as images, and the title address of each one's descriptor
+/// record (root slot's table pointer + dword * 4). Textures whose slot, view or state cannot be
+/// resolved are left out (an image op on them then fails with "no captured texture").
+/// Also returns notes on states taken from an earlier dispatch.
+#[allow(clippy::type_complexity)]
+fn dispatch_images(
+    cap: &Capsule,
+    s: &State,
+    seq: u64,
+    pipeline: &str,
+    user_data: &[u32],
+    states: &TexStates,
+    infos: &BTreeMap<(u64, u64), capsule::sidecar::TextureInfo>,
+) -> Result<(Vec<Image>, BTreeMap<u64, u32>, Vec<String>), String> {
+    let mut images = Vec::new();
+    let mut at = BTreeMap::new();
+    let mut notes = Vec::new();
+    let mine: Vec<&capsule::sidecar::TextureInfo> = infos.range((seq, 0)..=(seq, u64::MAX)).map(|(_, i)| i).collect();
+    if mine.is_empty() {
+        return Ok((images, at, notes));
+    }
+    let layout = root_layout(cap, s, pipeline)?;
+    // One copy of each resource's bytes for all its views.
+    let mut shared: BTreeMap<u64, std::rc::Rc<std::cell::RefCell<Vec<u8>>>> = BTreeMap::new();
+    if std::env::var_os("WAVE_INTERP_DEBUG_IMAGES").is_some() {
+        eprintln!("dispatch {seq}: layout {layout:?} user_data {user_data:?}");
+    }
+    for info in mine {
+        let id = info.copy;
+        let slot = (id >> 32) & 0x3FFF_FFFF;
+        let dword = id as u32;
+        let Ok(slot) = u8::try_from(slot) else { continue };
+        let Some((hashes, from)) = states.before(seq, id, info.resource) else { continue };
+        if let Some(d) = from {
+            notes.push(format!("texture {id:#x}: no state before this dispatch, used the one captured at dispatch {d}"));
+        }
+        let Some(&(ud, n)) = layout.get(&slot) else { continue };
+        let Some(&lo) = user_data.get(ud as usize) else { continue };
+        let hi = if n >= 2 { user_data.get(ud as usize + 1).copied().unwrap_or(0) } else { 0 };
+        let table = lo as u64 | (hi as u64) << 32;
+        let Some(view) = s.heap.get(&(slot as u32, dword)).and_then(|h| capsule::sidecar::texture_view(&h.kind)) else { continue };
+        let mut data = Vec::with_capacity(info.bytes as usize);
+        let mut complete = hashes.len() == capsule::chunk_count(info.bytes);
+        for (k, h) in hashes.iter().enumerate() {
+            let len = chunk_len(info.bytes, k);
+            if h == capsule::ZERO || s.store.contains(h) {
+                data.extend(s.store.chunk(h, len).map_err(|e| e.0)?);
+            } else {
+                complete = false;
+                data.extend(std::iter::repeat_n(0u8, len));
+            }
+        }
+        data.resize(info.bytes as usize, 0);
+        let subs = info
+            .footprints
+            .iter()
+            .map(|f| Sub { offset: f[0] as usize, format: f[1] as u32, width: f[2] as u32, height: f[3] as u32, depth: f[4] as u32, row_pitch: f[5] as usize })
+            .collect();
+        // Views that are not textures (a buffer SRV in a texture event) are left out.
+        let Ok(mut img) = Image::from_view(id, view.0, view.1.as_deref(), info.format, info.dimension, info.mips, info.depth_or_array, subs, data) else {
+            continue;
+        };
+        img.complete = complete;
+        if let Some(d) = shared.get(&info.resource).filter(|_| info.resource != 0) {
+            img.data = d.clone();
+        } else {
+            shared.insert(info.resource, img.data.clone());
+        }
+        if std::env::var_os("WAVE_INTERP_DEBUG_IMAGES").is_some() {
+            eprintln!("dispatch {seq}: texture {id:#x} slot {slot} dword {dword} table {table:#x} (ud {ud}) record {:#x} handle {}", table + dword as u64 * 4, images.len());
+        }
+        at.insert(table + dword as u64 * 4, images.len() as u32);
+        images.push(img);
+    }
+    Ok((images, at, notes))
+}
+
 /// The pipeline's console program as the interpreter runs it.
 pub fn console_code(cap: &Capsule, s: &State, pipeline: &str) -> Result<Vec<u32>, String> {
     let p = s.pipelines.get(pipeline).ok_or_else(|| format!("unknown pipeline {pipeline}"))?;
@@ -161,6 +305,13 @@ struct One<'a> {
     views: &'a BTreeMap<(u32, u32), [u32; 4]>,
 }
 
+/// A dispatch's textures: in for the run, out with what it stored.
+#[derive(Default)]
+struct Images {
+    images: Vec<Image>,
+    at: BTreeMap<u64, u32>,
+}
+
 /// Execute one dispatch on `s`. Returns (groups run, thread limit).
 fn run_one(
     cap: &Capsule,
@@ -169,6 +320,7 @@ fn run_one(
     cfg: &Config,
     trace: Option<&Path>,
     acc: Option<&mut AccessSink>,
+    imgs: &mut Images,
 ) -> Result<(u64, Option<[u32; 3]>), String> {
     let (seq, pipeline) = (d.seq, d.pipeline);
     let p = s.pipelines.get(pipeline).ok_or_else(|| format!("dispatch {seq}: unknown pipeline {pipeline}"))?.clone();
@@ -199,7 +351,13 @@ fn run_one(
         }
         None => None,
     };
-    let mut mem = CapsuleMemory { state: s, views: d.views, tables: d.tables.to_vec() };
+    let mut mem = CapsuleMemory {
+        state: s,
+        views: d.views,
+        tables: d.tables.to_vec(),
+        images: std::mem::take(&mut imgs.images),
+        image_at: std::mem::take(&mut imgs.at),
+    };
     let r = {
         let mut sinks: Vec<&mut dyn TraceSink> = Vec::new();
         if let Some(w) = writer.as_mut() {
@@ -212,6 +370,7 @@ fn run_one(
         let sink = if tee.0.is_empty() { None } else { Some(&mut tee as &mut dyn TraceSink) };
         exec::run_dispatch_limited(&code, &launch, d.user_data, groups, limit, p.wave == 32, &mut mem, cfg, sink).map_err(|e| e.to_string())
     };
+    imgs.images = std::mem::take(&mut mem.images);
     if let Some(w) = writer {
         w.finish().map_err(|e| e.to_string())?;
     }
@@ -255,8 +414,47 @@ pub fn run_capsule(dir: &Path, o: &RunOptions) -> Result<(Vec<DispatchResult>, W
             befores.entry(*dispatch).or_default().push((*copy, piece_hashes));
         }
     }
+    // Textures the same way: their state before each dispatch (`texture` events).
+    let tex_infos = capsule::sidecar::textures(dir).map_err(|e| e.0)?;
+    let tex_states = TexStates::new(&evs, &tex_infos);
+    // Images each run dispatch ended with (compared with its `texture` events after it).
+    let mut ran_images: BTreeMap<u64, Vec<Image>> = BTreeMap::new();
     for r in &evs {
         if matches!(r.ev, Event::Before { .. }) {
+            continue;
+        }
+        if let Event::Texture { dispatch, texture, before: false, piece_hashes } = &r.ev {
+            if let (Some(&ri), Some(imgs)) = (ran.get(dispatch), ran_images.get(dispatch))
+                && let Some(img) = imgs.iter().find(|m| m.id == *texture)
+            {
+                let failed = results[ri].error.is_some();
+                let v = &mut results[ri].after;
+                for (k, h) in piece_hashes.iter().enumerate() {
+                    let known = h == capsule::ZERO || s.store.contains(h);
+                    let off = k * CHUNK;
+                    let data = img.data.borrow();
+                    if !known || !img.complete || off >= data.len() {
+                        v.unknown += 1;
+                        continue;
+                    }
+                    v.compared += 1;
+                    let piece = &data[off..(off + CHUNK).min(data.len())];
+                    let mine = capsule::chunk_ref(piece);
+                    if mine != capsule::ZERO && !o.no_idx {
+                        capsule::blob::write_blob(&blobs, piece).map_err(|e| e.0)?;
+                    }
+                    if &mine != h {
+                        let len = data.len().min(off + CHUNK) - off;
+                        // (A failed dispatch stopped part way: texel notes would only say that.)
+                        if !failed
+                            && let Ok(theirs) = s.store.chunk(h, len)
+                        {
+                            v.notes.push(format!("texture {texture:#x} piece {k}: {}", crate::image::diff_note(img, off, &theirs)));
+                        }
+                        v.differ.push((*texture, k, mine, h.clone()));
+                    }
+                }
+            }
             continue;
         }
         if let Event::After { dispatch, copy, piece_hashes } = &r.ev {
@@ -311,7 +509,12 @@ pub fn run_capsule(dir: &Path, o: &RunOptions) -> Result<(Vec<DispatchResult>, W
             acc.ranges = o.access;
             let use_acc = o.access || !acc.watch.is_empty();
             let one = One { seq: r.seq, pipeline, groups: *groups, indirect: indirect.as_ref(), user_data, tables, host: host.get(&r.seq), views: &views };
-            let res = run_one(&cap, &mut s, &one, &o.cfg, tp.as_deref(), if use_acc { Some(&mut acc) } else { None });
+            let (images, at, tex_notes) = dispatch_images(&cap, &s, r.seq, pipeline, user_data, &tex_states, &tex_infos)?;
+            let mut imgs = Images { images, at };
+            let res = run_one(&cap, &mut s, &one, &o.cfg, tp.as_deref(), if use_acc { Some(&mut acc) } else { None }, &mut imgs);
+            if !imgs.images.is_empty() {
+                ran_images.insert(r.seq, imgs.images);
+            }
             let after = snapshot(&s)?;
             let mut writes = Vec::new();
             for (&(copy, k), a) in &after {
@@ -344,7 +547,7 @@ pub fn run_capsule(dir: &Path, o: &RunOptions) -> Result<(Vec<DispatchResult>, W
                 limit,
                 pieces_changed: writes.len(),
                 error: res.err(),
-                after: AfterVerdict::default(),
+                after: AfterVerdict { notes: tex_notes, ..Default::default() },
                 stores: acc.last.into_values().collect(),
                 watched_stores: acc.watched_stores,
             });
