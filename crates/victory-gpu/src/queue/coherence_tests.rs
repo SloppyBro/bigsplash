@@ -1299,3 +1299,53 @@ fn coherence_8_a_hot_block_left_open_is_still_read_fresh() {
     assert!(went_hot > 0, "no block went hot: the scenario does not exercise the lever");
     assert!(!broken.expect("the same host").iter().all(|&g| g), "the broken mode (resting noted clean) passed: the scenario cannot fail");
 }
+
+/// Scenario 9 (VIctory PR #3125): title memory whose 64 KiB block has its
+/// first 4 KiB reserved and the rest committed (write-watched, as the
+/// title's heaps); a buffer in the committed part is read by the card, then
+/// written and read again: both reads must have the bytes (not zeros of a
+/// block taken for unmapped).
+fn scenario_9() -> Option<(Vec<u32>, Vec<u32>)> {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+    const MEM_WRITE_WATCH: u32 = 0x20_0000;
+    const N: usize = 64;
+    let _ = Rig::new()?;
+    // SAFETY: a fresh reservation, its tail committed.
+    let p = unsafe {
+        let p = VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) as usize;
+        assert_ne!(p, 0);
+        assert_ne!(VirtualAlloc((p + 4096) as *const _, (1 << 16) - 4096, MEM_COMMIT, PAGE_READWRITE) as usize, 0);
+        p
+    };
+    let at = p + 4096;
+    crate::watch::title_memory_allocated(p, 1 << 16);
+    let src = crate::resource::test_buffer_at(at as u64, (N * 4) as u64);
+    let dst = crate::resource::test_buffer((N * 4) as u64);
+    let reader = Reader::new();
+    let read = |base: u32| -> Vec<u32> {
+        for i in 0..N {
+            // SAFETY: committed title memory.
+            unsafe { (at as *mut u32).add(i).write(base + i as u32) };
+        }
+        let mut rig = Rig::new().expect("the same host");
+        // SAFETY: ours.
+        unsafe { mapped(dst).write_bytes(0xEE, N * 4) };
+        reader.record(rig.list, src, dst, N as u32);
+        rig.submit_and_wait();
+        words(mapped(dst) as usize, N)
+    };
+    let got = (read(0x1000), read(0x2000));
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some(got)
+}
+
+#[test]
+fn coherence_9_a_partly_committed_block_is_read_and_followed() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((first, second)) = scenario_9() else { return };
+    let want = |base: u32| (0..64u32).map(|i| base + i).collect::<Vec<_>>();
+    assert_eq!(first, want(0x1000), "the first read of a partly committed block");
+    assert_eq!(second, want(0x2000), "the read after a write into a partly committed block");
+}
