@@ -21,6 +21,11 @@ mod ambient;
 mod capture;
 #[cfg(windows)]
 mod compose;
+#[cfg(all(windows, feature = "capsule"))]
+mod capsule_cap;
+#[cfg(all(windows, not(feature = "capsule")))]
+#[path = "capsule_off.rs"]
+mod capsule_cap;
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;

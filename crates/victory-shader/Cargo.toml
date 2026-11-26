@@ -42,3 +42,6 @@ windows = { workspace = true, features = [
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+capsule = { path = "../../tools/capture_replay/crates/capsule" }

@@ -2286,6 +2286,8 @@ struct Deferred {
     back_wanted: Vec<crate::texback::Target>,
     /// Those copies, whose texels go to title memory once the list has run.
     texture_backs: Vec<crate::texback::Back>,
+    /// `VICTORY_CAPSULE` after-readbacks: buffer, dispatch seq, copy, bytes.
+    capsule_afters: Vec<(ID3D12Resource, u64, u64, u64)>,
     /// Whether the indirect-work budget is zeroed for this recording (a
     /// step on the CPU, or in the list for the card's copy).
     budget_zeroed: bool,
@@ -3849,6 +3851,16 @@ fn read_backs(list: &HostList) {
     // ([`crate::texback`]).
     for back in &list.deferred().texture_backs {
         crate::texback::land(back);
+    }
+    for (buffer, seq, copy, len) in &list.deferred().capsule_afters {
+        let mut data = std::ptr::null_mut();
+        // SAFETY: our read-back buffer of `len` bytes, written by the list that has run.
+        unsafe {
+            if buffer.Map(0, None, Some(&mut data)).is_ok() && !data.is_null() {
+                crate::capsule_cap::after(*seq, *copy, std::slice::from_raw_parts(data.cast::<u8>(), *len as usize));
+                buffer.Unmap(0, None);
+            }
+        }
     }
     for (buffer, at, [row, rows, pitch]) in &list.deferred().backs {
         let mut data = std::ptr::null_mut();
@@ -6919,6 +6931,9 @@ impl HostList {
         address: usize,
         len: usize,
     ) {
+        if crate::capsule_cap::wanted() {
+            crate::capsule_cap::declared_write(std::ptr::from_ref(self) as usize, shadow, address as u64, len as u64);
+        }
         let mut deferred = self.deferred();
         let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len);
         if deferred.gpu_written.insert(key) || !declare_once() {
@@ -6932,6 +6947,12 @@ impl HostList {
     /// the list is reset.
     pub(crate) fn defer_read_back(&self, buffer: ID3D12Resource, dst: *mut u8, [row, rows, pitch]: [usize; 3]) {
         self.deferred().backs.push((buffer, dst as usize, [row, rows, pitch]));
+    }
+
+    /// `VICTORY_CAPSULE`: `buffer` (a read-back of `len` bytes) holds copy
+    /// `copy` as dispatch `seq` left it, once the list has run.
+    pub(crate) fn defer_capsule_after(&self, buffer: ID3D12Resource, seq: u64, copy: u64, len: u64) {
+        self.deferred().capsule_afters.push((buffer, seq, copy, len));
     }
 
     /// Stores `what` (`bytes` of it) at `dst` once the list has run.
@@ -7321,6 +7342,9 @@ impl HostList {
                     }
                     batch.fill();
                     batch.title_written();
+                    if crate::capsule_cap::wanted() {
+                        crate::capsule_cap::title_copy_ran(dst, src, len);
+                    }
                     copy_mapped(dst as *mut u8, src as *const u8, len, true);
                     // With the submission's one asking: the journal learns it.
                     crate::watch::wrote(dst, len);
@@ -8463,6 +8487,10 @@ fn direct_writes() -> bool {
 /// Copies host memory into title memory after a submission (what shaders
 /// wrote), leaving pages that are not mapped alone.
 pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) {
+    if crate::capsule_cap::wanted() && len > 0 {
+        // SAFETY: the caller's source holds `len` bytes.
+        crate::capsule_cap::merge(dst as usize, unsafe { std::slice::from_raw_parts(src, len) });
+    }
     use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let direct = direct_writes();
@@ -8564,7 +8592,7 @@ impl Host {
         match made {
             Ok(()) => buffer,
             Err(e) => {
-                tracing::warn!(error = %e, size, "no read-back buffer");
+                alloc_failed("no read-back buffer", &e, size);
                 None
             }
         }
@@ -8941,10 +8969,15 @@ impl Meter {
             // SAFETY: a window handle and a buffer of that length.
             let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
             buffer.truncate(n.max(0) as usize);
+            // VICTORY_TITLE (set by the harness): a plain description of the build, shown instead of the
+            // title's own caption, e.g. "GTA VI | Testing the light cache fix".
+            if let Some(t) = std::env::var("VICTORY_TITLE").ok().filter(|t| !t.trim().is_empty()) {
+                buffer = t.encode_utf16().collect();
+            }
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | VIctory {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = format!(" | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -9506,7 +9539,7 @@ impl Host {
         match made {
             Ok(()) => Some((buffer?, data.cast())),
             Err(e) => {
-                tracing::warn!(error = %e, size, "no shared buffer");
+                alloc_failed("no shared buffer", &e, size);
                 None
             }
         }
@@ -10678,3 +10711,16 @@ mod batch {   // Batch::texture_due lives here; `mod tests` is already taken at 
     }
 }
 
+/// A failed buffer creation, said at most once a second with the count since the last line
+/// (capb1: 10,676 warnings in 5 s while capture read-backs held the memory).
+fn alloc_failed(what: &'static str, e: &windows::core::Error, size: u64) {
+    static FAILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let n = FAILED.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+        *last = Some(std::time::Instant::now());
+        FAILED.store(0, Ordering::Relaxed);
+        tracing::warn!(error = %e, size, failures = n, "{what} (failures since the last such line)");
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "replayer"
+edition.workspace = true
+version.workspace = true
+description = "Replays capsule dispatch events on D3D12 or WARP"
+
+[features]
+# Turn the "skipped: no dxc" early return of the integration tests into a failure.
+require-dxc = []
+
+[dependencies]
+capsule = { path = "../capsule" }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }

@@ -599,6 +599,10 @@ impl HostPipeline {
                 return None;
             }
         };
+        if crate::capsule_cap::wanted() {
+            use windows::core::Interface;
+            crate::capsule_cap::root_blob(root.as_raw() as usize, &root_blob);
+        }
         let code = |i: usize| {
             stages.get(i).and_then(|(s, _)| s.translated()).map_or(
                 D3D12_SHADER_BYTECODE::default(),

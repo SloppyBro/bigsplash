@@ -875,6 +875,9 @@ extern "system" fn copy_buffer_region(
         && let Some(to) = buffer_range(dst, dst_offset, len)
         && let Some(from) = buffer_range(src, src_offset, len)
     {
+        if crate::capsule_cap::wanted() {
+            crate::capsule_cap::title_copy("buffer-region", this as usize, to as u64, from as u64, len);
+        }
         buffer_copy(this, list, to, from, len as usize);
     }
     #[cfg(not(windows))]
@@ -907,6 +910,11 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
         let Some(list) = host_list(this) else {
             return;
         };
+        if crate::capsule_cap::wanted()
+            && let (Some((to, n)), Some((from, _))) = (crate::resource::buffer_bytes(dst), crate::resource::buffer_bytes(src))
+        {
+            crate::capsule_cap::title_copy("resource", this as usize, to as u64, from as u64, n);
+        }
         if let (Some(to), Some(from)) = (
             crate::resource::host_resource(dst),
             crate::resource::host_resource(src),
@@ -1446,6 +1454,9 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
         && src != 0
     {
         let len = len as usize;
+        if crate::capsule_cap::wanted() {
+            crate::capsule_cap::title_copy("memory", this as usize, dst, src, len as u64);
+        }
         if list.place_copy(dst as usize, src as usize, len) {
             with_state(this, |_, state| state.copied());
             return;
@@ -1454,6 +1465,9 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
             if crate::texture::committed(src as *const u8, len)
                 && crate::texture::committed(dst as *const u8, len)
             {
+                if crate::capsule_cap::wanted() {
+                    crate::capsule_cap::title_copy_ran(dst as usize, src as usize, len);
+                }
                 // SAFETY: both ranges are committed title memory.
                 unsafe { std::ptr::copy(src as *const u8, dst as *mut u8, len) };
             }
@@ -1474,7 +1488,16 @@ extern "system" fn driver_hint(_: This, _feature: u64, _value: u64) -> u64 {
 extern "system" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
     count_dispatch();
     #[cfg(windows)]
-    with_state(this, |list, s| s.dispatch(list, x, y, z, flags));
+    {
+        let capture = crate::capsule_cap::wanted();
+        if capture {
+            crate::capsule_cap::set_dispatch_x(x, y, z, flags);
+        }
+        with_state(this, |list, s| s.dispatch(list, x, y, z, flags));
+        if capture {
+            crate::capsule_cap::set_dispatch_x_clear();
+        }
+    }
     #[cfg(not(windows))]
     let _ = (this, x, y, z, flags);
 }

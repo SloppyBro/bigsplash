@@ -1,0 +1,15 @@
+[package]
+name = "wave_interp"
+edition.workspace = true
+version.workspace = true
+description = "CPU reference interpreter for RDNA2 (GFX10.3) wave64 compute programs"
+
+[dependencies]
+capsule = { path = "../capsule" }
+serde_json.workspace = true
+# The title container parser (DXBC DXIL/ACCC part -> XDAT -> GFX10 code), as the translator uses it.
+victory-shader = { path = "../../../../crates/victory-shader" }
+
+[[bin]]
+name = "wave_interp"
+path = "src/main.rs"

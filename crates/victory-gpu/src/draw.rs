@@ -1553,6 +1553,9 @@ impl State {
     /// could not be given a view.
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let l = &list.list;
+        if compute && crate::capsule_cap::wanted() {
+            crate::capsule_cap::bind_root(p.root.as_raw() as usize);
+        }
         // Textures picked by index, before anything asks for them.
         self.early_textures(list, p, compute);
         if crate::host::walls_trace() {
@@ -3084,6 +3087,117 @@ impl State {
     }
 
     /// Runs a dispatch on the host.
+    /// `VICTORY_CAPSULE`: a dispatch of a program that reaches title memory
+    /// by address ([`crate::capsule_cap`]).
+    fn capsule_dispatch(&self, list: &HostList, p: &crate::pipeline::host::HostPipeline, groups: [u32; 3]) -> crate::capsule_cap::Afters {
+        // Nothing before the capture is open (cap3b: a frame took 6 s instead of 0.6 s
+        // while every dispatch gathered its descriptors and copies for nothing).
+        if !crate::capsule_cap::active() {
+            return None;
+        }
+        let stage = p.stages.first()?;
+        let t = stage.translated();
+        let in_window = crate::capsule_cap::window_step(std::ptr::from_ref(list) as usize, &p.name);
+        let by_address = crate::capsule_cap::by_address() && t.host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY);
+        if !by_address && !crate::capsule_cap::also(&p.name) && !in_window {
+            return None;
+        }
+        if !crate::capsule_cap::open_now() {
+            return None;
+        }
+        crate::capsule_cap::set_list(std::ptr::from_ref(list) as usize);
+        // The title descriptors behind its tables that the program reads,
+        // and the textures among them (read back before and, written ones, after).
+        let mut slots_read = Vec::new();
+        let mut textures = Vec::new();
+        for u in &t.used {
+            if u.root != RootType::Table {
+                continue;
+            }
+            if let Some(&Root::Table(table)) = self.roots_ref(true).get(usize::from(u.slot)) {
+                let at = table + u64::from(u.table_offset_dwords) * 4;
+                let view = crate::descriptor::view(at);
+                let range = view.as_ref().and_then(crate::descriptor::host::buffer_range);
+                if range.is_none()
+                    && let Some((r, uav)) = view.as_ref().and_then(crate::capsule_cap::texture_of)
+                {
+                    textures.push((crate::capsule_cap::texture_id(u.slot, u.table_offset_dwords), r, uav));
+                }
+                slots_read.push((u.slot, u.table_offset_dwords, format!("{:?} {view:?}", u.kind), range));
+            }
+        }
+        crate::capsule_cap::heap_slots(&slots_read);
+        // The descriptor tables themselves (title memory the console program
+        // s_loads its descriptors from): every entry it reads, the indexed
+        // ones at the index the constants select.
+        for (slot, root) in self.roots_ref(true).iter().enumerate() {
+            let Root::Table(table) = *root else {
+                continue;
+            };
+            let slot = slot as u8;
+            let fixed = t.used.iter().filter(|u| u.root == RootType::Table && u.slot == slot).map(|u| u.table_offset_dwords / 8);
+            let indexed = t.host.root_indexed_views.iter().filter(|i| i.table_slot == slot).map(|i| {
+                let constant = self.user_value(true, i.constant_slot, RootType::Constants, i.constant_dword);
+                i.byte_offset.wrapping_add(constant << i.shift) / 32
+            });
+            let n = fixed.chain(indexed).max().map_or(0, |m| (u64::from(m) + 1) * 32);
+            crate::capsule_cap::title_range(table, n.min(4 << 20));
+            crate::capsule_cap::table_views(table, n.min(4 << 20) / 32);
+        }
+        // Per title root slot, the words its SGPRs hold on the console:
+        // constants, or a view's / table's 64-bit address.
+        let mut slots = Vec::new();
+        let mut views = Vec::new();
+        for (slot, root) in self.roots_ref(true).iter().enumerate() {
+            slots.push(match root {
+                Root::View(address) => {
+                    views.push((slot as u32, *address));
+                    vec![*address as u32, (*address >> 32) as u32]
+                }
+                Root::Table(address) => vec![*address as u32, (*address >> 32) as u32],
+                Root::Constants(values) => values.clone(),
+                Root::None => Vec::new(),
+            });
+        }
+        // The slot table (strides by view heap slot) the program reads, as
+        // copy u64::MAX - 2 (deduplicated pieces).
+        if t.host.root_srvs.contains(&victory_shader::emit::SLOT_STRIDES)
+            && let Some(heap) = self
+                .heaps
+                .iter()
+                .filter(|&&h| h != 0)
+                .map(|&h| crate::descriptor::heap(h as This))
+                .find(|h| !h.samplers())
+            && let Some(bytes) = heap.host().and_then(|h| h.strides_bytes())
+        {
+            crate::capsule_cap::slot_table(bytes);
+        }
+        // The host copies the root views read (title buffers' copies, which
+        // need not be numbered for title memory by address).
+        // And the copies of the buffers behind the table views it reads (the
+        // irradiance-cache passes bind everything through tables).
+        let mut held: Vec<_> = views.iter().filter_map(|&(_, a)| crate::shadow::find(a, 1)).collect();
+        for &(_, a) in &views {
+            if crate::shadow::find(a, 1).is_none() {
+                crate::capsule_cap::title_range(a, 64 << 10);
+            }
+        }
+        held.extend(crate::capsule_cap::indirect_at().and_then(|a| crate::shadow::find(a, 12)));
+        held.extend(slots_read.iter().filter_map(|(_, _, _, r)| r.and_then(|(a, n)| crate::shadow::find(a, n.max(1)))));
+        // A by-address program may write any copy its list declared written.
+        if t.host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY) {
+            for s in crate::capsule_cap::list_declared_copies(std::ptr::from_ref(list) as usize) {
+                if !held.iter().any(|h| h.id() == s.id()) {
+                    held.push(s);
+                }
+            }
+        }
+        crate::capsule_cap::copies(&held);
+        use windows::core::Interface;
+        let seq = crate::capsule_cap::dispatch(&p.name, stage.shader.container(), &t.host.dxil, 0, p.root.as_raw() as usize, groups, slots, views)?;
+        Some((seq, held, textures))
+    }
+
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, flags: u32) {
         // It may write the arguments a window holds clamped.
         self.window = None;
@@ -3153,8 +3267,11 @@ impl State {
                 unsafe { list.list.SetComputeRoot32BitConstant(param, threads[0], word) };
             }
         }
+        let afters = if crate::capsule_cap::wanted() { self.capsule_dispatch(list, p, [x, y, z]) } else { None };
+        crate::capsule_cap::record_befores(list, &afters);
         // SAFETY: an open list with everything set.
         unsafe { list.list.Dispatch(x, y, z) };
+        crate::capsule_cap::record_afters(list, afters);
         self.buffers_written();
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
@@ -4351,6 +4468,16 @@ impl State {
             why("prepare failed");
             return false;
         }
+        let mut indirect_afters: crate::capsule_cap::Afters = None;
+        if kind == DISPATCH && crate::capsule_cap::wanted() {
+            // The arguments as title memory holds them now (a GPU-written
+            // argument buffer may be ahead of this).
+            let mut args = [0u8; 12];
+            let _ = crate::host::read_into(arguments as *const u8, &mut args);
+            crate::capsule_cap::set_indirect(arguments, args, max);
+            indirect_afters = self.capsule_dispatch(list, p, [0, 0, 0]);
+            crate::capsule_cap::record_befores(list, &indirect_afters);
+        }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {
             self.op_text(format!("indirect kind {kind} max {max} at {arguments:#x}"), kind == DISPATCH)
@@ -4359,6 +4486,31 @@ impl State {
         list.ran_indirect(p.pso.as_raw() as usize, &p.name, kind, max, &self.user);
         if kind == MESH {
             self.mesh_scissor(list, true);
+        }
+        // VICTORY_CAPSULE: the arguments as the card will read them (after any
+        // earlier GPU writes in this list), into the capture as after-event
+        // copy u64::MAX - 3 of this dispatch.
+        if let Some((seq, _, _)) = &indirect_afters
+            && let Some(host) = crate::host::host()
+            && let Some(rb) = host.read_back_buffer(12)
+        {
+            // SAFETY: an open list; both buffers are kept alive by the list.
+            unsafe {
+                // The argument scratch stays in INDIRECT_ARGUMENT (`crate::indirect`).
+                list.list.ResourceBarrier(&[crate::host::transition(
+                    &bounded,
+                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                )]);
+                list.list.CopyBufferRegion(&rb, 0, &bounded, at, 12);
+                list.list.ResourceBarrier(&[crate::host::transition(
+                    &bounded,
+                    D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                )]);
+            }
+            list.keep(&rb);
+            list.defer_capsule_after(rb, *seq, u64::MAX - 3, 12);
         }
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
@@ -4372,6 +4524,7 @@ impl State {
                 counter.as_ref().map_or(0, |(s, at)| s.offset(*at)),
             )
         };
+        crate::capsule_cap::record_afters(list, indirect_afters);
         if kind == MESH {
             self.mesh_scissor(list, false);
         }
