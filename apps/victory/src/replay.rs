@@ -112,7 +112,9 @@ pub(crate) struct Replay {
     #[arg(long)]
     draws: Option<String>,
     /// Say which lists (with --lists: commands) change words of buffers:
-    /// `<resource>:<offset>:<bytes>` (hexadecimal; repeatable).
+    /// `<resource>:<offset>:<bytes>` (offset and bytes hexadecimal), or by a
+    /// title address `title:0x<address>:<bytes>` (the copy of title memory
+    /// holding it, the card's first); repeatable.
     #[arg(long)]
     watch: Vec<String>,
     /// With --diverge-picture and one list in --lists: its commands (`0..900`)
@@ -439,6 +441,21 @@ pub(crate) fn run(r: Replay) -> Result<()> {
     }
     let mut watched = Vec::new();
     for text in &r.watch {
+        if let Some(rest) = text.strip_prefix("title:") {
+            let (va, bytes) = rest
+                .split_once(':')
+                .and_then(|(a, b)| {
+                    Some((
+                        u64::from_str_radix(a.trim_start_matches("0x"), 16).ok()?,
+                        u64::from_str_radix(b.trim_start_matches("0x"), 16).ok()?,
+                    ))
+                })
+                .with_context(|| format!("--watch {text}: not title:0x<address>:<bytes>"))?;
+            let (id, offset, name) = play::title_resource(&r.folder, va, bytes)?;
+            println!("--watch {text}: resource {id} ('{name}') at {offset:#x}");
+            watched.push((id, offset, bytes));
+            continue;
+        }
         let mut n = text
             .split(':')
             .map(|p| u64::from_str_radix(p.trim_start_matches("0x"), 16));

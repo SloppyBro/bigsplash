@@ -3648,6 +3648,34 @@ pub fn check_contents(folder: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// A title address in the capture's resources, for `--watch title:0x<va>:<bytes>`:
+/// the copy of title memory (by the "title ... 0x<va>+0x<len>" names the host
+/// layer gives them) that holds `[va, va + bytes)`, preferring the card's copy
+/// over the PC's; its id and the offset in it, and its name.
+pub fn title_resource(folder: &Path, va: u64, bytes: u64) -> Result<(u32, u64, String)> {
+    let frame = Frame::read(&find(folder)?.join("frame.bin"))?;
+    let mut best: Option<(bool, u32, u64, String)> = None;
+    for r in &frame.resources {
+        let n = &r.name;
+        if !n.starts_with("title ") || n.contains("the CPU's side") {
+            continue;
+        }
+        let Some(at) = n.find("0x") else { continue };
+        let Some((start, rest)) = n[at + 2..].split_once("+0x") else { continue };
+        let len: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+        let (Ok(start), Ok(len)) = (u64::from_str_radix(start, 16), u64::from_str_radix(&len, 16)) else { continue };
+        if va < start || va + bytes > start + len {
+            continue;
+        }
+        let card = n.contains("on the card");
+        if best.as_ref().is_none_or(|b| card && !b.0) {
+            best = Some((card, r.id, va - start, n.clone()));
+        }
+    }
+    best.map(|(_, id, off, name)| (id, off, name))
+        .with_context(|| format!("no copy of title memory holds {va:#x}+{bytes:#x}"))
+}
+
 /// The replay's device, for [`removal_report`].
 static LAST_DEVICE: std::sync::OnceLock<ID3D12Device> = std::sync::OnceLock::new();
 
