@@ -572,6 +572,8 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     let _called = crate::timeline::span("the title's ExecuteCommandLists");
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::title_thread();
+    #[cfg(all(windows, feature = "nvidia"))]
+    crate::streamline::title_submits(FRAMES.load(Ordering::Relaxed) + 1);
     #[cfg(windows)]
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
@@ -888,6 +890,12 @@ pub(crate) fn presented() -> u64 {
     FRAMES.load(Ordering::Relaxed)
 }
 
+/// Frames the title has presented so far (`crate::external`).
+#[cfg(all(windows, feature = "nvidia"))]
+pub(crate) fn frames() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
+
 /// Shows the first plane's first resource in our window.
 ///
 /// shortcut: one plane, no scaling or placement, the source expected in
@@ -926,6 +934,8 @@ extern "system" fn present(
         release_held(forces());
     }
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    #[cfg(all(windows, feature = "nvidia"))]
+    crate::streamline::title_present_begins(frame);
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();
         #[cfg(windows)]
@@ -1002,6 +1012,8 @@ extern "system" fn present(
         called.end();
         #[cfg(feature = "diagnostics")]
         frame_ends();
+        #[cfg(feature = "nvidia")]
+        crate::streamline::title_present_ends(frame);
         return S_OK;
     }
     #[cfg(windows)]
@@ -1046,6 +1058,8 @@ extern "system" fn present(
     called.end();
     #[cfg(all(windows, feature = "diagnostics"))]
     frame_ends();
+    #[cfg(all(windows, feature = "nvidia"))]
+    crate::streamline::title_present_ends(frame);
     S_OK
 }
 

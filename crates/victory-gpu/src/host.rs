@@ -928,6 +928,10 @@ pub(crate) fn host() -> Option<&'static Host> {
 }
 
 fn create() -> windows::core::Result<Host> {
+    // Streamline (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`) starts before the
+    // device; nothing without them.
+    #[cfg(feature = "nvidia")]
+    crate::streamline::early();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer only in builds with diagnostics.
@@ -1021,7 +1025,15 @@ fn create() -> windows::core::Result<Host> {
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
-        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+        // With Streamline the queue is made through its proxy device (a hook
+        // frame generation needs); the device stays the native one.
+        #[cfg(feature = "nvidia")]
+        let proxy = crate::streamline::device_made(&device);
+        #[cfg(feature = "nvidia")]
+        let maker = proxy.as_ref().unwrap_or(&device);
+        #[cfg(not(feature = "nvidia"))]
+        let maker = &device;
+        let queue: ID3D12CommandQueue = maker.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
             Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
             ..Default::default()
         })?;
@@ -8870,6 +8882,14 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 
 const BUFFERS: u32 = 2;
 
+/// The swap chain's buffers: [`BUFFERS`], more with frame generation.
+fn buffer_count() -> u32 {
+    #[cfg(feature = "nvidia")]
+    return crate::streamline::buffers(BUFFERS);
+    #[cfg(not(feature = "nvidia"))]
+    BUFFERS
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     width: u32,
@@ -9275,10 +9295,12 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
+            #[cfg(feature = "nvidia")]
+            crate::streamline::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
+                    .ResizeBuffers(buffer_count(), width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
             };
             match resized {
                 Ok(()) => {
@@ -9469,6 +9491,16 @@ impl Host {
                 ));
                 list.ResourceBarrier(&post);
             }
+            // Frame generation's inputs from the planes (Streamline).
+            #[cfg(feature = "nvidia")]
+            crate::streamline::before_present(
+                list,
+                frame,
+                composed.then_some((texture, state_u32)),
+                planes.filter(|_| composed).map(|(over, over_state, _, _)| (over, over_state.0 as u32)),
+                [width, height],
+                format.0,
+            );
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -9495,6 +9527,8 @@ impl Host {
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
             let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            #[cfg(feature = "nvidia")]
+            crate::streamline::after_present(frame);
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
             p.panel.frame(p.meter.line_due());
@@ -9521,6 +9555,9 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            // With Streamline its proxy, whose swap chain runs its Present.
+            #[cfg(feature = "nvidia")]
+            let factory = crate::streamline::proxy_factory(&factory).unwrap_or(factory);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -9530,7 +9567,7 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: BUFFERS,
+                BufferCount: buffer_count(),
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 ..Default::default()
             };

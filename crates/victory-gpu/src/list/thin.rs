@@ -473,6 +473,25 @@ const TARGETS: u64 = after(13);
 const CLEAR_RTV: u64 = after(14);
 const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
+/// Host work from outside (`crate::external::on_list`): a boxed job.
+#[cfg(all(windows, feature = "nvidia"))]
+const EXTERNAL: u64 = after(17);
+
+/// Writes `job` into the stream of the title list `this` if its calls are
+/// written down and it is recording; else gives it back.
+#[cfg(all(windows, feature = "nvidia"))]
+pub(crate) fn defer(this: This, job: crate::external::Job) -> Result<(), crate::external::Job> {
+    if !on() {
+        return Err(job);
+    }
+    let front = front(this);
+    if front.closed || front.recording.is_none() {
+        return Err(job);
+    }
+    let boxed = Box::into_raw(Box::new(job));
+    front.put(EXTERNAL, &[boxed as u64]);
+    Ok(())
+}
 
 /// The bytes of `count` things at `items` (none if null).
 fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
@@ -701,6 +720,15 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
             // SAFETY: a list of ours.
             let uploads = unsafe { &(*list.cast::<List>()).uploads };
             held(uploads).push(block);
+            continue;
+        }
+        #[cfg(all(windows, feature = "nvidia"))]
+        if op == EXTERNAL {
+            // SAFETY: made by `defer`, named once.
+            let job = *unsafe { Box::from_raw(w[0] as *mut crate::external::Job) };
+            if !skip {
+                crate::external::run(job, list);
+            }
             continue;
         }
         if skip && op != CLOSE && op != RESET {

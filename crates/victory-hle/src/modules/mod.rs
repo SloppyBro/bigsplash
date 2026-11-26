@@ -13,6 +13,8 @@ pub mod apu;
 pub mod audio;
 pub mod d3d12x;
 pub mod display;
+#[cfg(all(windows, feature = "nvidia"))]
+pub mod dlss;
 pub mod dsp;
 #[cfg(windows)]
 pub mod dstorage;
@@ -72,5 +74,10 @@ pub(crate) fn all() -> Vec<HleModule> {
     all.push(xmem::module());
     #[cfg(windows)]
     all.push(xsystem::module());
+    // Only when DLSS serves the title's upscaler (`dlss::prepare`).
+    #[cfg(all(windows, feature = "nvidia"))]
+    if dlss::serving() {
+        all.push(dlss::module());
+    }
     all
 }

@@ -30,6 +30,10 @@ tracing-subscriber.workspace = true
 diagnostics = ["capsule"]
 # VICTORY_CAPSULE captures (harness/docs/tools/capture.md); without it capsule_cap is no-op stubs.
 capsule = ["dep:capsule"]
+# NVIDIA DLSS / frame generation / Reflex through Streamline, loaded at run
+# time from VICTORY_STREAMLINE_DIR; inert unless VICTORY_DLSS or
+# VICTORY_FRAMEGEN is set (harness/DLSS_FG.md). Needs no SDK to build.
+nvidia = ["windows-sys/Win32_Security_WinTrust", "windows-sys/Win32_Security_Cryptography"]
 
 [lints]
 workspace = true
