@@ -709,6 +709,12 @@ pub(crate) struct Barrier {
     last: u64,
 }
 
+/// T4 (tests only): the title's barrier on what shaders wrote to `resource`.
+#[cfg(test)]
+pub(crate) fn test_uav_barrier(resource: This) -> Barrier {
+    Barrier { kind: 2, flags: 0, first: resource, second: 0, last: 0 }
+}
+
 /// The barrier on host resources, or `None` if it names a resource the host
 /// GPU does not have (buffers so far).
 #[cfg(windows)]

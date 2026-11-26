@@ -3365,6 +3365,11 @@ pub(crate) fn settle_for_fence() {
 /// Resets the host lists of settled flights and keeps them for reuse, as
 /// a queue does for the lists it ran (`crate::list::recycle`).
 /// T4's hold on the relay's landings (`queue::coherence_tests`, scenario 4).
+/// T4's broken mode for scenario 2b (tests only): the ranges shaders write
+/// are not declared, so nothing of them comes back into title memory.
+#[cfg(test)]
+pub(crate) static BREAK_GPU_WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(test)]
 pub(crate) static HOLD_LANDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -3924,6 +3929,10 @@ fn declare_once() -> bool {
 /// One list's lock at a time: a submission may name a list twice.
 fn declared_writes(runs: &[&HostList]) -> Vec<Declared> {
     let mut back: Vec<Declared> = Vec::new();
+    #[cfg(test)]
+    if BREAK_GPU_WRITES.load(Ordering::Relaxed) {
+        return back;
+    }
     // Where each copy is in it, and the ranges seen: dispatches declare the
     // same ranges thousands of times a frame.
     let mut places: ByCopy<usize> = ByCopy::default();
@@ -5825,6 +5834,10 @@ impl Host {
         // refresh of this submission leaves it alone.
         let picked = crate::picked::declare(runs);
         for (shadow, at, len) in &picked.written {
+            #[cfg(test)]
+            if BREAK_GPU_WRITES.load(Ordering::Relaxed) {
+                continue;
+            }
             shadow.writing(*at, *len);
         }
         let declared = declared_writes(runs);
@@ -7576,6 +7589,11 @@ impl HostList {
                     continue;
                 }
                 Step::GpuWrite(shadow, address, len) => {
+                    // T4's broken mode (tests only): shader writes not declared.
+                    #[cfg(test)]
+                    if BREAK_GPU_WRITES.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     // The shaders start from the title's data: this copy's
                     // pending refresh first. The other copies' wait for
                     // the next flush of all (flushing all of them at every

@@ -346,8 +346,13 @@ impl Reader {
 
     /// The two views the program reads, in the heap's first slots.
     fn views(&self, src: This, dst: This, n: u32) {
-        let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap);
+        self.views_at(0, src, dst, n);
+    }
+
+    /// The two views the program reads, in the heap's slots `2k` and `2k + 1`.
+    fn views_at(&self, k: u64, src: This, dst: This, n: u32) {
         let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+        let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap) + 2 * k * step;
         // Raw buffer views of `n` dwords (D3D12's SRV and UAV descriptions as
         // dwords: R32_TYPELESS, BUFFER, ..., RAW).
         // (the SRV's buffer part is 8-byte aligned: from dword 4)
@@ -360,11 +365,16 @@ impl Reader {
 
     /// The program bound and dispatched over the heap's first slots.
     fn dispatch(&self, list: This, n: u32) {
+        self.bind(list, 0);
+        slot::<extern "system" fn(This, u32, u32, u32)>(list, 0x70)(list, n.div_ceil(64), 1, 1);
+    }
+
+    /// The program bound over the heap's slots `2k` and `2k + 1`.
+    fn bind(&self, list: This, k: u64) {
         slot::<extern "system" fn(This, This)>(list, 0xc8)(list, self.pipeline);
         slot::<extern "system" fn(This, u32, *const This)>(list, 0x100)(list, 1, &self.heap);
-        let gpu = slot::<extern "system" fn(This) -> u64>(self.heap, 0x50)(self.heap);
+        let gpu = slot::<extern "system" fn(This) -> u64>(self.heap, 0x50)(self.heap) + 2 * k * 32;
         slot::<extern "system" fn(This, u32, u64)>(list, 0x118)(list, 1, gpu);
-        slot::<extern "system" fn(This, u32, u32, u32)>(list, 0x70)(list, n.div_ceil(64), 1, 1);
     }
 }
 
@@ -743,4 +753,83 @@ fn coherence_4_a_remap_under_a_list_in_flight_keeps_the_new_pages() {
     assert_eq!(got, want, "the new pages hold what the card wrote to the old ones");
     let broken = scenario_4(false).expect("the same host");
     assert_ne!(broken, want, "the broken mode (remap not told) passed: the scenario cannot fail");
+}
+
+/// Scenario 2b (X9): a dispatch writes indirect arguments into a title
+/// buffer; an indirect dispatch in the same list takes its group count from
+/// them and copies that many groups; two submissions later (two frames) the
+/// CPU reads the arguments and the copy. Returns (arguments, copy). (One
+/// group at most: the program copies by thread index within its group, so
+/// the check is one group against none.) `groups` is what the dispatch
+/// writes as the group count, `before` what the CPU left there: arguments
+/// read stale in either direction run the wrong count.
+fn scenario_2b(groups: u32, before: u32) -> Option<(Vec<u32>, Vec<u32>)> {
+    const N: usize = 64;
+    let mut rig = Rig::new()?;
+    let words = |p: *const u8, n: usize| -> Vec<u32> { bytes(p, n * 4).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+    let (src, args) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (src2, dst2) = (crate::resource::test_buffer((N * 4) as u64), crate::resource::test_buffer((N * 4) as u64));
+    let (other, other_dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    // SAFETY: ours, of these sizes.
+    unsafe {
+        let s = mapped(src).cast::<u32>();
+        for i in 0..64 {
+            s.add(i).write(match i {
+                0 => groups,
+                1 | 2 => 1,
+                _ => 0xA000 + i as u32,
+            });
+        }
+        mapped(args).write_bytes(0, 256);
+        mapped(args).cast::<u32>().write(before);
+        for i in 0..N {
+            mapped(src2).cast::<u32>().add(i).write(0x5000 + i as u32);
+        }
+        mapped(dst2).write_bytes(0xEE, N * 4);
+        mapped(other).write_bytes(7, 256);
+    }
+    let signature = crate::signature::test_signature(12, &[[2, 0, 0, 0]]);
+    let reader = Reader::new();
+    // The arguments: 64 dwords of `src` copied into `args` by a dispatch.
+    reader.views_at(0, src, args, 64);
+    reader.views_at(1, src2, dst2, N as u32);
+    reader.dispatch(rig.list, 64);
+    let barrier = crate::list::test_uav_barrier(args);
+    slot::<extern "system" fn(This, u32, *const crate::list::Barrier) -> u32>(rig.list, 0xd0)(rig.list, 1, &barrier);
+    // The indirect dispatch: groups from `args`, copying `src2` to `dst2`.
+    reader.bind(rig.list, 1);
+    slot::<extern "system" fn(This, This, u32, This, u64, This, u64)>(rig.list, 0x1d8)(rig.list, signature, 1, args, 0, std::ptr::null(), 0);
+    rig.submit();
+    // Two frames: each a list that copies something else.
+    rig.wait();
+    for _ in 0..2 {
+        let mut frame = Rig::new().expect("the same host");
+        slot::<CopyRegion>(frame.list, 0x78)(frame.list, other_dst, 0, other, 0, 256);
+        frame.submit_and_wait();
+    }
+    let got = (words(mapped(args), 3), words(mapped(dst2), N));
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [src, args, src2, dst2, other, other_dst, signature] {
+        release(o);
+    }
+    Some(got)
+}
+
+#[test]
+fn coherence_2b_indirect_arguments_a_dispatch_wrote_drive_the_next_and_the_cpu_sees_both() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((args, copy)) = scenario_2b(1, 0) else { return };
+    let want: Vec<u32> = (0..64u32).map(|i| 0x5000 + i).collect();
+    assert_eq!(args, vec![1, 1, 1], "the CPU does not see the arguments the dispatch wrote");
+    assert_eq!(copy, want, "the indirect dispatch did not run the group the arguments say");
+    // The other way: the dispatch writes no groups over the CPU's one.
+    let (args, copy) = scenario_2b(0, 1).expect("the same host");
+    assert_eq!(args, vec![0, 1, 1], "the CPU does not see the arguments the dispatch wrote");
+    assert_eq!(copy, vec![0xEEEE_EEEE; 64], "the indirect dispatch ran the CPU's stale group");
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::host::BREAK_GPU_WRITES.store(true, Relaxed);
+    let broken = scenario_2b(1, 0);
+    crate::host::BREAK_GPU_WRITES.store(false, Relaxed);
+    let (args, copy) = broken.expect("the same host");
+    assert!(args != vec![1, 1, 1] || copy != want, "the broken mode (shader writes not declared) passed: the scenario cannot fail");
 }

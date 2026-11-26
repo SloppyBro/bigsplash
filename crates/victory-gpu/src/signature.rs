@@ -35,6 +35,15 @@ struct Signature {
     arguments: Vec<[u32; 4]>,
 }
 
+/// T4 (tests only): a signature of `arguments` records `stride` bytes apart.
+#[cfg(test)]
+pub(crate) fn test_signature(stride: u32, arguments: &[[u32; 4]]) -> This {
+    let desc = Desc { stride, count: arguments.len() as u32, arguments: arguments.as_ptr(), nodes: 0 };
+    let mut signature = std::ptr::null();
+    assert_eq!(create(std::ptr::null(), &desc, std::ptr::null(), &SIGNATURE_IIDS[0], &mut signature), windows_sys::Win32::Foundation::S_OK);
+    signature
+}
+
 /// Device method.
 pub(crate) extern "system" fn create(
     _: This,
