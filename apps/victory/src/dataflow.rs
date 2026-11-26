@@ -133,12 +133,50 @@ fn tsv_line(hash: &str, stage: &str, a: &Access) -> String {
     )
 }
 
-fn json_program(hash: &str, path: &Path, r: &Result<Flow, String>) -> String {
+/// The shader's own name, which the title's containers carry as text (e.g.
+/// `CS_IrradianceCache_Schedule_ad0ae265_Wrapped`): the first run of word
+/// characters that holds a `_` and ends in 8 hex digits, optionally followed
+/// by `_Wrapped`.
+pub(crate) fn shader_name(bytes: &[u8]) -> Option<String> {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut i = 0;
+    while i < bytes.len() {
+        if !word(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && word(bytes[i]) {
+            i += 1;
+        }
+        let run = &bytes[start..i];
+        if run.len() < 12 || !run.contains(&b'_') {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(run) else {
+            continue;
+        };
+        let stem = text.strip_suffix("_Wrapped").unwrap_or(text);
+        if let Some((head, tail)) = stem.rsplit_once('_')
+            && tail.len() == 8
+            && tail.bytes().all(|c| c.is_ascii_hexdigit())
+            && !head.is_empty()
+        {
+            return Some(text.to_owned());
+        }
+    }
+    None
+}
+
+fn json_program(hash: &str, path: &Path, name: Option<&str>, r: &Result<Flow, String>) -> String {
     let mut s = format!(
         "{{\"hash\":{},\"file\":{}",
         quote(hash),
         quote(&path.display().to_string())
     );
+    if let Some(n) = name {
+        let _ = write!(s, ",\"name\":{}", quote(n));
+    }
     match r {
         Err(e) => {
             let _ = write!(s, ",\"error\":{}}}", quote(e));
@@ -257,15 +295,21 @@ pub(crate) fn index(paths: Vec<PathBuf>, out: Option<PathBuf>, jobs: Option<usiz
     let mut errors: BTreeMap<String, usize> = BTreeMap::new();
     for (i, r) in &results {
         let f = &found[*i];
+        let name = shader_name(&f.bytes);
         writeln!(
             files,
-            "{}\t{}\t{:#x}\t{}",
+            "{}\t{}\t{:#x}\t{}\t{}",
             f.hash,
             f.path.display(),
             f.offset,
-            f.bytes.len()
+            f.bytes.len(),
+            name.as_deref().unwrap_or("")
         )?;
-        writeln!(jsonl, "{}", json_program(&f.hash, &f.path, r))?;
+        writeln!(
+            jsonl,
+            "{}",
+            json_program(&f.hash, &f.path, name.as_deref(), r)
+        )?;
         match r {
             Ok(flow) => {
                 ok += 1;
