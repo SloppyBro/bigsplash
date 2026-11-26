@@ -731,6 +731,33 @@ fn card_clock_line(frames: f64, ms: f64) {
     );
 }
 
+/// Diagnostics (resident lane): refreshes that asked and copied nothing
+/// (count, us, bytes asked), then those that copied (count, us, bytes asked);
+/// per frame-rate line.
+#[cfg(feature = "diagnostics")]
+static REFRESH_SPLIT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+#[cfg(feature = "diagnostics")]
+fn refresh_split_line(frames: f64) {
+    let v: Vec<f64> = REFRESH_SPLIT.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+    let why: Vec<f64> = crate::shadow::NOT_NOTHING.iter().map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+    tracing::info!(
+        "refreshes that could not be ruled out without asking, per frame: copy not watched or guarded {:.0}, overlapping          ranges shaders write {:.0}, the write-watch journal could not tell {:.0}",
+        why[0],
+        why[1],
+        why[2]
+    );
+    tracing::info!(
+        "refreshes of copies that had to ask, per frame: {:.0} copied nothing ({:.1} ms on their threads, {:.0} MB asked about),          {:.0} copied bytes ({:.1} ms, {:.0} MB asked about)",
+        v[0],
+        v[1] / 1e3,
+        v[2] / (1 << 20) as f64,
+        v[3],
+        v[4] / 1e3,
+        v[5] / (1 << 20) as f64
+    );
+}
+
 /// Of the preparing: title memory copies (microseconds, bytes) and texture
 /// refreshes (microseconds, bytes hashed), since the last frame-rate line.
 pub(crate) static PREPARING: [std::sync::atomic::AtomicU64; 4] = [
@@ -7988,6 +8015,7 @@ impl Batch {
 
     /// Brings `[from, to)` of a copy up to date, timed.
     fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
+        // (see REFRESH_SPLIT)
         let started = std::time::Instant::now();
         let _one = crate::timeline::span("a copy's refresh");
         let copied = shadow.update(from, to - from);
@@ -7996,6 +8024,16 @@ impl Batch {
         crate::copystat::range(from, to - from, us, 0);
         PREPARING[0].fetch_add(us, Ordering::Relaxed);
         PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
+        #[cfg(feature = "diagnostics")]
+        {
+            // Refreshes that had to ask and then copied nothing, against those
+            // that copied (count, microseconds on their threads, bytes asked
+            // about): what a cheaper "nothing new" test could save.
+            let k = if copied == 0 { 0 } else { 3 };
+            REFRESH_SPLIT[k].fetch_add(1, Ordering::Relaxed);
+            REFRESH_SPLIT[k + 1].fetch_add(us, Ordering::Relaxed);
+            REFRESH_SPLIT[k + 2].fetch_add((to - from) as u64, Ordering::Relaxed);
+        }
     }
 
     /// Whether `staging` is still to be refreshed in this submission (and
@@ -8789,6 +8827,8 @@ impl Meter {
         crate::shadow::exact_line(frames);
         crate::descriptor::sync_line(frames);
         late_line(frames);
+        #[cfg(feature = "diagnostics")]
+        refresh_split_line(frames);
         crate::queue::behind_line(frames);
         card_clock_line(frames, ms);
         #[cfg(feature = "diagnostics")]
