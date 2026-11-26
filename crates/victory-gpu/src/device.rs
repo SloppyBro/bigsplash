@@ -367,11 +367,30 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
     let calls = CALLS[usize::from(SLOT == 0x218)].fetch_add(1, Ordering::Relaxed) + 1;
     let followed = crate::pipeline::fallback::followed(SLOT);
     crate::pipeline::fallback::refused(SLOT);
+    // How many different descriptions (by their (address, size) pairs) and
+    // when, counted from the first call: one burst at start (a cache of
+    // pipelines made ahead) or calls through the game (CGBASE_PLAN L6).
+    static FIRST: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<u64>>> = std::sync::Mutex::new(None);
+    let secs = FIRST.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    #[cfg(windows)]
+    let distinct = {
+        let mut bytes = [0u8; 112];
+        let key = (!desc.is_null() && crate::host::read_into(desc, &mut bytes))
+            .then(|| u64::from_le_bytes(blake3::hash(&bytes[8..]).as_bytes()[..8].try_into().unwrap_or_default()));
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.get_or_insert_with(Default::default);
+        seen.extend(key);
+        seen.len()
+    };
+    #[cfg(not(windows))]
+    let distinct = SEEN.lock().map_or(0, |s| s.as_ref().map_or(0, |s| s.len()));
     if !out.is_null() {
         // SAFETY: the title's out pointer (a local of its own).
         unsafe { *out = std::ptr::null() };
     }
-    if calls <= 4 || calls.is_power_of_two() {
+    // (and every 256th call once the first burst is 30 s old: calls in the game)
+    if calls <= 4 || calls.is_power_of_two() || (secs > 30.0 && calls % 256 == 0) {
         // Sixteen 64-bit words at `at`, read through the kernel: neither
         // pointer is known to be mapped.
         #[cfg(windows)]
@@ -396,6 +415,8 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
             // Earlier refusals the title followed with a plain pipeline
             // creation on the same thread (a fallback), of `calls - 1`.
             followed_by_plain = followed,
+            distinct,
+            secs_since_first = format_args!("{secs:.1}"),
             description = format_args!("{description:x?}"),
             first_points_at = format_args!("{first:x?}"),
             "a pipeline creation method that is not implemented: the title goes without this pipeline"
