@@ -52,10 +52,14 @@ pub(crate) fn on() -> bool {
     })
 }
 
-/// Whether it is asked for.
+/// Whether it is asked for: on by default (cgbase), `VICTORY_THIN=0` turns
+/// it off. Without it (and without the relay's second stage, also the
+/// default) descriptors the title writes between recording a list and
+/// submitting it are read as zeros (drops lane, T4 scenario 6). The crate's
+/// own tests run without it unless they ask, as with the relay.
 pub(crate) fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_THIN").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_THIN").map_or(!cfg!(test), |v| v == "1"))
 }
 
 /// What a title list keeps: the recording being written and the words of it
