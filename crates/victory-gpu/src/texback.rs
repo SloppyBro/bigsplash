@@ -99,7 +99,15 @@ pub(crate) fn replaced(at: usize) {
     invalidate(|ticket| ticket.at == at);
 }
 
+/// T4's broken mode (tests only): remaps leave the read-backs' tickets valid.
+#[cfg(test)]
+pub(crate) static BREAK_TICKETS: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn remapped(at: usize, len: usize) {
+    #[cfg(test)]
+    if BREAK_TICKETS.load(Ordering::Relaxed) {
+        return;
+    }
     let end = at.saturating_add(len);
     invalidate(|ticket| at < ticket.end && ticket.at < end);
 }

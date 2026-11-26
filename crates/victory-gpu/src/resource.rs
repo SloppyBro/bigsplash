@@ -3297,6 +3297,31 @@ pub(crate) fn test_buffer_at(address: u64, width: u64) -> This {
     out
 }
 
+/// T4 (tests only): a 2D texture of `width` x `height` texels of `format`
+/// (DXGI), one level, unordered access allowed, placed at title memory
+/// `address`; and the bytes it takes there.
+#[cfg(test)]
+pub(crate) fn test_texture_at(address: u64, width: u64, height: u32, format: u32) -> (This, usize) {
+    let desc = ResourceDesc {
+        dimension: 3,
+        alignment: 0,
+        width,
+        height,
+        depth_or_array_size: 1,
+        mip_levels: 1,
+        format,
+        sample_count: 1,
+        sample_quality: 0,
+        layout: 0,
+        flags: 4,
+    };
+    let mut out = std::ptr::null();
+    let hr = create_at_address(std::ptr::null(), address, &desc, 0, std::ptr::null(), &RESOURCE_IIDS[0], &mut out);
+    assert_eq!(hr, S_OK);
+    let size = title_texture(out).map_or(0, |t| t.2);
+    (out, size)
+}
+
 #[cfg(test)]
 pub(crate) fn test_buffer(width: u64) -> This {
     let heap = HeapProperties {

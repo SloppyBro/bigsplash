@@ -1048,3 +1048,171 @@ fn coherence_4_variants_remaps_beside_a_held_landing() {
     assert!(failed.is_empty(), "scenario 4 variants wrong: {failed:?}");
     assert!(controls.is_empty(), "broken mode passed (the variant cannot fail): {controls:?}");
 }
+
+/// A console compute program, ours, that stores 9 into texels (x, 0) of the
+/// 2D texture view at dword 0 of the descriptor table in user SGPR 4, x the
+/// thread's index (image_store of four channels: the translator takes a
+/// store of fewer only when it knows the view).
+fn texel_program(threads: u16) -> Vec<u8> {
+    let code: [u32; 9] = [
+        0xBE85_0380,                           // s_mov_b32 s5, 0
+        0x3D << 26 | 0x03 << 18 | 8 << 6 | 2,  // s_load_dwordx8 s[8:15], s[4:5], 0x0
+        125 << 25,
+        0x7E02_0280,                           // v_mov_b32 v1, 0
+        0x7E04_0289,                           // v_mov_b32 v2, 9 (v[3:5] as they are)
+        0xBF8C_0070,                           // s_waitcnt lgkmcnt(0)
+        0xF020_3F08,                           // image_store v[2:5], v[0:1], s[8:15] dmask:0xf 2D glc
+        0x0002_0200,
+        0xBF81_0000,                           // s_endpgm
+    ];
+    // The container as copy_program builds it, with this code and one UAV
+    // record.
+    let mut program = Vec::new();
+    let code: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut packet = vec![0u8; 0x1c];
+    packet[0x0c..0x0e].copy_from_slice(&threads.to_le_bytes());
+    packet[0x0e..0x10].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x12..0x14].copy_from_slice(&(1u16 << 4).to_le_bytes());
+    packet[0x18..0x1c].copy_from_slice(&(5u32 << 1).to_le_bytes());
+    let mut r = vec![0u8; 32];
+    r[0] = 0x41;
+    r[4] = 3; // UAV
+    r[5] = 3; // a table
+    r[16..20].copy_from_slice(&4u32.to_le_bytes()); // 2D
+    r[20] = 8;
+    r[21] = 4;
+    r[22] = 1;
+    r[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut meta = vec![0u8; 0x18];
+    meta[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+    meta[8..12].copy_from_slice(&((code.len() / 4) as u32).to_le_bytes());
+    meta[0x14] = 0x40;
+    meta[0x15] = 4;
+    meta[0x16] = 1;
+    meta.extend(r);
+    let mut hash = vec![0u8; 32];
+    hash[0] = 0x43;
+    hash[4] = 0x7E; // not the copy program's
+    meta.extend(hash);
+    let size = meta.len() as u32;
+    meta[4..8].copy_from_slice(&(size - 0x14).to_le_bytes());
+    let parts: [(u32, &[u8]); 3] = [(0, &packet), (6, &code), (7, &meta)];
+    let mut fspx = Vec::new();
+    fspx.extend(b"FSPX");
+    fspx.extend(1u32.to_le_bytes());
+    fspx.extend(3u32.to_le_bytes());
+    fspx.extend(0u32.to_le_bytes());
+    let mut at = 0x10 + 16 * parts.len();
+    for (kind, body) in &parts {
+        fspx.extend(kind.to_le_bytes());
+        fspx.extend((at as u32).to_le_bytes());
+        fspx.extend((body.len() as u32).to_le_bytes());
+        fspx.extend(0u32.to_le_bytes());
+        at += body.len();
+    }
+    for (_, body) in &parts {
+        fspx.extend(*body);
+    }
+    let total = (fspx.len() as u32 + 0x20 + 4 + 8).to_le_bytes();
+    program.extend(b"DXBC");
+    program.extend([0u8; 16]);
+    program.extend(1u16.to_le_bytes());
+    program.extend(0u16.to_le_bytes());
+    program.extend(total);
+    program.extend(1u32.to_le_bytes());
+    program.extend(0x24u32.to_le_bytes());
+    program.extend(b"DXIL");
+    program.extend((fspx.len() as u32).to_le_bytes());
+    program.extend(fspx);
+    program
+}
+
+#[test]
+fn coherence_the_texel_program_translates() {
+    let shader = victory_shader::emit::translate(&texel_program(64)).unwrap_or_else(|e| panic!("does not translate: {e}"));
+    assert!(!shader.dxil.is_empty());
+}
+
+/// Scenario 4's texture twin (DexNom PR #63, cgbase's #1170 water
+/// read-back): a dispatch writes a texture of a kind copied back
+/// (`crate::texback`, 256x256 R32_FLOAT) placed in a section's view; when
+/// `remap`, the title maps other pages there before the read-back lands
+/// (`early`: between recording and submission). Returns what the texture's
+/// title memory shows after, as dwords.
+fn scenario_texture(remap: bool, early: bool) -> Option<Vec<u32>> {
+    const BYTES: usize = 1 << 20;
+    let (mut a, mut b) = (Rig::new()?, Rig::new()?);
+    let old = filled_section(BYTES, 0x2000);
+    let new = filled_section(BYTES, 0x9000);
+    let at = title_view(old, BYTES);
+    let (texture, size) = crate::resource::test_texture_at(at as u64, 256, 256, 41);
+    assert!(size > 0 && size <= BYTES, "the texture takes {size} bytes");
+    // The program, bound through the heap's first slot.
+    let reader = Reader::new();
+    let container = texel_program(64);
+    let head = ComputeHead { root: std::ptr::null(), code: container.as_ptr(), size: container.len() };
+    let mut pipeline = std::ptr::null();
+    assert_eq!(crate::pipeline::create_compute(std::ptr::null(), (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline), S_OK);
+    let started = std::time::Instant::now();
+    while crate::pipeline::host_pipeline(pipeline).is_none() {
+        assert!(started.elapsed().as_secs() < 60, "the texel program got no host pipeline");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let start = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x48)(reader.heap);
+    let uav: [u32; 10] = [41, 4, 0, 0, 0, 0, 0, 0, 0, 0];
+    crate::descriptor::create_uav(std::ptr::null(), texture, std::ptr::null(), &uav, start);
+    slot::<extern "system" fn(This, This)>(a.list, 0xc8)(a.list, pipeline);
+    slot::<extern "system" fn(This, u32, *const This)>(a.list, 0x100)(a.list, 1, &reader.heap);
+    let gpu = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x50)(reader.heap);
+    slot::<extern "system" fn(This, u32, u64)>(a.list, 0x118)(a.list, 1, gpu);
+    slot::<extern "system" fn(This, u32, u32, u32)>(a.list, 0x70)(a.list, 1, 1, 1);
+    use std::sync::atomic::Ordering::Relaxed;
+    if remap && early {
+        remap_view(at, BYTES, new);
+    }
+    crate::host::HOLD_LANDING.store(true, Relaxed);
+    a.submit();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    if remap && !early {
+        remap_view(at, BYTES, new);
+    }
+    crate::host::HOLD_LANDING.store(false, Relaxed);
+    b.submit();
+    b.wait();
+    a.wait();
+    let got = words(at, size / 4);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(pipeline);
+    release(texture);
+    Some(got)
+}
+
+#[test]
+fn coherence_4t_a_texture_read_back_keeps_off_pages_remapped_since() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() || !crate::shadow::relay() {
+        eprintln!("scenario 4t needs the relay: skipped");
+        return;
+    }
+    let Some(plain) = scenario_texture(false, false) else { return };
+    let fill = |base: u32| (0..plain.len() as u32).map(|i| base + i).collect::<Vec<u32>>();
+    let changed = plain.iter().zip(fill(0x2000)).filter(|(a, b)| *a != b).count();
+    eprintln!("T4 4t: the read-back changed {changed} dwords of the texture's title memory");
+    assert!(changed > 0, "the read-back landed nothing: the scenario cannot see one");
+    eprintln!("T4 4t: after a plain read-back the first dwords are {:x?}, dword 0x10000-ish {:x?}", &plain[..2], plain.get(plain.len() / 2));
+    // Remapped after submission, before the read-back lands: the console's
+    // card wrote the old pages; the new ones keep what they hold.
+    let got = scenario_texture(true, false).expect("the same host");
+    assert!(got == fill(0x9000), "the read-back landed on pages remapped before it landed");
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::texback::BREAK_TICKETS.store(true, Relaxed);
+    let broken = scenario_texture(true, false).expect("the same host");
+    crate::texback::BREAK_TICKETS.store(false, Relaxed);
+    assert!(broken != fill(0x9000), "the broken mode (remaps leave tickets valid) passed: the scenario cannot fail");
+    // Remapped between recording and submission: the console's card runs
+    // the list after the remap and writes the new pages, so the read-back
+    // lands there.
+    let early = scenario_texture(true, true).expect("the same host");
+    assert_eq!(early[0], 9, "the read-back of a list submitted after the remap did not land on the new pages");
+}
