@@ -199,15 +199,18 @@ fn starts_now() -> bool {
         When::Frame(f) => crate::frame::current() >= *f,
         When::Builder => crate::pipeline::builder_started(),
         When::File(path) => {
-            use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-            static SEEN: AtomicBool = AtomicBool::new(false);
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            // From the frame after the one the file was found in: a capture opened mid-frame
+            // missed that frame's earlier passes (cgcap1: the probe chain and FinalGather).
+            static SEEN: AtomicU64 = AtomicU64::new(u64::MAX);
             static LOOKED: AtomicU64 = AtomicU64::new(u64::MAX);
             let frame = crate::frame::current();
-            if !SEEN.load(Relaxed) && LOOKED.swap(frame, Relaxed) != frame && path.exists() {
-                SEEN.store(true, Relaxed);
-                tracing::info!(frame, path = %path.display(), "VICTORY_CAPSULE: trigger file found");
+            if SEEN.load(Relaxed) == u64::MAX && LOOKED.swap(frame, Relaxed) != frame && path.exists() {
+                SEEN.store(frame, Relaxed);
+                tracing::info!(frame, path = %path.display(), "VICTORY_CAPSULE: trigger file found, capturing from the next frame");
             }
-            SEEN.load(Relaxed)
+            let seen = SEEN.load(Relaxed);
+            seen != u64::MAX && frame > seen
         }
     }
 }
