@@ -365,6 +365,8 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
     use std::sync::atomic::{AtomicU32, Ordering};
     static CALLS: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
     let calls = CALLS[usize::from(SLOT == 0x218)].fetch_add(1, Ordering::Relaxed) + 1;
+    let followed = crate::pipeline::fallback::followed(SLOT);
+    crate::pipeline::fallback::refused(SLOT);
     if !out.is_null() {
         // SAFETY: the title's out pointer (a local of its own).
         unsafe { *out = std::ptr::null() };
@@ -391,6 +393,9 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
         tracing::warn!(
             slot = format_args!("{:#x}", SLOT),
             calls,
+            // Earlier refusals the title followed with a plain pipeline
+            // creation on the same thread (a fallback), of `calls - 1`.
+            followed_by_plain = followed,
             description = format_args!("{description:x?}"),
             first_points_at = format_args!("{first:x?}"),
             "a pipeline creation method that is not implemented: the title goes without this pipeline"

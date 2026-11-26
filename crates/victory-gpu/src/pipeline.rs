@@ -586,12 +586,51 @@ fn copy(stage: &'static str, code: &Bytecode) -> Option<Arc<Shader>> {
     }))
 }
 
+/// Whether the title falls back to a plain pipeline creation after device
+/// method 0x1c8 / 0x218 refused it (`device::unknown_pipeline`): the last
+/// refusal on this thread, and per method how many refusals were followed by
+/// a plain creation on the same thread within 100 ms, before the next refusal.
+pub(crate) mod fallback {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    thread_local! {
+        static REFUSED: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
+    }
+    static FOLLOWED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+    fn index(slot: usize) -> usize {
+        usize::from(slot == 0x218)
+    }
+
+    /// A refusal by method `slot` on this thread.
+    pub(crate) fn refused(slot: usize) {
+        REFUSED.with(|r| r.set(Some((slot, Instant::now()))));
+    }
+
+    /// A plain pipeline was made on this thread.
+    pub(crate) fn made() {
+        if let Some((slot, at)) = REFUSED.with(Cell::take)
+            && at.elapsed().as_millis() < 100
+        {
+            FOLLOWED[index(slot)].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Refusals of method `slot` followed by a plain creation so far.
+    pub(crate) fn followed(slot: usize) -> u64 {
+        FOLLOWED[index(slot)].load(Ordering::Relaxed)
+    }
+}
+
 fn hand_out(
     shaders: Vec<Arc<Shader>>,
     #[cfg(windows)] graphics: Option<Box<host::GraphicsState>>,
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    fallback::made();
     tracing::trace!(?shaders, "pipeline state");
     #[cfg(windows)]
     let host = Arc::new(make::Pending::new(shaders.clone(), graphics));
