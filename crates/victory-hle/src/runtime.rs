@@ -85,11 +85,7 @@ pub fn poke_title(base: usize, size: usize, hash: &str) {
             continue;
         }
         let at = base + rva;
-        // SAFETY: inside the mapped image; read before title code runs.
-        let before: Vec<u8> = (0..bytes.len())
-            .map(|i| unsafe { ((at + i) as *const u8).read_volatile() })
-            .collect();
-        if write_image(at, &bytes) {
+        if let Some(before) = write_image(at, &bytes) {
             tracing::info!(
                 rva = format_args!("{rva:#x}"),
                 before = format_args!("{before:02x?}"),
@@ -105,28 +101,54 @@ pub fn poke_title(base: usize, size: usize, hash: &str) {
     }
 }
 
+/// Writes `bytes` at `at` in the title's image; the bytes that were there,
+/// or `None` with nothing changed if a page could not be made writable.
+/// Page by page (REVIEW_CODE2 #17): each page is made writable before its
+/// bytes are read or written, and gets its own protection back (one call
+/// over a range that crosses pages gave every page the first one's).
 #[cfg(windows)]
-fn write_image(at: usize, bytes: &[u8]) -> bool {
+fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
-    let mut old = 0;
-    // SAFETY: pages of the title's image, made writable for the copy and
-    // given their protection back.
-    unsafe {
-        if VirtualProtect(at as *const _, bytes.len(), PAGE_READWRITE, &mut old) == 0 {
-            return false;
+    const PAGE: usize = 4096;
+    let end = at + bytes.len();
+    let mut pages: Vec<(usize, u32)> = Vec::new();
+    let mut page = at & !(PAGE - 1);
+    while page < end {
+        let mut old = 0;
+        // SAFETY: a page of the title's image.
+        if unsafe { VirtualProtect(page as *const _, PAGE, PAGE_READWRITE, &mut old) } == 0 {
+            restore(&pages);
+            return None;
         }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
-        let mut ignored = 0;
-        VirtualProtect(at as *const _, bytes.len(), old, &mut ignored);
+        pages.push((page, old));
+        page += PAGE;
     }
-    true
+    // SAFETY: every page of `[at, end)` is writable (and so readable) now.
+    let before = unsafe { std::slice::from_raw_parts(at as *const u8, bytes.len()) }.to_vec();
+    // SAFETY: as above.
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
+    restore(&pages);
+    Some(before)
+}
+
+/// Gives each page its own protection back.
+#[cfg(windows)]
+fn restore(pages: &[(usize, u32)]) {
+    use windows_sys::Win32::System::Memory::VirtualProtect;
+    for &(page, old) in pages {
+        let mut ignored = 0;
+        // SAFETY: a page this call made writable.
+        unsafe { VirtualProtect(page as *const _, 4096, old, &mut ignored) };
+    }
 }
 
 #[cfg(not(windows))]
-fn write_image(at: usize, bytes: &[u8]) -> bool {
+fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+    // SAFETY: as above.
+    let before = unsafe { std::slice::from_raw_parts(at as *const u8, bytes.len()) }.to_vec();
     // SAFETY: as above.
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len()) };
-    true
+    Some(before)
 }
 
 /// Original file of each title image we mapped, by base address.
@@ -470,5 +492,36 @@ mod poke_tests {
             2,
             "an unknown build's watchdog is left alone"
         );
+    }
+}
+
+/// REVIEW_CODE2 #17: a write across a page boundary gives each page its own protection
+/// back and returns the bytes that were there.
+#[cfg(all(test, windows))]
+#[test]
+fn an_image_write_across_pages_keeps_each_pages_protection() {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READONLY, PAGE_READWRITE,
+        VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery, MEMORY_BASIC_INFORMATION,
+    };
+    // SAFETY: two pages of our own, protected, written through write_image, read back.
+    unsafe {
+        let base = VirtualAlloc(std::ptr::null(), 8192, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
+        assert_ne!(base, 0);
+        std::ptr::write_bytes(base as *mut u8, 0xAB, 8192);
+        let mut old = 0;
+        VirtualProtect(base as *const _, 4096, PAGE_READONLY, &mut old);
+        VirtualProtect((base + 4096) as *const _, 4096, PAGE_EXECUTE_READ, &mut old);
+        let before = write_image(base + 4094, &[1, 2, 3, 4]).expect("writable");
+        assert_eq!(before, [0xAB; 4]);
+        assert_eq!(std::slice::from_raw_parts((base + 4094) as *const u8, 4), [1, 2, 3, 4]);
+        let protect = |at: usize| {
+            let mut m: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            VirtualQuery(at as *const _, &mut m, size_of::<MEMORY_BASIC_INFORMATION>());
+            m.Protect
+        };
+        assert_eq!(protect(base), PAGE_READONLY);
+        assert_eq!(protect(base + 4096), PAGE_EXECUTE_READ);
+        VirtualFree(base as *mut _, 0, MEM_RELEASE);
     }
 }
