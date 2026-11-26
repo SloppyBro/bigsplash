@@ -21,7 +21,7 @@ use crate::resource::PAGEABLE_IIDS;
 #[cfg(windows)]
 pub(crate) mod thin;
 
-const ALLOCATOR_IIDS: [Iid; 4] = [
+pub(crate) const ALLOCATOR_IIDS: [Iid; 4] = [
     guid(
         0x6102dee4,
         0xaf59,
@@ -37,7 +37,7 @@ const ALLOCATOR_IIDS: [Iid; 4] = [
 /// all their slots): those whose ids are the same as on PC, the console's
 /// own List5 and List6 (the title asks for List6), then the
 /// device child's.
-const LIST_IIDS: [Iid; 10] = [
+pub(crate) const LIST_IIDS: [Iid; 10] = [
     guid(
         0x7116d91c,
         0xe7e4,
@@ -847,11 +847,24 @@ fn buffer_range(buffer: This, offset: u64, len: u64) -> Option<*mut u8> {
     Some(unsafe { data.add(offset as usize) })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// T4's broken mode for scenario 1 (`queue::coherence_tests`).
+    pub(crate) static BREAK_COPY_AT_RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A copy of title memory that `list` records: on the card at its place in
 /// the list ([`crate::host::HostList::place_copy`]), or at submission.
 #[cfg(windows)]
 fn buffer_copy(this: This, list: &crate::host::HostList, to: *mut u8, from: *const u8, len: usize) {
     if len == 0 {
+        return;
+    }
+    // T4 broken mode (tests only): the copy taken when it is recorded.
+    #[cfg(test)]
+    if BREAK_COPY_AT_RECORD.get() {
+        // SAFETY: both ranges are title buffers' (checked by the caller).
+        unsafe { std::ptr::copy(from, to, len) };
         return;
     }
     if list.place_copy(to as usize, from as usize, len) {
