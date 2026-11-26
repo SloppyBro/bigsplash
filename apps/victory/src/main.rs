@@ -4,9 +4,11 @@
 //! the user's cache directory (outside the repository).
 
 mod census;
+mod dataflow;
 mod inspect;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod replay;
+mod json;
 mod run;
 mod shader;
 mod translate;
@@ -153,6 +155,109 @@ enum Command {
     Replay(replay::Replay),
     /// Show the resolved configuration and check it.
     Config,
+    /// What each shader program reads and writes (table slots, root views,
+    /// raw addresses, LDS), from the translator's IR; queries over the
+    /// index; a capsule's dispatches joined with it.
+    Dataflow {
+        #[command(subcommand)]
+        command: DataflowCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum DataflowCommand {
+    /// Analyse every container under the paths (`.cdxil` files, DLLs) into
+    /// the index.
+    Index {
+        paths: Vec<PathBuf>,
+        /// Index directory (default `VICTORY_DATAFLOW`, else `<cache_dir>/dataflow`).
+        #[arg(long)]
+        index: Option<PathBuf>,
+        #[arg(long)]
+        jobs: Option<usize>,
+    },
+    /// Write every container found under the paths as `<hash>.<stage>.cdxil`
+    /// (the hash runs and capsules name it by), one file each, into `out`:
+    /// a corpus like VICTORY_SHADER_SAVE's, for the gate.
+    Extract {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Every access of one program (hash or its prefix).
+    Reads {
+        hash: String,
+        /// Writes only.
+        #[arg(long)]
+        writes: bool,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// Programs that write a place: `t2+8` (table slot 2, dword 8), `t2`,
+    /// `u3`, `u3@2`, `view1`, `mem`, `lds`, `gds`, or text of the detail or
+    /// offset (`rc0[4]`).
+    WhoWrites {
+        query: String,
+        /// compute, pixel, vertex or mesh.
+        #[arg(long)]
+        stage: Option<String>,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// Programs that read a place (same queries as who-writes).
+    WhoReads {
+        query: String,
+        #[arg(long)]
+        stage: Option<String>,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// Inputs of a capsule's dispatches that no captured step writes (nor
+    /// the title's CPU): the passes the capture missed. Prints candidate
+    /// pipelines from the index and a ready VICTORY_CAPSULE_ALSO line.
+    Gaps {
+        capsule: PathBuf,
+        /// A run log: only pipelines it shows bound are candidates.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Most candidates on the ALSO line.
+        #[arg(long, default_value_t = 40)]
+        max: usize,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// A capsule's frame as a pass graph: per dispatch, each range it reads
+    /// with the last earlier dispatch (or title copy) that writes it.
+    Graph {
+        capsule: PathBuf,
+        /// Also write a Graphviz file.
+        #[arg(long)]
+        dot: Option<PathBuf>,
+        /// List only these steps (capsule seq numbers).
+        #[arg(long, value_delimiter = ',')]
+        seq: Vec<u64>,
+        /// Also list the accesses that could not be placed.
+        #[arg(long)]
+        verbose: bool,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// A capsule's dispatches with the ranges each may write; with --args,
+    /// the dispatches that write the indirect arguments of those pipelines.
+    Frame {
+        capsule: PathBuf,
+        /// Pipeline hashes (or prefixes) whose indirect arguments to explain.
+        #[arg(long, value_delimiter = ',')]
+        args: Vec<String>,
+        /// Who writes this title address (hex).
+        #[arg(long)]
+        va: Option<String>,
+        /// Also list the writes that could not be placed.
+        #[arg(long)]
+        verbose: bool,
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -201,11 +306,17 @@ fn main() -> Result<()> {
             warm,
         } => {
             // `VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
-            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 victory_shader::emit::set_view_heap_limit(n);
             }
             // `VICTORY_HOST_WAVE=32`: translate as for a GPU whose waves are at most 32 lanes
-            if let Some(n) = std::env::var("VICTORY_HOST_WAVE").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("VICTORY_HOST_WAVE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 victory_shader::emit::set_host_max_wave(n);
             }
             if let Some(file) = warm {
@@ -230,6 +341,45 @@ fn main() -> Result<()> {
         #[cfg(all(windows, feature = "diagnostics"))]
         Command::Replay(options) => replay::run(options),
         Command::Config => show_config(),
+        Command::Dataflow { command } => match command {
+            DataflowCommand::Index { paths, index, jobs } => dataflow::index(paths, index, jobs),
+            DataflowCommand::Extract { paths, out } => dataflow::extract(paths, &out),
+            DataflowCommand::Reads {
+                hash,
+                writes,
+                index,
+            } => dataflow::reads(index, &hash, writes),
+            DataflowCommand::WhoWrites {
+                query,
+                stage,
+                index,
+            } => dataflow::who(index, &query, true, stage),
+            DataflowCommand::WhoReads {
+                query,
+                stage,
+                index,
+            } => dataflow::who(index, &query, false, stage),
+            DataflowCommand::Gaps {
+                capsule,
+                log,
+                max,
+                index,
+            } => dataflow::gaps(index, &capsule, log, max),
+            DataflowCommand::Graph {
+                capsule,
+                dot,
+                seq,
+                verbose,
+                index,
+            } => dataflow::graph(index, &capsule, dot, seq, verbose),
+            DataflowCommand::Frame {
+                capsule,
+                args,
+                va,
+                verbose,
+                index,
+            } => dataflow::frame(index, &capsule, args, va, verbose),
+        },
     }
 }
 
