@@ -337,3 +337,78 @@ fn coherence_2a_a_dispatch_copies_a_buffer_and_the_cpu_sees_it() {
     release(src);
     release(dst);
 }
+
+/// A pagefile section mapped twice: the title's view (told to the layer as
+/// title memory) and the runtime's own (DirectStorage writes physical pages
+/// through one like it; the layer is not told of it).
+fn two_views(bytes: usize) -> (usize, usize, usize) {
+    use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE};
+    // SAFETY: a fresh section, mapped twice; the views keep it alive.
+    unsafe {
+        let section = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, bytes as u32, std::ptr::null());
+        assert!(!section.is_null());
+        let title = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, bytes).Value as usize;
+        let runtime = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, bytes).Value as usize;
+        assert!(title != 0 && runtime != 0);
+        crate::inplace::title_memory_view(title, bytes, section as usize, 0);
+        (section as usize, title, runtime)
+    }
+}
+
+fn scenario_5() -> Option<(Vec<u32>, Vec<u32>)> {
+    let mut rig = Rig::new()?;
+    const N: usize = 64 * 4;
+    const BYTES: usize = 1 << 16;
+    let (_section, title, runtime) = two_views(BYTES);
+    let src = crate::resource::test_buffer_at(title as u64, BYTES as u64);
+    let dst = crate::resource::test_buffer(N as u64);
+    let d = mapped(dst);
+    let fill = |at: usize, base: u32| {
+        for i in 0..N / 4 {
+            // SAFETY: inside the view.
+            unsafe { (at as *mut u32).add(i).write(base + i as u32) };
+        }
+    };
+    let reader = Reader::new();
+    let read = |_: &mut Rig| -> Vec<u32> {
+        // A list of its own each time (as the title, which resets a list
+        // only once the card is done with it, frames later).
+        let mut rig = Rig::new().expect("the same host");
+        // SAFETY: N bytes of dst.
+        unsafe { d.write_bytes(0xEE, N) };
+        reader.record(rig.list, src, dst, (N / 4) as u32);
+        rig.submit_and_wait();
+        bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    };
+    // The title writes; the card reads it (its host copy is made and taken).
+    fill(title, 0x1000);
+    let first = read(&mut rig);
+    // DirectStorage writes the same pages through the runtime's view, and
+    // the layer is told the bytes are there.
+    fill(runtime, 0x2000);
+    crate::watch::title_memory_written(title, BYTES, true);
+    let second = read(&mut rig);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some((first, second))
+}
+
+/// Scenario 5: a page write the guards do not see (DirectStorage into
+/// physical pages, through the runtime's own view) must reach the card's
+/// next read once the layer is told of it.
+#[test]
+fn coherence_5_a_physical_page_write_reaches_the_next_read() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((first, second)) = scenario_5() else { return };
+    let want = |base: u32| (0..64u32).map(|i| base + i).collect::<Vec<_>>();
+    assert_eq!(first, want(0x1000), "the first read");
+    assert_eq!(second, want(0x2000), "the read after the page write has the bytes from before");
+    // Control: the layer not told of the page write: the check must fail.
+    crate::watch::BREAK_PAGE_WRITES.set(true);
+    let broken = scenario_5();
+    crate::watch::BREAK_PAGE_WRITES.set(false);
+    let (_, broken) = broken.expect("the same host");
+    assert_ne!(broken, want(0x2000), "the broken mode passed: the scenario cannot fail");
+}

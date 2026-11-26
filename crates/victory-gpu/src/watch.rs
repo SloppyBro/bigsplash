@@ -2129,6 +2129,13 @@ pub(crate) fn page_writes() -> u8 {
 /// plain addresses that finished.
 pub(crate) static WRITTEN: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+#[cfg(test)]
+thread_local! {
+    /// T4's broken mode for scenario 5 (`queue::coherence_tests`): a page
+    /// write the guards do not see is not told.
+    pub(crate) static BREAK_PAGE_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The bytes of a write the guards do not see are there: title memory
 /// `[at, at + len)`. `pages`: DirectStorage wrote them into physical pages
 /// through a view of the runtime's own, and this is an address where the
@@ -2146,6 +2153,10 @@ pub(crate) static WRITTEN: [std::sync::atomic::AtomicU64; 4] = [const { std::syn
 pub fn title_memory_written(at: usize, len: usize, pages: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     if len == 0 {
+        return;
+    }
+    #[cfg(test)]
+    if BREAK_PAGE_WRITES.get() {
         return;
     }
     let mode = page_writes();
