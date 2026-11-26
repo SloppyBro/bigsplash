@@ -176,6 +176,14 @@ enum DataflowCommand {
         #[arg(long)]
         jobs: Option<usize>,
     },
+    /// Write every container found under the paths as `<hash>.<stage>.cdxil`
+    /// (the hash runs and capsules name it by), one file each, into `out`:
+    /// a corpus like VICTORY_SHADER_SAVE's, for the gate.
+    Extract {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Every access of one program (hash or its prefix).
     Reads {
         hash: String,
@@ -335,6 +343,7 @@ fn main() -> Result<()> {
         Command::Config => show_config(),
         Command::Dataflow { command } => match command {
             DataflowCommand::Index { paths, index, jobs } => dataflow::index(paths, index, jobs),
+            DataflowCommand::Extract { paths, out } => dataflow::extract(paths, &out),
             DataflowCommand::Reads {
                 hash,
                 writes,

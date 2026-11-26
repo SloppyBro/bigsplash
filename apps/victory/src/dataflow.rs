@@ -1556,3 +1556,36 @@ pub(crate) fn gaps(
     }
     Ok(())
 }
+
+/// `victory dataflow extract`: every container found, one `.cdxil` file each.
+pub(crate) fn extract(paths: Vec<PathBuf>, out: &Path) -> Result<()> {
+    if let Err(e) = victory_core::ensure_outside_repo(out) {
+        bail!("{e}");
+    }
+    std::fs::create_dir_all(out)?;
+    let found = containers(&paths);
+    let mut stages: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for f in &found {
+        use victory_shader::HwStage::*;
+        let stage = match dataflow::native_of(&f.bytes).map(|n| n.stage) {
+            Ok(Cs) => "compute",
+            Ok(Ps) => "pixel",
+            Ok(Vs) => "vertex",
+            Ok(Ms) => "mesh",
+            Ok(_) | Err(_) => "other",
+        };
+        *stages.entry(stage).or_default() += 1;
+        std::fs::write(out.join(format!("{}.{stage}.cdxil", f.hash)), &f.bytes)?;
+    }
+    println!(
+        "{} containers written to {} ({})",
+        found.len(),
+        out.display(),
+        stages
+            .iter()
+            .map(|(k, v)| format!("{v} {k}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    Ok(())
+}
