@@ -1363,6 +1363,38 @@ fn rest() -> std::time::Duration {
     }
 }
 
+/// How long a HOT block rests: one the title wrote again within twice this
+/// of its last write fault (`VICTORY_GUARD_REST_HOT=<milliseconds>`; 0 or
+/// unset: off). The title writes some 300 blocks every frame (cgbase Series
+/// S and X: 310 guard faults a frame, each a fault, a wait for the guards'
+/// lock and two changes of protection: 5 ms of protections and 5-9 ms of
+/// lock waits a frame, run resA). A resting block is told as written at
+/// every asking and copied, so nothing is missed; a hot one only stops
+/// costing a fault and two protections a frame, for some 4 KiB copied per
+/// asking. T4 scenario 8.
+fn hot_rest() -> std::time::Duration {
+    #[cfg(test)]
+    {
+        std::time::Duration::from_millis(HOT_REST_IN_TEST.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(not(test))]
+    {
+        static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let ms = *MS.get_or_init(|| std::env::var("VICTORY_GUARD_REST_HOT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+        std::time::Duration::from_millis(ms)
+    }
+}
+
+/// T4 (tests only): [`hot_rest`] in milliseconds, for every thread.
+#[cfg(test)]
+pub(crate) static HOT_REST_IN_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// T4's broken mode (tests only): a resting block is noted clean when a copy
+/// takes it, as if it were guarded.
+#[cfg(test)]
+pub(crate) static BREAK_REST_CLEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Blocks that went hot ([`hot_rest`]), since the start.
+pub(crate) static HOT_BLOCKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[cfg(test)]
 thread_local! {
     /// [`rest`], for what this thread asks.
@@ -1395,6 +1427,8 @@ struct Guards {
     aliased: Blocks,
     /// Blocks opened by a write fault, and when ([`rest`]).
     opened: std::collections::HashMap<usize, std::time::Instant, std::hash::BuildHasherDefault<PageHash>>,
+    /// Hot blocks ([`hot_rest`]) and when they went hot.
+    hot: std::collections::HashMap<usize, std::time::Instant, std::hash::BuildHasherDefault<PageHash>>,
 }
 
 impl Guards {
@@ -1404,20 +1438,35 @@ impl Guards {
 
     /// Whether `block` is left open for now: the title has just written it.
     fn rests(&self, block: usize, rest: std::time::Duration) -> bool {
-        !rest.is_zero() && self.opened.get(&block).is_some_and(|at| at.elapsed() < rest)
+        (!rest.is_zero() && self.opened.get(&block).is_some_and(|at| at.elapsed() < rest)) || {
+            let hot = hot_rest();
+            !hot.is_zero() && self.hot.get(&block).is_some_and(|at| at.elapsed() < hot)
+        }
     }
 
     /// A write fault opened `block`.
     fn opened(&mut self, block: usize) {
         const MANY: usize = 1 << 13;
         if self.opened.len() >= MANY {
-            self.opened.retain(|_, at| at.elapsed().as_millis() < 50);
+            let keep = (2 * hot_rest()).max(std::time::Duration::from_millis(50));
+            self.opened.retain(|_, at| at.elapsed() < keep);
             if self.opened.len() >= MANY {
                 self.opened.clear();
             }
         }
         put_count(block).store(0, std::sync::atomic::Ordering::Relaxed);
-        self.opened.insert(block, std::time::Instant::now());
+        let now = std::time::Instant::now();
+        let before = self.opened.insert(block, now);
+        // Written again soon after the last fault: hot, it rests for long.
+        let hot = hot_rest();
+        if !hot.is_zero() && before.is_some_and(|at| now.duration_since(at) < 2 * hot) {
+            if self.hot.len() >= MANY {
+                self.hot.retain(|_, at| at.elapsed() < hot);
+            }
+            if self.hot.insert(block, now).is_none() {
+                HOT_BLOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -1431,6 +1480,7 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     changing: Vec::new(),
     aliased: Blocks::new(),
     opened: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
+    hot: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
 });
 
 #[cfg(not(feature = "diagnostics"))]
@@ -1835,6 +1885,13 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         // Told as written by this, and read by the caller after.
         if BESIDE.take(block) {
             put_count(block).store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        // T4's broken mode: a resting block noted clean, as if guarded (the
+        // next asking misses what the title writes meanwhile).
+        #[cfg(test)]
+        if BREAK_REST_CLEAN.load(std::sync::atomic::Ordering::Relaxed) && !g.protected.contains(block) && g.rests(block, rest) {
+            g.clean.insert(block);
+            continue;
         }
         if g.protected.contains(block) {
             // Read-only by way of another view of its page, or not clean
