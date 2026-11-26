@@ -833,3 +833,218 @@ fn coherence_2b_indirect_arguments_a_dispatch_wrote_drive_the_next_and_the_cpu_s
     let (args, copy) = broken.expect("the same host");
     assert!(args != vec![1, 1, 1] || copy != want, "the broken mode (shader writes not declared) passed: the scenario cannot fail");
 }
+
+/// Scenario 4's variants: what changes title memory while a dispatch's
+/// landing is held, after the card ran it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Remap {
+    /// Other pages than the dispatch's are remapped: its bytes must still
+    /// land.
+    Other,
+    /// The dispatch wrote through view B of a section also shown at A; A is
+    /// remapped (VIctory #2414): the bytes must land through B.
+    Shared,
+    /// The dispatch wrote through view A of a section also shown at B; A is
+    /// remapped: the console's card wrote the pages, so B shows the bytes and
+    /// A the new pages.
+    AliasKept,
+    /// The title frees the memory and takes it again (VIctory #3077): the
+    /// new memory keeps what the title put there.
+    Freed,
+    /// The queue's page-mapping copy (`CopyPageMappingsBatchX`, Belobug
+    /// MAP_SETTLE's path) maps other pages there: they stay.
+    Queue,
+}
+
+/// A pagefile section of `BYTES` filled with `base + i` dwords.
+fn filled_section(bytes: usize, base: u32) -> usize {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, PAGE_READWRITE};
+    // SAFETY: a fresh section with one view of ours to fill it.
+    unsafe {
+        let s = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, bytes as u32, std::ptr::null());
+        let fill = MapViewOfFile(s, FILE_MAP_WRITE, 0, 0, bytes).Value as usize;
+        for i in 0..bytes / 4 {
+            (fill as *mut u32).add(i).write(base + i as u32);
+        }
+        // Told as the runtime tells the sections it makes for physical pages.
+        crate::inplace::title_memory_section(s as usize, bytes as u64, true);
+        s as usize
+    }
+}
+
+/// A view of `section` told to the layer as title memory.
+fn title_view(section: usize, bytes: usize) -> usize {
+    use windows_sys::Win32::System::Memory::{FILE_MAP_WRITE, MapViewOfFile};
+    // SAFETY: a view of a section of ours.
+    let at = unsafe { MapViewOfFile(section as *mut _, FILE_MAP_WRITE, 0, 0, bytes).Value as usize };
+    assert_ne!(at, 0);
+    crate::inplace::title_memory_view(at, bytes, section, 0);
+    at
+}
+
+/// The title replaces the view at `at` by one of `section`, telling the
+/// layer as the runtime does.
+fn remap_view(at: usize, bytes: usize, section: usize) {
+    use windows_sys::Win32::System::Memory::{FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFileEx, UnmapViewOfFile};
+    let _changing = crate::watch::title_memory_remapping();
+    crate::watch::title_memory_unmapping(at, bytes);
+    // SAFETY: our view; then the section at the same address.
+    unsafe {
+        UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: at as *mut _ });
+        let again = MapViewOfFileEx(section as *mut _, FILE_MAP_WRITE, 0, 0, bytes, at as *const _).Value as usize;
+        assert_eq!(again, at, "the address was taken meanwhile");
+    }
+    crate::watch::title_memory_remapped(at, bytes);
+    crate::inplace::title_memory_view(at, bytes, section, 0);
+}
+
+/// The queue path's mapper (tests): `from` is an address in [`QUEUE_POOL`]'s
+/// view, mapped at `to` as the runtime's `map_alias` does.
+static QUEUE_POOL: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+fn queue_mapper(to: u64, from: u64, len: u64) -> bool {
+    let (pool_at, pool_section) = *QUEUE_POOL.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(from as usize, pool_at, "the test maps the pool's first page");
+    remap_view(to as usize, len as usize, pool_section);
+    true
+}
+
+fn words(p: usize, n: usize) -> Vec<u32> {
+    bytes(p as *const u8, n * 4).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// Runs a variant: (what the dispatch's destination shows, what the other
+/// address the variant names shows), after the landing.
+fn scenario_remap(how: Remap) -> Option<(Vec<u32>, Vec<u32>)> {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+    const N: usize = 64;
+    const BYTES: usize = 1 << 16;
+    let (mut a, mut b) = (Rig::new()?, Rig::new()?);
+    let old = filled_section(BYTES, 0x2000);
+    let new = filled_section(BYTES, 0x9000);
+    // Where the dispatch writes, and the other address the variant changes or reads.
+    let (dst_at, other_at) = match how {
+        Remap::Other => (title_view(old, BYTES), title_view(filled_section(BYTES, 0x3000), BYTES)),
+        Remap::Shared | Remap::AliasKept => {
+            let (one, two) = (title_view(old, BYTES), title_view(old, BYTES));
+            if how == Remap::Shared { (two, one) } else { (one, two) }
+        }
+        Remap::Freed => {
+            // SAFETY: fresh memory of ours.
+            let at = unsafe { VirtualAlloc(std::ptr::null(), BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+            assert_ne!(at, 0);
+            crate::watch::title_memory_allocated(at, BYTES);
+            // SAFETY: as above.
+            unsafe {
+                for i in 0..BYTES / 4 {
+                    (at as *mut u32).add(i).write(0x2000 + i as u32);
+                }
+            }
+            (at, at)
+        }
+        Remap::Queue => {
+            let at = title_view(old, BYTES);
+            let pool = title_view(new, BYTES);
+            *QUEUE_POOL.lock().unwrap_or_else(|e| e.into_inner()) = (pool, new);
+            crate::resource::use_page_mapper(queue_mapper);
+            (at, at)
+        }
+    };
+    let src = crate::resource::test_buffer((N * 4) as u64);
+    let dst = crate::resource::test_buffer_at(dst_at as u64, BYTES as u64);
+    // SAFETY: ours.
+    unsafe {
+        for i in 0..N {
+            mapped(src).cast::<u32>().add(i).write(0x1000 + i as u32);
+        }
+    }
+    let reader = Reader::new();
+    reader.record(a.list, src, dst, N as u32);
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::host::HOLD_LANDING.store(true, Relaxed);
+    a.submit();
+    // The card runs it meanwhile; its landing waits.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    match how {
+        Remap::Other => remap_view(other_at, BYTES, new),
+        Remap::Shared | Remap::AliasKept => remap_view(if how == Remap::Shared { other_at } else { dst_at }, BYTES, new),
+        Remap::Freed => {
+            crate::watch::title_memory_freed(dst_at, 0);
+            // SAFETY: ours; then the same address taken again.
+            unsafe {
+                VirtualFree(dst_at as *mut _, 0, MEM_RELEASE);
+                let again = VirtualAlloc(dst_at as *const _, BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) as usize;
+                assert_eq!(again, dst_at, "the address was taken meanwhile");
+                for i in 0..BYTES / 4 {
+                    (dst_at as *mut u32).add(i).write(0x9000 + i as u32);
+                }
+            }
+            crate::watch::title_memory_allocated(dst_at, BYTES);
+        }
+        Remap::Queue => {
+            let (pool, _) = *QUEUE_POOL.lock().unwrap_or_else(|e| e.into_inner());
+            let range = PageRange { kind: 0, start: 0, count: 1 };
+            let batch = PageBatch { destination: dst_at as u64, count: 1, ranges: &range };
+            assert_eq!(copy_page_mappings(b.queue, 1, &batch, pool as u64, 1, 0), S_OK);
+        }
+    }
+    crate::host::HOLD_LANDING.store(false, Relaxed);
+    b.submit();
+    b.wait();
+    a.wait();
+    let got = (words(dst_at, N), words(other_at, N));
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [src, dst] {
+        release(o);
+    }
+    Some(got)
+}
+
+#[test]
+fn coherence_4_variants_remaps_beside_a_held_landing() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() || !crate::shadow::relay() {
+        eprintln!("scenario 4's variants need the relay: skipped");
+        return;
+    }
+    let card: Vec<u32> = (0..64u32).map(|i| 0x1000 + i).collect();
+    let new: Vec<u32> = (0..64u32).map(|i| 0x9000 + i).collect();
+    let mut failed = Vec::new();
+    let mut controls = Vec::new();
+    for (how, broken) in [Remap::Other, Remap::Shared, Remap::AliasKept, Remap::Freed, Remap::Queue]
+        .into_iter()
+        .flat_map(|how| [(how, false), (how, true)])
+    {
+        // Broken mode: everything lands at its title address (the old way).
+        crate::remapland::BREAK.store(broken, std::sync::atomic::Ordering::Relaxed);
+        let got = scenario_remap(how);
+        crate::remapland::BREAK.store(false, std::sync::atomic::Ordering::Relaxed);
+        let Some((dst, other)) = got else { return };
+        let (want_dst, want_other) = match how {
+            // The landing lands where nothing changed.
+            Remap::Other => (card.clone(), new.clone()),
+            // B (the dispatch's view) has the card's bytes; A the new pages.
+            Remap::Shared => (card.clone(), new.clone()),
+            // A (the dispatch's view) has the new pages; B the card's bytes.
+            Remap::AliasKept => (new.clone(), card.clone()),
+            Remap::Freed | Remap::Queue => (new.clone(), new.clone()),
+        };
+        let ok = dst == want_dst && other == want_other;
+        eprintln!(
+            "T4 4 {how:?}{}: {} (dst {:#x}.., other {:#x}..)",
+            if broken { " (broken mode)" } else { "" },
+            if ok { "ok" } else { "WRONG" },
+            dst[0],
+            other[0]
+        );
+        if !broken && !ok {
+            failed.push(how);
+        }
+        // The variants where the old way is wrong must fail in it.
+        if broken && ok && matches!(how, Remap::AliasKept | Remap::Freed | Remap::Queue) {
+            controls.push(how);
+        }
+    }
+    assert!(failed.is_empty(), "scenario 4 variants wrong: {failed:?}");
+    assert!(controls.is_empty(), "broken mode passed (the variant cannot fail): {controls:?}");
+}

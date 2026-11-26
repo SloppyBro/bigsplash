@@ -579,12 +579,23 @@ unsafe fn piece_at(
     beside: bool,
     copy: *const crate::shadow::Shadow,
 ) -> u64 {
-    // Title memory unmapped since the flight was prepared stays as it is
+    // Title memory unmapped since the flight was prepared: the card's bytes
+    // go into the old pages where they still are (through our view of their
+    // section; the title's views of them are told), else nowhere
     // (`crate::remapland`).
     let left = crate::remapland::parts_left(title, parts);
-    let parts = left.as_deref().unwrap_or(parts);
+    let mut put_elsewhere = 0;
+    for to in left.iter().flat_map(|l| &l.1) {
+        // SAFETY: the caller's `now` and `held` over the same offsets; `to.base`
+        // plus them is our view of the old pages.
+        put_elsewhere += unsafe { piece_at(to.base, now, held, &to.parts, take, notes, false, copy) };
+        for &(a, e) in &to.parts {
+            crate::watch::views_mapped(to.section, to.offset + a as u64, e - a);
+        }
+    }
+    let parts = left.as_ref().map_or(parts, |l| &l.0[..]);
     let Some(end) = parts.last().map(|p| p.1) else {
-        return 0;
+        return put_elsewhere;
     };
     // From here until the piece is put the runtime changes no mapping: our
     // view's address stays where the title sees `title`. Not waited for: if
@@ -609,7 +620,7 @@ unsafe fn piece_at(
         });
         let Some(first) = differing.iter().position(|&d| d) else {
             for_pages(title, parts, |_, _| count(stat::PAGES, 1));
-            return 0;
+            return put_elsewhere;
         };
         let last = differing.iter().rposition(|&d| d).unwrap_or(first);
         let (from, to) = (((base + first) * PAGE).max(title), ((base + last + 1) * PAGE).min(title + end));
@@ -679,7 +690,7 @@ unsafe fn piece_at(
     count(stat::MISSING, missing);
     crate::shadow::PUT[0].fetch_add(u64::from(dwords > 0), Ordering::Relaxed);
     crate::shadow::PUT[2].fetch_add(dwords * 4, Ordering::Relaxed);
-    dwords * 4
+    dwords * 4 + put_elsewhere
 }
 
 /// `parts` of a piece that begins at `title`, cut where 4 KiB pages of title
