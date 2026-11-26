@@ -192,7 +192,14 @@ pub(crate) fn lock_waits(frames: f64) -> String {
         let [n, ns] = [0, 1].map(|i| WAITS[what][i].swap(0, std::sync::atomic::Ordering::Relaxed));
         format!("{:.0} {:.2} ms", n as f64 / frames, ns as f64 / 1e6 / frames)
     };
-    format!("ranges held {}, journal read {}, journal noted in {}, guards {}", of(0), of(1), of(2), of(3))
+    format!(
+        "ranges held {}, journal read {}, journal noted in {}, guards {}; the guards by line that takes them, per frame: {}",
+        of(0),
+        of(1),
+        of(2),
+        of(3),
+        sites::line(frames)
+    )
 }
 
 /// The page ranges some thread is asking about: asking forgets what it
@@ -1206,7 +1213,8 @@ pub(crate) fn asks() -> [u64; 13] {
 }
 
 /// The guards' lock, the wait for it counted.
-fn guards_timed() -> std::sync::MutexGuard<'static, Guards> {
+#[track_caller]
+fn guards_timed() -> GuardsHeld {
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
     let g = guards();
@@ -1425,11 +1433,125 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     opened: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
 });
 
-fn guards() -> std::sync::MutexGuard<'static, Guards> {
+#[cfg(not(feature = "diagnostics"))]
+type GuardsHeld = std::sync::MutexGuard<'static, Guards>;
+#[cfg(feature = "diagnostics")]
+type GuardsHeld = sites::Held;
+
+#[cfg(not(feature = "diagnostics"))]
+fn guards() -> GuardsHeld {
     if let Ok(g) = GUARDS.try_lock() {
         return g;
     }
-    waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner()))
+    GUARDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The guards' lock; diagnostics builds count, per line that takes it, the
+/// waits for it and how long it is held ([`sites`]).
+#[cfg(feature = "diagnostics")]
+#[track_caller]
+fn guards() -> GuardsHeld {
+    let site = std::panic::Location::caller().line();
+    if let Ok(g) = GUARDS.try_lock() {
+        return sites::Held::new(g, site, 0);
+    }
+    let began = std::time::Instant::now();
+    let g = waited(3, || GUARDS.lock().unwrap_or_else(|e| e.into_inner()));
+    sites::Held::new(g, site, began.elapsed().as_nanos() as u64)
+}
+
+/// Diagnostics: the guards' lock by the line of `watch.rs` that takes it
+/// (the frame-rate line's "guards" waits, 33-50 ms a frame of all threads on
+/// cgbase Series S, runs cg1/cg2: who holds it, who waits).
+#[cfg(feature = "diagnostics")]
+mod sites {
+    use super::Guards;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    const SLOTS: usize = 64;
+    /// Per slot: the line (0: free), takings, nanoseconds held, waits,
+    /// nanoseconds waited.
+    static SITES: [[AtomicU64; 5]; SLOTS] = [const { [const { AtomicU64::new(0) }; 5] }; SLOTS];
+
+    fn slot(line: u32) -> Option<&'static [AtomicU64; 5]> {
+        let line = u64::from(line);
+        let start = (line as usize * 7) % SLOTS;
+        for i in 0..SLOTS {
+            let s = &SITES[(start + i) % SLOTS];
+            match s[0].compare_exchange(0, line, Relaxed, Relaxed) {
+                Ok(_) => return Some(s),
+                Err(there) if there == line => return Some(s),
+                Err(_) => {}
+            }
+        }
+        None
+    }
+
+    pub(super) struct Held {
+        guard: std::sync::MutexGuard<'static, Guards>,
+        line: u32,
+        since: std::time::Instant,
+    }
+
+    impl Held {
+        pub(super) fn new(guard: std::sync::MutexGuard<'static, Guards>, line: u32, waited: u64) -> Held {
+            if waited > 0
+                && let Some(s) = slot(line)
+            {
+                s[3].fetch_add(1, Relaxed);
+                s[4].fetch_add(waited, Relaxed);
+            }
+            Held { guard, line, since: std::time::Instant::now() }
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if let Some(s) = slot(self.line) {
+                s[1].fetch_add(1, Relaxed);
+                s[2].fetch_add(self.since.elapsed().as_nanos() as u64, Relaxed);
+            }
+        }
+    }
+
+    impl std::ops::Deref for Held {
+        type Target = Guards;
+        fn deref(&self) -> &Guards {
+            &self.guard
+        }
+    }
+
+    impl std::ops::DerefMut for Held {
+        fn deref_mut(&mut self) -> &mut Guards {
+            &mut self.guard
+        }
+    }
+
+    /// The busiest lines since the last call, per frame: "line: takings,
+    /// ms held, waits, ms waited".
+    pub(super) fn line(frames: f64) -> String {
+        let mut all: Vec<[u64; 5]> = SITES
+            .iter()
+            .filter(|s| s[0].load(Relaxed) != 0)
+            .map(|s| [s[0].load(Relaxed), s[1].swap(0, Relaxed), s[2].swap(0, Relaxed), s[3].swap(0, Relaxed), s[4].swap(0, Relaxed)])
+            .collect();
+        all.sort_by_key(|s| std::cmp::Reverse(s[2] + s[4]));
+        all.iter()
+            .take(8)
+            .filter(|s| s[1] + s[3] > 0)
+            .map(|s| {
+                format!(
+                    "watch.rs:{} {:.0}x held {:.2} ms, {:.0} waits {:.2} ms",
+                    s[0],
+                    s[1] as f64 / frames,
+                    s[2] as f64 / 1e6 / frames,
+                    s[3] as f64 / frames,
+                    s[4] as f64 / 1e6 / frames
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
 }
 
 /// The 4 KiB pages of title memory that what shaders wrote was put into,
@@ -2538,7 +2660,8 @@ fn allocation_end(at: usize, inside: usize) -> usize {
 
 /// Tells what keeps track of what title memory shows; the guards, with no
 /// block of the range known unmapped.
-fn title_memory_changed(at: usize, len: usize) -> std::sync::MutexGuard<'static, Guards> {
+#[track_caller]
+fn title_memory_changed(at: usize, len: usize) -> GuardsHeld {
     // A placed texture there arrives, goes or changes with no descriptor
     // written.
     crate::descriptor::host::remapped(at, len);
