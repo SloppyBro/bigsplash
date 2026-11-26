@@ -323,6 +323,7 @@ static MAPPED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::A
 
 /// New memory (made with [`not_resident`]) is resident when this returns.
 pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> windows::core::Result<()> {
+    residency_priority(device, object);
     if !wait_resident() {
         return Ok(());
     }
@@ -345,6 +346,63 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
         );
     }
     made
+}
+
+/// `VICTORY_RESIDENCY_PRIORITY=1` (off by default): what the card's memory
+/// keeps first when the process is over its budget (cg3: 16.1 GB in use of a
+/// 14.9 GB budget, 11.5 GB of the PC's memory used by the card; Windows then
+/// moves allocations to the PC's memory by its own order and the card reads
+/// them over the bus). Render targets, depth and unordered-access resources
+/// and buffers (the card's copies of title buffers) get HIGH; blocks that
+/// hold only textures the title fills (`pool.rs`, ALLOW_ONLY_NON_RT_DS)
+/// get LOW, so they leave the card's memory first. Counted per kind.
+fn residency_priority(device: &ID3D12Device, object: &impl Interface) {
+    use std::sync::atomic::AtomicU64;
+    static ON: OnceLock<bool> = OnceLock::new();
+    static SET: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_RESIDENCY_PRIORITY").is_some_and(|v| v == "1")) {
+        return;
+    }
+    let hot = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0 | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0 | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0;
+    let priority = if let Ok(r) = object.cast::<ID3D12Resource>() {
+        // SAFETY: a live resource.
+        let d = unsafe { r.GetDesc() };
+        if d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER || d.Flags.0 & hot != 0 {
+            D3D12_RESIDENCY_PRIORITY_HIGH
+        } else {
+            D3D12_RESIDENCY_PRIORITY_NORMAL
+        }
+    } else if let Ok(h) = object.cast::<ID3D12Heap>() {
+        // SAFETY: a live heap.
+        let d = unsafe { h.GetDesc() };
+        if d.Flags.0 & D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES.0 == D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES.0 {
+            D3D12_RESIDENCY_PRIORITY_LOW
+        } else {
+            D3D12_RESIDENCY_PRIORITY_NORMAL
+        }
+    } else {
+        return;
+    };
+    let (Ok(d1), Ok(page)) = (device.cast::<ID3D12Device1>(), object.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    // SAFETY: one live pageable object of this device and its priority.
+    if unsafe { d1.SetResidencyPriority(1, &Some(page), &priority) }.is_ok() {
+        let k = match priority {
+            D3D12_RESIDENCY_PRIORITY_HIGH => 0,
+            D3D12_RESIDENCY_PRIORITY_LOW => 2,
+            _ => 1,
+        };
+        let n = SET[k].fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() && n >= 256 {
+            tracing::info!(
+                high = SET[0].load(Ordering::Relaxed),
+                normal = SET[1].load(Ordering::Relaxed),
+                low = SET[2].load(Ordering::Relaxed),
+                "residency priorities set (VICTORY_RESIDENCY_PRIORITY)"
+            );
+        }
+    }
 }
 
 /// Times, microseconds and the longest of [`resident`].
