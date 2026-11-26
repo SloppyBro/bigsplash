@@ -1479,9 +1479,10 @@ fn after_now(seq: u64, copy: u64, bytes: &[u8]) {
             }
             piece_hashes = all;
         }
-        let ev = if copy & (1 << 62) != 0 {
+        // (The ids from u64::MAX - 8 up are copies of ours, the indirect arguments among them.)
+        let ev = if copy < u64::MAX - 8 && copy & (1 << 62) != 0 {
             Event::Texture { dispatch: seq, texture: copy & !TEXTURE_BEFORE, before: copy & TEXTURE_BEFORE != 0, piece_hashes }
-        } else if copy & BUFFER_BEFORE != 0 {
+        } else if copy < u64::MAX - 8 && copy & BUFFER_BEFORE != 0 {
             Event::Before { dispatch: seq, copy: copy & !BUFFER_BEFORE, piece_hashes }
         } else {
             Event::After { dispatch: seq, copy, piece_hashes }

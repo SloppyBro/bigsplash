@@ -136,13 +136,14 @@ impl Event {
     /// its before-state). Read as the kinds they are, so every reader sees real copy ids.
     pub fn normalized(self) -> Event {
         match self {
-            Event::After { dispatch, copy, piece_hashes } if copy & (1 << 62) != 0 => Event::Texture {
+            // (Ids from u64::MAX - 8 up are the capture's own copies: indirect arguments, ...)
+            Event::After { dispatch, copy, piece_hashes } if copy < u64::MAX - 8 && copy & (1 << 62) != 0 => Event::Texture {
                 dispatch,
                 texture: copy & !(1 << 61),
                 before: copy & (1 << 61) != 0,
                 piece_hashes,
             },
-            Event::After { dispatch, copy, piece_hashes } if copy & (1 << 60) != 0 => {
+            Event::After { dispatch, copy, piece_hashes } if copy < u64::MAX - 8 && copy & (1 << 60) != 0 => {
                 Event::Before { dispatch, copy: copy & !(1 << 60), piece_hashes }
             }
             e => e,

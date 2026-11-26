@@ -3126,6 +3126,24 @@ impl State {
                 slots_read.push((u.slot, u.table_offset_dwords, format!("{:?} {view:?}", u.kind), range));
             }
         }
+        // Textures picked by an index the constants hold (indexed tables): the entry the
+        // dispatch reads (lab: cgcap1 185/269 read textures with no textures.jsonl row).
+        for i in &t.host.root_indexed_views {
+            let Some(&Root::Table(table)) = self.roots_ref(true).get(usize::from(i.table_slot)) else {
+                continue;
+            };
+            let constant = self.user_value(true, i.constant_slot, RootType::Constants, i.constant_dword);
+            let index = i.byte_offset.wrapping_add(constant << i.shift) / 32;
+            let at = table + u64::from(index) * 32;
+            let view = crate::descriptor::view(at);
+            if let Some((r, uav)) = view.as_ref().and_then(crate::capsule_cap::texture_of) {
+                let id = crate::capsule_cap::texture_id(i.table_slot, index * 8);
+                if !textures.iter().any(|t: &(u64, _, bool)| t.0 == id) {
+                    textures.push((id, r, uav));
+                    slots_read.push((i.table_slot, index * 8, format!("indexed {view:?}"), None));
+                }
+            }
+        }
         crate::capsule_cap::heap_slots(&slots_read);
         // The descriptor tables themselves (title memory the console program
         // s_loads its descriptors from): every entry it reads, the indexed
@@ -4501,7 +4519,11 @@ impl State {
         // VICTORY_CAPSULE: the arguments as the card will read them (after any
         // earlier GPU writes in this list), into the capture as after-event
         // copy u64::MAX - 3 of this dispatch.
+        // (Not with batched clamps, the default: the scratch is filled when the batch closes,
+        // later in the list, so this read the arguments as zeros (lab, cgcap1 dispatch 18).
+        // The capsule keeps the title's arguments at record time in the dispatch event.)
         if let Some((seq, _, _)) = &indirect_afters
+            && batches() == 0
             && let Some(host) = crate::host::host()
             && let Some(rb) = host.read_back_buffer(12)
         {
