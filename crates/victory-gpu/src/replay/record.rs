@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
 use windows::Win32::Foundation::RECT;
@@ -1076,6 +1076,7 @@ fn list_table(t: &mut [usize; hook::SLOTS]) {
         ID3D12GraphicsCommandList_Vtbl.SetPipelineState = set_pipeline
     );
     set!(t, ID3D12GraphicsCommandList_Vtbl.ResourceBarrier = barrier);
+    set!(t, ID3D12GraphicsCommandList7_Vtbl.Barrier = enhanced_barrier);
     set!(
         t,
         ID3D12GraphicsCommandList_Vtbl.SetDescriptorHeaps = set_heaps
@@ -1208,7 +1209,6 @@ fn list_rest(t: &mut [usize; hook::SLOTS]) -> &'static [(usize, &'static str)] {
         ID3D12GraphicsCommandList4_Vtbl.DispatchRays,
         ID3D12GraphicsCommandList5_Vtbl.RSSetShadingRate,
         ID3D12GraphicsCommandList5_Vtbl.RSSetShadingRateImage,
-        ID3D12GraphicsCommandList7_Vtbl.Barrier,
         ID3D12GraphicsCommandList8_Vtbl.OMSetFrontAndBackStencilRef,
         ID3D12GraphicsCommandList9_Vtbl.RSSetDepthBias,
         ID3D12GraphicsCommandList9_Vtbl.IASetIndexBufferStripCutValue,
@@ -1239,7 +1239,40 @@ pub(super) fn not_recorded_calls() -> Vec<(String, u64)> {
             all.push((what, hook::count(class, slot)));
         }
     }
+    all.push((
+        "command list method Barrier with other than global barrier groups is not recorded, and was called".to_owned(),
+        ENHANCED_OTHER.load(Ordering::Relaxed),
+    ));
     all
+}
+
+/// `Barrier` calls with buffer or texture groups (not recorded; global groups are).
+static ENHANCED_OTHER: AtomicU64 = AtomicU64::new(0);
+
+/// `ID3D12GraphicsCommandList7::Barrier`. A call of global groups only (the host layer's
+/// `wait_for_all`: SYNC_ALL, everything before done and seen before what follows) is recorded
+/// as the legacy pair that layer falls back to without enhanced barriers, an unordered-access
+/// barrier and an aliasing barrier of no resource, which the replay emits as such. Calls with
+/// buffer or texture groups are counted as not recorded.
+unsafe extern "system" fn enhanced_barrier(this: Ptr, n: u32, groups: *const D3D12_BARRIER_GROUP) {
+    // SAFETY: as above; the groups are the caller's.
+    unsafe {
+        own!(this, ID3D12GraphicsCommandList7_Vtbl.Barrier)(this, n, groups);
+        let all = if groups.is_null() { &[][..] } else { std::slice::from_raw_parts(groups, n as usize) };
+        if all.iter().any(|g| g.Type != D3D12_BARRIER_TYPE_GLOBAL) {
+            ENHANCED_OTHER.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if all.is_empty() {
+            return;
+        }
+        note_change(this, |_| Cmd::Barriers {
+            all: vec![
+                Barrier::Alias { flags: 0, before: NONE, after: NONE },
+                Barrier::Uav { flags: 0, res: NONE },
+            ],
+        });
+    }
 }
 
 /// The recorder, for a call that is the host layer's and not our own, which
