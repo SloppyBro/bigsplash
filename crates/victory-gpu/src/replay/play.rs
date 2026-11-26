@@ -551,7 +551,9 @@ pub struct Player {
 }
 
 /// What a command of a list is timed as.
-type Stamp = (usize, &'static str, u32);
+/// The query, the command's kind, what it runs ([`NONE`], a pipeline, or
+/// [`COPY_TO`] and a texture) and its place in its list.
+type Stamp = (usize, &'static str, u32, u32);
 
 /// With a stamp of a copy to a texture: this bit and the texture's number
 /// stand for the pipeline's.
@@ -2453,7 +2455,7 @@ impl Player {
         let mut bound = NONE;
         // What the compute side has bound.
         let mut compute: Vec<Cmd> = Vec::new();
-        for c in cmds {
+        for (n, c) in cmds.iter().enumerate() {
             if let Cmd::Pipeline { pso } = c {
                 bound = *pso;
             }
@@ -2535,7 +2537,7 @@ impl Player {
                     } => COPY_TO | dst,
                     _ => NONE,
                 };
-                stamps.push((**next as usize, category, runs));
+                stamps.push((**next as usize, category, runs, n as u32));
                 **next += 1;
             }
         }
@@ -3138,6 +3140,32 @@ impl Player {
         Ok(report)
     }
 
+    /// `VICTORY_REPLAY_STAMPS=<file>` with `--timing detailed`: one line per
+    /// timed command of the last loop, `list command kind pipeline ms name`
+    /// (tab-separated; list = its place in the frame as `--listing` counts
+    /// it, when no experiment changes the lists). For the harness's shot
+    /// tools (harness/rec2shot.py).
+    fn write_stamps(&self, built: &Sends, stamps: &[u64], file: &std::path::Path) {
+        use std::fmt::Write as _;
+        let mut out = String::from("list\tcommand\tkind\tpipeline\tms\tname\n");
+        for (place, l) in built.steps.iter().flat_map(|(_, l)| l).enumerate() {
+            let mut before = stamps[l.first as usize];
+            for &(at, kind, pso, n) in &l.stamps {
+                let ms = stamps[at].saturating_sub(before) as f64 * 1e3 / self.frequency;
+                before = before.max(stamps[at]);
+                let (id, name) = match pso {
+                    NONE => (String::new(), String::new()),
+                    p if p & COPY_TO != 0 => (format!("copy>{}", p & !COPY_TO), String::new()),
+                    p => (p.to_string(), self.pipeline_name(p)),
+                };
+                let _ = writeln!(out, "{place}\t{n}\t{kind}\t{id}\t{ms:.4}\t{name}");
+            }
+        }
+        if let Err(e) = std::fs::write(file, out) {
+            tracing::warn!("VICTORY_REPLAY_STAMPS {}: {e}", file.display());
+        }
+    }
+
     /// The time by command: the median of the loops, without the first (which
     /// is slower) where there are others.
     fn detail(&self, built: &Sends, stamps: &[Vec<u64>], o: &Options, report: &mut Report) {
@@ -3149,7 +3177,7 @@ impl Player {
             let mut of_shader: HashMap<u32, (f64, u32)> = HashMap::new();
             for l in built.steps.iter().flat_map(|(_, l)| l) {
                 let mut before = stamps[l.first as usize];
-                for &(at, kind, pso) in &l.stamps {
+                for &(at, kind, pso, _) in &l.stamps {
                     let ms = stamps[at].saturating_sub(before) as f64 * 1e3 / self.frequency;
                     before = before.max(stamps[at]);
                     let k = of_kind.entry(kind).or_default();
@@ -3170,6 +3198,11 @@ impl Player {
                 all.0.push(ms);
                 all.1 = n;
             }
+        }
+        if let Some(file) = std::env::var_os("VICTORY_REPLAY_STAMPS").filter(|v| !v.is_empty())
+            && let Some(stamps) = loops.last()
+        {
+            self.write_stamps(built, stamps, std::path::Path::new(&file));
         }
         let kinds = kinds.into_iter().map(|(k, (ms, n))| (k, (median(&ms), n)));
         let shaders = shaders.into_iter().map(|(k, (ms, n))| (k, (median(&ms), n)));
