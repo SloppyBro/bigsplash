@@ -787,8 +787,13 @@ impl Player {
                 _ => gpu::to_props(p),
             }
         };
-        // Flags a replay has no use for: sharing, display, not zeroed.
-        const DROP: i32 = 0x1 | 0x8 | 0x20 | 0x1000;
+        // Flags a replay has no use for: sharing, display, not zeroed; and
+        // made not resident (0x800, D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT): the
+        // host layer makes such heaps resident when it needs them, which the
+        // replay never does, so the load's first copy into one faulted and
+        // hung the card (cardrep1: the 2nd copy of the first contents list,
+        // a page fault inside a resource; WARP ignores residency).
+        const DROP: i32 = 0x1 | 0x8 | 0x20 | 0x800 | 0x1000;
         let used_by_buffers_only: HashSet<u32> = {
             let mut textures = HashSet::new();
             for r in &self.frame.resources {
