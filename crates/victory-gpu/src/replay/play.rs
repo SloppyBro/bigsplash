@@ -1844,6 +1844,27 @@ impl Player {
         }
         let mut total = 0u64;
         let mut in_pc = 0u64;
+        // All copies in the PC's memory (textures too) when they would not fit
+        // beside the frame in the card's: the golden frames (10-10.5 GB) with
+        // 2.3-4 GB of copies went over a 15 GB budget, the system moved memory
+        // to the PC's, and their times were not the card's (laptop, T3). The
+        // copies are only read when a loop starts, outside the frame's
+        // timestamps. `VICTORY_REPLAY_MASTERS_PC=1` / `=0` forces it.
+        let all_pc = {
+            let size_of = |id: &u32| {
+                let o = &self.objects[id];
+                let mut desc = gpu::to_desc(&self.frame.resources[o.index].desc);
+                desc.Alignment = 0;
+                // SAFETY: a plain query.
+                unsafe { self.device.GetResourceAllocationInfo(0, &[desc]) }.SizeInBytes
+            };
+            let need: u64 = ids.iter().map(size_of).sum();
+            match std::env::var("VICTORY_REPLAY_MASTERS_PC").ok().as_deref() {
+                Some("1") => true,
+                Some("0") => false,
+                _ => self.room().is_some_and(|room| room < need + (1 << 30)),
+            }
+        };
         for id in ids {
             let o = &self.objects[&id];
             let r = &self.frame.resources[o.index];
@@ -1860,12 +1881,17 @@ impl Player {
             let buffer = r.desc.dimension == D3D12_RESOURCE_DIMENSION_BUFFER.0;
             // With all buffers in the card's memory there is no room for
             // their copies as well.
-            let pc = buffer
-                && (buffers == Buffers::Card || room.is_some_and(|room| room < size + (1 << 30)));
+            let pc = all_pc
+                || (buffer && (buffers == Buffers::Card || room.is_some_and(|room| room < size + (1 << 30))));
             let props = if pc {
                 D3D12_HEAP_PROPERTIES {
                     Type: D3D12_HEAP_TYPE_CUSTOM,
-                    CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE,
+                    // (Textures in the PC's memory cannot be mapped.)
+                    CPUPageProperty: if buffer {
+                        D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE
+                    } else {
+                        D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE
+                    },
                     MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
                     ..Default::default()
                 }
@@ -1877,7 +1903,7 @@ impl Player {
             };
             let mut made: Option<ID3D12Resource> = None;
             // SAFETY: plain creation.
-            let result = unsafe {
+            let mut result = unsafe {
                 self.device.CreateCommittedResource(
                     &props,
                     D3D12_HEAP_FLAG_NONE,
@@ -1887,6 +1913,28 @@ impl Player {
                     &mut made,
                 )
             };
+            // A texture the PC's memory does not take (render target or
+            // depth flags on a discrete card) stays in the card's.
+            let mut pc = pc;
+            if pc && !buffer && result.is_err() {
+                pc = false;
+                made = None;
+                let card = D3D12_HEAP_PROPERTIES {
+                    Type: D3D12_HEAP_TYPE_DEFAULT,
+                    ..Default::default()
+                };
+                // SAFETY: plain creation.
+                result = unsafe {
+                    self.device.CreateCommittedResource(
+                        &card,
+                        D3D12_HEAP_FLAG_NONE,
+                        &desc,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        None,
+                        &mut made,
+                    )
+                };
+            }
             match (result, made) {
                 (Ok(()), Some(m)) => {
                     total += size;
