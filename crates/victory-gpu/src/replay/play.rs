@@ -3590,6 +3590,24 @@ pub fn check_contents(folder: &Path) -> Result<Vec<String>> {
             missing += 1;
             continue;
         };
+        // The first batch, part by part: what the load's first contents list
+        // copies (cardrep1 lost the device at that list's second copy).
+        if batch == 0 && n < 80 {
+            let heaps: HashMap<u32, &wire::Heap> = frame.heaps.iter().map(|h| (h.id, h)).collect();
+            let place = match &r.place {
+                Place::Committed { props, flags } => format!("committed {:?} flags {flags:#x}", gpu::seen(props)),
+                Place::Placed { heap, offset } => match heaps.get(heap) {
+                    Some(h) => format!("placed in heap {heap} at {offset:#x} of {:#x} (flags {:#x})", h.size, h.flags),
+                    None => format!("placed in heap {heap} at {offset:#x} (heap not in the capture)"),
+                },
+                other => format!("{other:?}"),
+            };
+            out.push(format!(
+                "batch 0 part {n} at {here:#x} len {}: #{} '{}' dim {} {}x{}x{} m{} f{} layout {} flags {:#x} samples {:?} idle {} subresources {}+{}; {place}",
+                c.len, r.id, r.name, r.desc.dimension, r.desc.width, r.desc.height, r.desc.depth, r.desc.mips,
+                r.desc.format, r.desc.layout, r.desc.flags, r.desc.samples, r.idle, c.first, c.count
+            ));
+        }
         if r.desc.dimension == D3D12_RESOURCE_DIMENSION_BUFFER.0 {
             continue;
         }
