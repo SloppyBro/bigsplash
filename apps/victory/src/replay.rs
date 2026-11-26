@@ -159,6 +159,13 @@ pub(crate) struct Replay {
     /// With --flow: heap slots shown from each place named.
     #[arg(long, default_value_t = 40)]
     flow_slots: u32,
+    /// With --flow: only the slots the bound programs use, from a file of
+    /// `hash<TAB>user_data_dword<TAB>plus[<TAB>...]` lines (dataflow's
+    /// dataflow_table_slots.tsv; a header line is skipped). Slots up to
+    /// --flow-slots from each constant are looked at, so set that to the
+    /// file's largest `plus` + 1.
+    #[arg(long)]
+    flow_wanted: Option<PathBuf>,
     /// Run the frame once and save textures as pictures in this folder, with
     /// what values they hold (see --texture, --until).
     #[arg(long)]
@@ -258,7 +265,13 @@ pub(crate) fn run(r: Replay) -> Result<()> {
     }
     if let Some(text) = &r.flow {
         let lists = range(text).with_context(|| format!("--flow {text}"))?;
-        return play::look::flow(&r.folder, lists, r.flow_draws, r.flow_slots, &mut |line| println!("{line}"));
+        let wanted = match &r.flow_wanted {
+            Some(file) => Some(play::look::wanted_slots(file)?),
+            None => None,
+        };
+        return play::look::flow(&r.folder, lists, r.flow_draws, r.flow_slots, wanted.as_ref(), &mut |line| {
+            println!("{line}")
+        });
     }
     if let Some(into) = &r.retranslate {
         return retranslate(&r.folder, into, r.view_limit, r.raw_views);

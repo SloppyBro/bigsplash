@@ -72,11 +72,27 @@ fn slot_text(s: &Slot, called: &dyn Fn(u32) -> String) -> String {
 /// root arguments, and what lies in the heap where a root constant that is a
 /// place in it (32 bytes a slot) leads, `most` slots of each. Read from the
 /// capture alone; no device is made.
+/// Slots programs use, by the title's program hash: (user-data dword, plus).
+pub type Wanted = HashMap<String, std::collections::HashSet<(u32, u32)>>;
+
+/// Reads `hash<TAB>user_data_dword<TAB>plus[...]` lines (`--flow-wanted`).
+pub fn wanted_slots(file: &Path) -> Result<Wanted> {
+    let mut out = Wanted::new();
+    for l in std::fs::read_to_string(file)?.lines() {
+        let mut c = l.split('\t');
+        let (Some(hash), Some(k), Some(m)) = (c.next(), c.next(), c.next()) else { continue };
+        let (Ok(k), Ok(m)) = (k.trim().parse::<u32>(), m.trim().parse::<u32>()) else { continue };
+        out.entry(hash.trim().to_owned()).or_default().insert((k, m));
+    }
+    Ok(out)
+}
+
 pub fn flow(
     folder: &Path,
     lists: (u32, u32),
     draws: bool,
     most: u32,
+    wanted: Option<&Wanted>,
     line: &mut dyn FnMut(&str),
 ) -> Result<()> {
     let frame = Frame::read(&find(folder)?.join("frame.bin"))?;
@@ -177,6 +193,16 @@ pub fn flow(
                     | Cmd::ClearTarget { .. } => line(&format!("{here}:{n} {c:?}")),
                     c if c.runs_shaders() && (compute || draws) => {
                         let name = pipelines.get(&pso).map_or("", |p| p.name.as_str());
+                        // The programs' hashes in the pipeline's name, for --flow-wanted.
+                        let hashes: Vec<&str> = name
+                            .split(|c: char| !c.is_ascii_hexdigit())
+                            .filter(|w| w.len() == 16)
+                            .collect();
+                        let used = |k: usize, m: u32| {
+                            wanted.is_none_or(|w| {
+                                hashes.iter().any(|h| w.get(*h).is_some_and(|s| s.contains(&(k as u32, m))))
+                            })
+                        };
                         line(&format!("{here}:{n} {c:?} pso {pso} {name}"));
                         if !compute {
                             line(&format!("  targets {targets}"));
@@ -198,6 +224,9 @@ pub fn flow(
                                     continue;
                                 }
                                 for m in 0..most {
+                                    if !used(k, m) {
+                                        continue;
+                                    }
                                     let s = slot_at(heap, (v >> 5) + m);
                                     if s.kind != slot::EMPTY {
                                         let text = slot_text(&s, &called);
