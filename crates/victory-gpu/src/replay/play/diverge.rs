@@ -28,13 +28,13 @@ pub(super) struct Part {
 }
 
 /// One way to run commands `from..to` of a list.
-struct Unit<'a> {
-    submit: usize,
-    cmds: &'a [Cmd],
-    from: usize,
-    to: usize,
+pub(super) struct Unit<'a> {
+    pub(super) submit: usize,
+    pub(super) cmds: &'a [Cmd],
+    pub(super) from: usize,
+    pub(super) to: usize,
     /// With the copies of what the CPU wrote before the submission.
-    delta: bool,
+    pub(super) delta: bool,
 }
 
 /// What differed between runs: part and piece.
@@ -464,7 +464,7 @@ impl Player {
     }
 
     /// Runs the unit once; resources are as at its start.
-    fn go(&mut self, unit: &Unit, wait: bool) -> Result<()> {
+    pub(super) fn go(&mut self, unit: &Unit, wait: bool) -> Result<()> {
         let mut lists = Vec::new();
         if unit.delta
             && let Some(parts) = self.delta_parts.get(unit.submit).filter(|p| !p.is_empty())
@@ -990,7 +990,7 @@ impl Player {
     }
 
     /// `len` bytes of a buffer from `at`.
-    fn slice(&mut self, id: u32, at: u64, len: u64) -> Result<Vec<u8>> {
+    pub(super) fn slice(&mut self, id: u32, at: u64, len: u64) -> Result<Vec<u8>> {
         let Some(o) = self.objects.get(&id) else {
             return Ok(Vec::new());
         };

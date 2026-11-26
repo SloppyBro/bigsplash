@@ -199,15 +199,18 @@ fn starts_now() -> bool {
         When::Frame(f) => crate::frame::current() >= *f,
         When::Builder => crate::pipeline::builder_started(),
         When::File(path) => {
-            use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-            static SEEN: AtomicBool = AtomicBool::new(false);
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            // From the frame after the one the file was found in: a capture opened mid-frame
+            // missed that frame's earlier passes (cgcap1: the probe chain and FinalGather).
+            static SEEN: AtomicU64 = AtomicU64::new(u64::MAX);
             static LOOKED: AtomicU64 = AtomicU64::new(u64::MAX);
             let frame = crate::frame::current();
-            if !SEEN.load(Relaxed) && LOOKED.swap(frame, Relaxed) != frame && path.exists() {
-                SEEN.store(true, Relaxed);
-                tracing::info!(frame, path = %path.display(), "VICTORY_CAPSULE: trigger file found");
+            if SEEN.load(Relaxed) == u64::MAX && LOOKED.swap(frame, Relaxed) != frame && path.exists() {
+                SEEN.store(frame, Relaxed);
+                tracing::info!(frame, path = %path.display(), "VICTORY_CAPSULE: trigger file found, capturing from the next frame");
             }
-            SEEN.load(Relaxed)
+            let seen = SEEN.load(Relaxed);
+            seen != u64::MAX && frame > seen
         }
     }
 }
@@ -231,6 +234,16 @@ fn with<R>(f: impl FnOnce(&mut Capture) -> R) -> Option<R> {
         let frames = std::env::var("VICTORY_CAPSULE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
         let frame = crate::frame::current();
         tracing::info!(dir, frame, frames, "VICTORY_CAPSULE: capture starts");
+        // With the frame recorder on (the bridge): arm it now, by its trigger file, so the frame it
+        // records falls inside the capsule's frames (it records a few frames' lists first; give
+        // the capsule VICTORY_CAPSULE_FRAMES of 6 or more).
+        if let Some(folder) = std::env::var_os("VICTORY_RECORD")
+            && crate::replay::record::on()
+        {
+            let _ = std::fs::write(std::path::Path::new(&folder).join("go"), b"capsule
+");
+            tracing::info!(frame, "VICTORY_CAPSULE: frame recorder armed (go)");
+        }
         *guard = Some(Capture {
             writer: Arc::new(writer),
             first_frame: frame,
@@ -277,6 +290,15 @@ fn with<R>(f: impl FnOnce(&mut Capture) -> R) -> Option<R> {
         // The last frames' read-backs arrive when their lists have run (and are written on
         // the writer thread): closing waits for them, 30 s at most.
         if IN_FLIGHT.load(std::sync::atomic::Ordering::Relaxed) > 0 && since.elapsed() < std::time::Duration::from_secs(30) {
+            return None;
+        }
+        // The bridge: the frame recorder armed with the capsule writes its frame first (the run's
+        // watcher ends the game at the closed marker), 5 minutes at most.
+        if std::env::var_os("VICTORY_RECORD").is_some()
+            && crate::replay::record::on()
+            && crate::replay::record::finished().is_none()
+            && since.elapsed() < std::time::Duration::from_secs(300)
+        {
             return None;
         }
         let frame = at;
@@ -386,9 +408,17 @@ pub(crate) fn table_views(table: u64, entries: u64) {
             if !c.views.insert((index, generation)) {
                 continue;
             }
+            // (A texture view's resource: textures.jsonl lines carry the same "resource", and
+            // the texture events of a dispatch name its descriptors: lab's texture join.)
+            let mut resource = 0usize;
             let (kind, info) = match crate::descriptor::view(at) {
                 Some(v) => {
                     let i = crate::descriptor::host::view_info(&v);
+                    if i.kind == "texture"
+                        && let Some((r, _)) = texture_of(&v)
+                    {
+                        resource = r as usize;
+                    }
                     (i.kind, Some(i))
                 }
                 None => ("null", None),
@@ -400,7 +430,7 @@ pub(crate) fn table_views(table: u64, entries: u64) {
             }
             let frame = crate::frame::current();
             lines.push_str(&format!(
-                r#"{{"frame":{frame},"table":{table},"entry":{k},"index":{index},"generation":{generation},"kind":"{kind}","buffer_va":{va},"bytes":{bytes},"stride":{stride},"elements":{elements},"dxgi_format":{format},"raw":{raw}}}"#
+                r#"{{"frame":{frame},"table":{table},"entry":{k},"index":{index},"generation":{generation},"kind":"{kind}","buffer_va":{va},"bytes":{bytes},"stride":{stride},"elements":{elements},"dxgi_format":{format},"raw":{raw},"resource":{resource}}}"#
             ));
             lines.push('\n');
         }
@@ -1139,6 +1169,7 @@ pub(crate) fn record_befores(list: &crate::host::HostList, afters: &Afters) {
     let Some((seq, copies, textures)) = afters else {
         return;
     };
+    tag(list, *seq);
     if !ranges.is_empty() {
         let seq = *seq;
         list.defer(move || ranges_at_submit(seq, &ranges));
@@ -1360,6 +1391,44 @@ fn after_wanted(name: &str) -> bool {
             .collect()
     });
     only.is_empty() || only.iter().any(|t| name.contains(t.as_str()))
+}
+
+/// With the frame recorder on (`VICTORY_RECORD`, diagnostics): the capsule seq of the dispatch
+/// about to be recorded, written into a small buffer of ours ("capsule tag") with
+/// `WriteBufferImmediate`. The recorder keeps it as a command of the list, so a replay of the
+/// recorded frame knows which `<list>:<command>` each capsule dispatch is (the bridge,
+/// TECH_PLAN 5.3: `victory replay <capture> --capsule <dir>`). The buffer is ours alone; the
+/// frame's own work does not read it.
+fn tag(list: &crate::host::HostList, seq: u64) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface;
+    if !crate::replay::record::on() {
+        return;
+    }
+    static TAG: OnceLock<Option<ID3D12Resource>> = OnceLock::new();
+    let Some(buffer) = TAG
+        .get_or_init(|| {
+            let b = crate::host::host()?.uav_buffer(4096)?;
+            crate::host::name(&b, || "capsule tag".to_owned());
+            Some(b)
+        })
+        .as_ref()
+    else {
+        return;
+    };
+    let Ok(list2) = list.list.cast::<ID3D12GraphicsCommandList2>() else {
+        return;
+    };
+    // SAFETY: a live buffer of ours; an open list; the buffer rests in the common state
+    // between lists (as `zero_card_budget`'s does).
+    unsafe {
+        let at = buffer.GetGPUVirtualAddress();
+        let word = [D3D12_WRITEBUFFERIMMEDIATE_PARAMETER { Dest: at, Value: seq as u32 }];
+        list.list.ResourceBarrier(&[crate::host::transition(buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST)]);
+        list2.WriteBufferImmediate(1, word.as_ptr(), None);
+        list.list.ResourceBarrier(&[crate::host::transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON)]);
+    }
+    list.keep(buffer);
 }
 
 /// After-event ids of a copy's state on the card just BEFORE the dispatch: the copy id | bit 60.

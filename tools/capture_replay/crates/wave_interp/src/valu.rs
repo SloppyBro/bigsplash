@@ -497,6 +497,14 @@ fn eval(cx: &Ectx, a: u64, b: u64, c: u64, lane: usize) -> Result<(u64, bool)> {
     if let Some(rest) = base.strip_prefix("cmpx_").or_else(|| base.strip_prefix("cmp_")) {
         return Ok((0, compare(cx, rest, a, b)?));
     }
+    if n == "v_cvt_pk_u8_f32" {
+        // RDNA2 ISA: D = (S2 & ~(0xff << 8 * S1[1:0])) | (u8(S0) << 8 * S1[1:0]); the float goes
+        // to an integer by the round mode (nearest even), clamped to [0, 255], NaN to 0.
+        let x = fl::to_f64(fl::input(a, S, cx.m(S)), S);
+        let q = if x.is_nan() { 0.0 } else { x.round_ties_even().clamp(0.0, 255.0) };
+        let sh = 8 * (b & 3);
+        return Ok(((c & !(0xFFu64 << sh) | ((q as u64) << sh)) & 0xFFFF_FFFF, false));
+    }
     if base.starts_with("cvt_") || n == "v_pack_b32_f16" {
         return Ok((convert(cx, a, b)?, false));
     }

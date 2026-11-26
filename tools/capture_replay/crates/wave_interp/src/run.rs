@@ -246,7 +246,19 @@ pub fn run_capsule(dir: &Path, o: &RunOptions) -> Result<(Vec<DispatchResult>, W
     let mut ran: BTreeMap<u64, usize> = BTreeMap::new();
     let mut idx = WritesIdx::default();
     let mut stop = false;
+    // The card's copies just before each dispatch (`before` events, written after the dispatch
+    // event once their read-back lands): applied when the dispatch runs, so the interpreter
+    // starts from what the card had (as the card replay does).
+    let mut befores: BTreeMap<u64, Vec<(u64, &Vec<String>)>> = BTreeMap::new();
     for r in &evs {
+        if let Event::Before { dispatch, copy, piece_hashes } = &r.ev {
+            befores.entry(*dispatch).or_default().push((*copy, piece_hashes));
+        }
+    }
+    for r in &evs {
+        if matches!(r.ev, Event::Before { .. }) {
+            continue;
+        }
         if let Event::After { dispatch, copy, piece_hashes } = &r.ev {
             let res = ran.get(dispatch).copied();
             for (i, h) in piece_hashes.iter().enumerate() {
@@ -279,6 +291,17 @@ pub fn run_capsule(dir: &Path, o: &RunOptions) -> Result<(Vec<DispatchResult>, W
         if let Event::Dispatch { pipeline, groups, indirect, user_data, tables, .. } = &r.ev
             && selected(o, r.seq)
         {
+            if !o.chain
+                && let Some(list) = befores.get(&r.seq)
+            {
+                for (copy, hashes) in list {
+                    for (i, h) in hashes.iter().enumerate() {
+                        if (h == capsule::ZERO || s.store.contains(h)) && s.copy(*copy).is_ok() {
+                            let _ = s.set_copy_piece(*copy, i, h);
+                        }
+                    }
+                }
+            }
             let before = snapshot(&s)?;
             let tp = o.trace.as_ref().map(|t| trace_path(t, r.seq, many));
             let mut acc = match &o.watch {

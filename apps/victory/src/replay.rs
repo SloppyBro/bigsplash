@@ -130,6 +130,10 @@ pub(crate) struct Replay {
     /// Name resources the frame changes that the replay does not put back.
     #[arg(long)]
     check_written: bool,
+    /// The recorder-to-capsule bridge: a capsule recorded in the same run (VICTORY_CAPSULE beside
+    /// VICTORY_RECORD) gets before/after events of its tagged dispatches from this replay.
+    #[arg(long, value_name = "CAPSULE")]
+    capsule: Option<std::path::PathBuf>,
     /// Run the frame twice and say which words the copies of the CPU's sides
     /// of card buffers bring that the card holds another value of, and what
     /// shaders wrote that was not declared as written.
@@ -400,6 +404,10 @@ pub(crate) fn run(r: Replay) -> Result<()> {
     if r.check_written {
         let mut player = play::Player::load(&r.folder, &options)?;
         return player.check_written(&mut |line| println!("{line}"));
+    }
+    if let Some(dir) = &r.capsule {
+        let mut player = play::Player::load(&r.folder, &options)?;
+        return player.capsule_bridge(&options, dir, &mut |line| println!("{line}"));
     }
     if r.upcopies {
         let mut player = play::Player::load(&r.folder, &options)?;
