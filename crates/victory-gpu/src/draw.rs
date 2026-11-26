@@ -3183,7 +3183,18 @@ impl State {
             }
         }
         held.extend(crate::capsule_cap::indirect_at().and_then(|a| crate::shadow::find(a, 12)));
-        held.extend(slots_read.iter().filter_map(|(_, _, _, r)| r.and_then(|(a, n)| crate::shadow::find(a, n.max(1)))));
+        for &(a, n) in slots_read.iter().filter_map(|(_, _, _, r)| r.as_ref()) {
+            match crate::shadow::find(a, n.max(1)) {
+                Some(s) => held.push(s),
+                // No one copy holds the whole view (lab, cgcap1 a1bf269d: a buffer read past
+                // its copy's end faulted in the interpreter): the copy at its start, and the
+                // view's title bytes (4 MiB at most).
+                None => {
+                    held.extend(crate::shadow::find(a, 1));
+                    crate::capsule_cap::title_range(a, n.min(4 << 20));
+                }
+            }
+        }
         // A by-address program may write any copy its list declared written.
         if t.host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY) {
             for s in crate::capsule_cap::list_declared_copies(std::ptr::from_ref(list) as usize) {
