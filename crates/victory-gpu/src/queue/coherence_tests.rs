@@ -1216,3 +1216,33 @@ fn coherence_4t_a_texture_read_back_keeps_off_pages_remapped_since() {
     let early = scenario_texture(true, true).expect("the same host");
     assert_eq!(early[0], 9, "the read-back of a list submitted after the remap did not land on the new pages");
 }
+
+/// Scenario 4p: the dispatch writes only row 0 of the 256x256 texture; once
+/// the read-back has landed every other texel holds what title memory held
+/// (the console's card wrote 64 texels and left the rest). Fails unless the
+/// host copy is seeded from title memory (`VICTORY_TEXTURE_BACK_SEED`):
+/// without it the read-back brings back zeros there.
+#[test]
+fn coherence_4p_a_partial_texture_write_keeps_the_other_texels() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() || !crate::shadow::relay() {
+        eprintln!("scenario 4p needs the relay: skipped");
+        return;
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    let run = |seed: bool| {
+        crate::texback::SEED.store(seed, Relaxed);
+        let got = scenario_texture(false, false);
+        crate::texback::SEED.store(false, Relaxed);
+        got
+    };
+    let Some(seeded) = run(true) else { return };
+    let fill: Vec<u32> = (0..seeded.len() as u32).map(|i| 0x2000 + i).collect();
+    let differ = |got: &[u32]| got.iter().zip(&fill).filter(|(a, b)| a != b).count();
+    let written = seeded.iter().zip(&fill).filter(|(a, b)| a != b).filter(|(a, _)| **a == 9).count();
+    eprintln!("T4 4p: seeded, {} dwords differ from title memory, {written} of them the texels written", differ(&seeded));
+    assert_eq!((differ(&seeded), written), (64, 64), "the read-back changed more than the 64 texels written");
+    let unseeded = run(false).expect("the same host");
+    eprintln!("T4 4p: not seeded, {} dwords differ", differ(&unseeded));
+    assert!(differ(&unseeded) > 64, "the broken mode (no seed) passed: the scenario cannot fail");
+}

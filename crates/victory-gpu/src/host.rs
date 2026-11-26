@@ -6767,11 +6767,20 @@ impl HostList {
         if !crate::texback::wanted(resource) {
             return;
         }
-        let mut deferred = self.deferred();
-        if !deferred.back_wanted.iter().any(|target| target.owner() == resource as usize)
-            && let Some(target) = crate::texback::Target::new(resource)
         {
-            deferred.back_wanted.push(target);
+            let mut deferred = self.deferred();
+            if !deferred.back_wanted.iter().any(|target| target.owner() == resource as usize)
+                && let Some(target) = crate::texback::Target::new(resource)
+            {
+                deferred.back_wanted.push(target);
+            }
+        }
+        // Before the first write: the host copy holds what title memory
+        // holds (`VICTORY_TEXTURE_BACK_SEED`).
+        if crate::texback::seed(resource)
+            && let Some(copy) = crate::resource::host_copy(resource)
+        {
+            crate::texture::upload(self, resource, &copy.texture);
         }
     }
 
