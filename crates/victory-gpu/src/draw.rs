@@ -5087,3 +5087,78 @@ mod record_hash_tests {
         assert!(zeros.iter().all(|h| seen.insert(*h)));
     }
 }
+
+/// VIctory PR #3128's test, ported: a list keeps the render and depth
+/// targets it bound until it is reset, drawn with or not, whatever the title
+/// releases before submission. cgbase already does (its list holds them
+/// without the PR's `keep`): a regression guard.
+#[cfg(all(test, windows))]
+mod keep_targets_tests {
+    use super::State;
+    use crate::object::{S_OK, This};
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+
+    #[test]
+    fn render_and_depth_targets_stay_alive_until_list_reset() {
+        type Release = extern "system" fn(This) -> u32;
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(host) = crate::host::host() else {
+            return; // no host GPU here
+        };
+        let null = std::ptr::null();
+        let heap_iid = crate::object::guid(0x8efb471d, 0x616c, 0x4f49, [0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51]);
+        let res_iid = crate::object::guid(0x696442be, 0xa72e, 0x4059, [0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad]);
+        let make_cpu_heap = |kind: u32| -> This {
+            let desc: [u32; 8] = [kind, 4, 0, 0, 0, 0, 0, 0];
+            let mut heap = null;
+            assert_eq!(crate::descriptor::create_heap(null, desc.as_ptr().cast(), &heap_iid, &mut heap), S_OK);
+            heap
+        };
+        let make_target = |format: u32, flags: u32| -> This {
+            let heap_props: [u32; 5] = [1, 0, 0, 0, 0];
+            let desc: [u32; 14] = [3, 0, 0, 0, 16, 0, 16, 1 | (1 << 16), format, 1, 0, 0, flags, 0];
+            let mut out = null;
+            assert_eq!(
+                crate::resource::create_committed(null, heap_props.as_ptr().cast(), 0, desc.as_ptr().cast(), 0, null.cast(), &res_iid, &mut out),
+                S_OK
+            );
+            out
+        };
+        let release = |o: This| crate::object::slot::<Release>(o, 0x10)(o);
+        let com_refs = |r: &ID3D12Resource| -> u32 {
+            // SAFETY: a live COM object; one reference added and released.
+            unsafe {
+                let raw = r.as_raw();
+                let unknown = &*(raw as *const *const windows::core::IUnknown_Vtbl);
+                ((**unknown).AddRef)(raw);
+                ((**unknown).Release)(raw)
+            }
+        };
+        let rtv_heap = make_cpu_heap(2);
+        let dsv_heap = make_cpu_heap(3);
+        let rtv = crate::descriptor::heap(rtv_heap).start;
+        let dsv = crate::descriptor::heap(dsv_heap).start;
+        let list = host.new_list().unwrap();
+        let mut state = State::default();
+        let rt = make_target(28, 1);
+        let ds = make_target(40, 2);
+        crate::descriptor::create_rtv(null, rt, std::ptr::null(), rtv);
+        crate::descriptor::create_dsv(null, ds, std::ptr::null(), dsv);
+        state.set_targets(&list, &[rtv], dsv);
+        let probe_rt = crate::resource::host_resource(rt).expect("host RT").clone();
+        let probe_ds = crate::resource::host_resource(ds).expect("host DS").clone();
+        assert_eq!(release(rt), 0);
+        assert_eq!(release(ds), 0);
+        assert!(com_refs(&probe_rt) > 1, "the list must keep the bound render target alive until reset");
+        assert!(com_refs(&probe_ds) > 1, "the list must keep the bound depth target alive until reset");
+        list.close();
+        host.execute(&[&list]);
+        list.reset();
+        assert_eq!(com_refs(&probe_rt), 1, "the list's reset must release the render target");
+        assert_eq!(com_refs(&probe_ds), 1, "the list's reset must release the depth target");
+        drop((probe_rt, probe_ds));
+        assert_eq!(release(rtv_heap), 0);
+        assert_eq!(release(dsv_heap), 0);
+    }
+}
