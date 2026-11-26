@@ -262,24 +262,27 @@ pub(crate) fn index(paths: Vec<PathBuf>, out: Option<PathBuf>, jobs: Option<usiz
     let results: Vec<(usize, Result<Flow, String>)> = std::thread::scope(|s| {
         let handles: Vec<_> = (0..jobs)
             .map(|_| {
-                s.spawn(|| {
-                    let mut mine = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(f) = found.get(i) else { break };
-                        // A panic in the analysis is one program's failure, not the run's.
-                        let r = std::panic::catch_unwind(|| dataflow::analyze(&f.bytes))
-                            .map_err(|_| "analysis panicked".to_owned())
-                            .and_then(|r| r.map_err(|e| e.to_string()));
-                        mine.push((i, r));
-                    }
-                    mine
-                })
+                // Deep programs recurse far in structurisation and tracking: a big stack.
+                std::thread::Builder::new()
+                    .stack_size(256 << 20)
+                    .spawn_scoped(s, || {
+                        let mut mine = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(f) = found.get(i) else { break };
+                            // A panic in the analysis is one program's failure, not the run's.
+                            let r = std::panic::catch_unwind(|| dataflow::analyze(&f.bytes))
+                                .map_err(|_| "analysis panicked".to_owned())
+                                .and_then(|r| r.map_err(|e| e.to_string()));
+                            mine.push((i, r));
+                        }
+                        mine
+                    })
             })
             .collect();
         handles
             .into_iter()
-            .flat_map(|h| h.join().unwrap_or_default())
+            .flat_map(|h| h.ok().and_then(|h| h.join().ok()).unwrap_or_default())
             .collect()
     });
     let mut results = results;

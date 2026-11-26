@@ -576,7 +576,7 @@ impl<'a> Walker<'a> {
                     };
                 }
                 if name.starts_with("s_buffer_load_")
-                    && let Some(t) = self.descriptor_target(site)
+                    && let Some(t) = self.descriptor_target(site, depth)
                 {
                     let Fields::Smem {
                         offset, soffset, ..
@@ -611,7 +611,7 @@ impl<'a> Walker<'a> {
                 if name.starts_with("buffer_load") || name.starts_with("tbuffer_load") =>
             {
                 let t = self
-                    .descriptor_target(site)
+                    .descriptor_target(site, depth)
                     .map(|t| t.key())
                     .unwrap_or_else(|| "?".into());
                 let off = self.buffer_offset(inst, depth);
@@ -790,7 +790,7 @@ impl<'a> Walker<'a> {
     }
 
     /// The target of the resource descriptor an access at `site` reads.
-    fn descriptor_target(&self, site: (usize, usize)) -> Option<Target> {
+    fn descriptor_target(&self, site: (usize, usize), depth: u32) -> Option<Target> {
         let d = self
             .res
             .descriptors
@@ -799,7 +799,7 @@ impl<'a> Walker<'a> {
         let leaves = d.source.leaves();
         let mut targets: Vec<Target> = Vec::new();
         for leaf in leaves {
-            let t = self.source_target(leaf);
+            let t = self.source_target(leaf, depth);
             if !targets.contains(&t) {
                 targets.push(t);
             }
@@ -818,7 +818,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn source_target(&self, s: &Source) -> Target {
+    fn source_target(&self, s: &Source, depth: u32) -> Target {
         match s {
             Source::Loaded { load, first } | Source::Fetched { load, first } => {
                 let Some(a) = self.scalar.get(load) else {
@@ -827,7 +827,7 @@ impl<'a> Walker<'a> {
                 match a.param {
                     resource::MEMORY => Target::Other(format!(
                         "descriptor loaded from memory {}",
-                        self.address(a, DEPTH)
+                        self.address(a, depth.saturating_sub(1))
                     )),
                     resource::CODE => Target::Other("descriptor in the code".into()),
                     l => {
@@ -851,14 +851,14 @@ impl<'a> Walker<'a> {
                             RootType::ResourceHeap | RootType::SamplerHeap => Target::Heap {
                                 index: add(
                                     Expr::Const(a.offset + u32::from(*first) * 4),
-                                    a.dynamic.map_or(Expr::Const(0), |v| self.value(v, DEPTH)),
+                                    a.dynamic.map_or(Expr::Const(0), |v| self.value(v, depth.saturating_sub(1))),
                                 )
                                 .simplified(),
                             },
                             _ => Target::Other(format!(
                                 "descriptor loaded from root {} {}",
                                 rp.slot,
-                                self.address(a, DEPTH)
+                                self.address(a, depth.saturating_sub(1))
                             )),
                         }
                     }
@@ -873,7 +873,7 @@ impl<'a> Walker<'a> {
                     match rp.root {
                         RootType::Descriptor => self.view(&rp),
                         _ => Target::Memory {
-                            lo: self.address(address, DEPTH),
+                            lo: self.address(address, depth.saturating_sub(1)),
                             hi: self.param_expr(l, 1),
                         },
                     }
@@ -934,7 +934,7 @@ impl<'a> Walker<'a> {
         match &inst.fields {
             Fields::Buffer { lds, .. } if !name.ends_with("_inv") && !name.is_empty() => {
                 let t = self
-                    .descriptor_target(site)
+                    .descriptor_target(site, DEPTH)
                     .unwrap_or_else(|| Target::Other("untraced buffer descriptor".into()));
                 let off = self.buffer_offset(inst, DEPTH);
                 push(out, t, off, dir);
@@ -946,7 +946,7 @@ impl<'a> Walker<'a> {
                 if name.starts_with("image_get_") {
                     return;
                 }
-                let t = self.descriptor_target(site).unwrap_or_else(|| {
+                let t = self.descriptor_target(site, DEPTH).unwrap_or_else(|| {
                     match self.res.bvh.iter().find(|b| b.0 == site) {
                         Some(_) => Target::Other("ray-tracing structure in title memory".into()),
                         None => Target::Other("untraced image descriptor".into()),
@@ -962,7 +962,7 @@ impl<'a> Walker<'a> {
             } => {
                 if name.starts_with("s_buffer_") {
                     let t = self
-                        .descriptor_target(site)
+                        .descriptor_target(site, DEPTH)
                         .unwrap_or_else(|| Target::Other("untraced buffer descriptor".into()));
                     let off = add(
                         self.operand(inst, soffset, 0, DEPTH),
