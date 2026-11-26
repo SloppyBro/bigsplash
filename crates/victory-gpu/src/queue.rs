@@ -869,15 +869,8 @@ fn as_loaded(now: u64, at: usize, load: u64) -> u64 {
 }
 
 fn system_timestamp() -> u64 {
-    #[cfg(windows)]
-    {
-        let mut count = 0;
-        // SAFETY: a valid out pointer.
-        unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut count) };
-        count as u64
-    }
-    #[cfg(not(windows))]
-    0
+    // The title's clock (the system's outside a capture window).
+    crate::title_clock::now() as u64
 }
 
 /// Frames presented so far.
@@ -902,6 +895,7 @@ extern "system" fn present(
     let _ = this;
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::copystat::present_begins();
+    crate::title_clock::presented();
     let called = crate::timeline::span("the title's Present");
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::title_thread();

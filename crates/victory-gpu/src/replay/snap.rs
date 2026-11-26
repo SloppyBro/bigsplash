@@ -108,9 +108,24 @@ pub(super) fn submit(
     states.decay();
 }
 
+/// The title's clock hides the recorder's time from it while lists are
+/// recorded and the frame is captured ([`crate::title_clock`]); opened and
+/// closed once.
+fn clock_window(open: bool) {
+    static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if OPEN.swap(open, Ordering::SeqCst) != open {
+        if open {
+            crate::title_clock::begin("frame recorder");
+        } else {
+            crate::title_clock::end("frame recorder");
+        }
+    }
+}
+
 /// The capture failed.
 fn stop(r: &Recorder, phase: &mut Phase, e: &(dyn std::error::Error + Send + Sync)) {
     tracing::error!("frame recorder: the capture failed: {e}");
+    clock_window(false);
     let _ = std::fs::write(r.folder.join("failed.txt"), e.to_string());
     phase.stage = Stage::Done;
     r.watching.store(false, Ordering::SeqCst);
@@ -137,6 +152,7 @@ pub(super) fn present(r: &Recorder, texture: &ID3D12Resource, state: u32) {
             };
             if due || r.settings.folder.join("go").exists() {
                 tracing::info!(presents, "frame recorder: lists are recorded from now on");
+                clock_window(true);
                 r.arm(true);
                 phase.stage = Stage::Armed(presents);
             }
@@ -173,6 +189,7 @@ pub(super) fn present(r: &Recorder, texture: &ID3D12Resource, state: u32) {
                 Ok(true) => {
                     r.watching.store(false, Ordering::SeqCst);
                     r.arm(false);
+                    clock_window(false);
                     if let Stage::Capturing(c) = std::mem::replace(&mut phase.stage, Stage::Done) {
                         finished = Some((c, std::mem::take(&mut *lock(&r.held))));
                     }

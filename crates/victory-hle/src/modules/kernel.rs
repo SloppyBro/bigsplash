@@ -758,10 +758,10 @@ mod tests {
             ours
         );
         // A plain name stays the host's.
-        let host = host::get_proc_address(kernel32, c"GetTickCount".as_ptr().cast());
+        let host = host::get_proc_address(kernel32, c"GetCurrentThreadId".as_ptr().cast());
         assert!(!host.is_null());
         assert_eq!(
-            GetProcAddress(kernel32, c"GetTickCount".as_ptr().cast()),
+            GetProcAddress(kernel32, c"GetCurrentThreadId".as_ptr().cast()),
             host
         );
         // Host DLLs outside the host policy do not exist for the title.

@@ -234,6 +234,8 @@ fn with<R>(f: impl FnOnce(&mut Capture) -> R) -> Option<R> {
         let frames = std::env::var("VICTORY_CAPSULE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
         let frame = crate::frame::current();
         tracing::info!(dir, frame, frames, "VICTORY_CAPSULE: capture starts");
+        // The capsule's slow frames are hidden from the title's clock (crate::title_clock).
+        crate::title_clock::begin("capsule");
         // With the frame recorder on (the bridge): arm it now, by its trigger file, so the frame it
         // records falls inside the capsule's frames (it records a few frames' lists first; give
         // the capsule VICTORY_CAPSULE_FRAMES of 6 or more).
@@ -316,6 +318,7 @@ fn with<R>(f: impl FnOnce(&mut Capture) -> R) -> Option<R> {
             Ok(_) => tracing::info!(frame, "VICTORY_CAPSULE: capture closed"),
             Err(e) => tracing::warn!(error = %e, "VICTORY_CAPSULE: closing failed"),
         }
+        crate::title_clock::end("capsule");
         // The done marker run watchers end the game on (harness capture_watch.py); vg6_try fails
         // the capture (CAPTURE PARTIAL) on skipped or late read-backs.
         let _ = std::fs::write(
