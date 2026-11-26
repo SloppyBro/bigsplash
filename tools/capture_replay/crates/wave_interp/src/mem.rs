@@ -2,6 +2,7 @@
 //! `CapsuleMemory` (a `capsule::State`, addresses resolved through the guest directory exactly
 //! like the translated shaders do).
 
+use crate::image::Image;
 use std::collections::BTreeMap;
 
 pub trait Memory {
@@ -12,6 +13,10 @@ pub trait Memory {
     /// The interpreter core never calls this (guest code loads descriptors with `s_load` from
     /// memory); harnesses use it to inspect bindings.
     fn descriptor(&mut self, set: u32, slot: u32) -> Result<Vec<u32>, String>;
+    /// The texture behind a synthesized T# (`image::IMAGE_TAG`, handle in dword 0).
+    fn image(&mut self, _handle: u32) -> Option<&mut Image> {
+        None
+    }
 }
 
 /// Sparse byte-addressed memory made of regions.
@@ -19,6 +24,7 @@ pub trait Memory {
 pub struct VecMemory {
     pub regions: BTreeMap<u64, Vec<u8>>,
     pub descriptors: BTreeMap<(u32, u32), Vec<u32>>,
+    pub images: Vec<Image>,
 }
 
 impl VecMemory {
@@ -58,6 +64,9 @@ impl Memory for VecMemory {
     fn descriptor(&mut self, set: u32, slot: u32) -> Result<Vec<u32>, String> {
         self.descriptors.get(&(set, slot)).cloned().ok_or_else(|| format!("no descriptor ({set}, {slot})"))
     }
+    fn image(&mut self, handle: u32) -> Option<&mut Image> {
+        self.images.get_mut(handle as usize)
+    }
 }
 
 /// Memory over a capsule `State`: reads and writes the GPU copies through the guest-address
@@ -68,6 +77,10 @@ pub struct CapsuleMemory<'a> {
     pub views: &'a BTreeMap<(u32, u32), [u32; 4]>,
     /// The dispatch's `tables` ([heap, base] per descriptor table).
     pub tables: Vec<(u32, u32)>,
+    /// The dispatch's captured textures; a T#'s handle indexes this.
+    pub images: Vec<Image>,
+    /// Title address of each texture's descriptor record -> handle: read as its T#.
+    pub image_at: BTreeMap<u64, u32>,
 }
 
 /// Copy ids of title memory no host copy holds (the descriptor tables user SGPRs point at,
@@ -93,8 +106,23 @@ impl CapsuleMemory<'_> {
     }
 }
 
-impl Memory for CapsuleMemory<'_> {
-    fn read(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
+impl CapsuleMemory<'_> {
+    /// Texture descriptor records inside [addr, addr+len) read as their synthesized T#s.
+    fn patch_images(&self, addr: u64, b: &mut [u8]) {
+        let end = addr + b.len() as u64;
+        for (&at, &h) in self.image_at.range(addr.saturating_sub(31)..end) {
+            let Some(img) = self.images.get(h as usize) else { continue };
+            let t: Vec<u8> = img.tsharp(h).iter().flat_map(|w| w.to_le_bytes()).collect();
+            for (k, &x) in t.iter().enumerate() {
+                let a = at + k as u64;
+                if a >= addr && a < end {
+                    b[(a - addr) as usize] = x;
+                }
+            }
+        }
+    }
+
+    fn read_raw(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
         // Title ranges: the bytes the title had there (its descriptor tables), not a GPU copy.
         if self.in_title_range(addr, len as u64) {
             if self.views.is_empty() {
@@ -126,6 +154,19 @@ impl Memory for CapsuleMemory<'_> {
                 None => Err(e.0),
             },
         }
+    }
+}
+
+impl Memory for CapsuleMemory<'_> {
+    fn read(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, String> {
+        let mut b = self.read_raw(addr, len)?;
+        if !self.image_at.is_empty() {
+            self.patch_images(addr, &mut b);
+        }
+        Ok(b)
+    }
+    fn image(&mut self, handle: u32) -> Option<&mut Image> {
+        self.images.get_mut(handle as usize)
     }
     fn write(&mut self, addr: u64, bytes: &[u8]) -> Result<(), String> {
         match self.state.gpu_write(addr, bytes) {

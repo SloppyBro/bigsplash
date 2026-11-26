@@ -115,6 +115,64 @@ pub fn views(dir: &Path) -> Result<BTreeMap<(u32, u32), ViewInfo>> {
     Ok(m)
 }
 
+/// One line of `textures.jsonl`: a texture a dispatch binds (`copy` = its texture id, bit 62 |
+/// root slot << 32 | dword of the descriptor), the host resource and its copyable footprints
+/// ([offset, DXGI format, width, height, depth, row pitch] per subresource) that lay out the
+/// bytes of its `texture` events.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct TextureInfo {
+    pub seq: u64,
+    pub copy: u64,
+    #[serde(default)]
+    pub resource: u64,
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub uav: bool,
+    pub dimension: u32,
+    pub format: u32,
+    pub width: u64,
+    pub height: u32,
+    pub depth_or_array: u32,
+    pub mips: u32,
+    pub bytes: u64,
+    pub footprints: Vec<[u64; 6]>,
+}
+
+/// `<dir>/textures.jsonl` by (dispatch seq, texture id); empty when absent.
+pub fn textures(dir: &Path) -> Result<BTreeMap<(u64, u64), TextureInfo>> {
+    let p = dir.join("textures.jsonl");
+    let Ok(text) = std::fs::read_to_string(&p) else { return Ok(BTreeMap::new()) };
+    let mut m = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let t: TextureInfo = serde_json::from_str(line).map_err(|e| err!("{}:{}: {e}", p.display(), n + 1))?;
+        m.insert((t.seq, t.copy), t);
+    }
+    Ok(m)
+}
+
+/// A captured view description (`heap_slot` kind): (UAV, D3D12 view desc words). `Srv
+/// Some(Shader(res, Some([..])))`, `Uav Some(Unordered(res, counter, Some([..])))`; desc None
+/// when the view has none (the whole resource). None for other kinds.
+pub fn texture_view(kind: &str) -> Option<(bool, Option<Vec<u32>>)> {
+    let uav = if kind.starts_with("Srv Some(Shader(") {
+        false
+    } else if kind.starts_with("Uav Some(Unordered(") {
+        true
+    } else {
+        return None;
+    };
+    let desc = kind.find("Some([").and_then(|a| {
+        let rest = &kind[a + 6..];
+        let end = rest.find(']')?;
+        rest[..end].split(',').map(|x| x.trim().parse::<u32>().ok()).collect::<Option<Vec<u32>>>()
+    });
+    Some((uav, desc))
+}
+
 /// GFX10 buffer format (V# word 3 bits 18:12) of a DXGI buffer format, None if not one.
 pub fn gfx10_buffer_format(dxgi: u32) -> Option<u32> {
     Some(match dxgi {
@@ -229,6 +287,9 @@ mod tests {
         let v = raw.vsharp().unwrap();
         assert_eq!((v[0], v[1], v[2], v[3] >> 28 & 3), (4096, 0, 560, 3));
         assert!(ViewInfo { kind: "texture".into(), ..Default::default() }.vsharp().is_none());
+        assert_eq!(texture_view("Uav Some(Unordered(2915328820480, 0, Some([10, 4, 1, 0])))"), Some((true, Some(vec![10, 4, 1, 0]))));
+        assert_eq!(texture_view("Srv Some(Shader(1, None))"), Some((false, None)));
+        assert_eq!(texture_view("Cbv Some(Constant(41111973248, 3424))"), None);
     }
 
     #[test]

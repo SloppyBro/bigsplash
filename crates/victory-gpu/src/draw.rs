@@ -3126,6 +3126,24 @@ impl State {
                 slots_read.push((u.slot, u.table_offset_dwords, format!("{:?} {view:?}", u.kind), range));
             }
         }
+        // Textures picked by an index the constants hold (indexed tables): the entry the
+        // dispatch reads (lab: cgcap1 185/269 read textures with no textures.jsonl row).
+        for i in &t.host.root_indexed_views {
+            let Some(&Root::Table(table)) = self.roots_ref(true).get(usize::from(i.table_slot)) else {
+                continue;
+            };
+            let constant = self.user_value(true, i.constant_slot, RootType::Constants, i.constant_dword);
+            let index = i.byte_offset.wrapping_add(constant << i.shift) / 32;
+            let at = table + u64::from(index) * 32;
+            let view = crate::descriptor::view(at);
+            if let Some((r, uav)) = view.as_ref().and_then(crate::capsule_cap::texture_of) {
+                let id = crate::capsule_cap::texture_id(i.table_slot, index * 8);
+                if !textures.iter().any(|t: &(u64, _, bool)| t.0 == id) {
+                    textures.push((id, r, uav));
+                    slots_read.push((i.table_slot, index * 8, format!("indexed {view:?}"), None));
+                }
+            }
+        }
         crate::capsule_cap::heap_slots(&slots_read);
         // The descriptor tables themselves (title memory the console program
         // s_loads its descriptors from): every entry it reads, the indexed
@@ -3183,7 +3201,18 @@ impl State {
             }
         }
         held.extend(crate::capsule_cap::indirect_at().and_then(|a| crate::shadow::find(a, 12)));
-        held.extend(slots_read.iter().filter_map(|(_, _, _, r)| r.and_then(|(a, n)| crate::shadow::find(a, n.max(1)))));
+        for &(a, n) in slots_read.iter().filter_map(|(_, _, _, r)| r.as_ref()) {
+            match crate::shadow::find(a, n.max(1)) {
+                Some(s) => held.push(s),
+                // No one copy holds the whole view (lab, cgcap1 a1bf269d: a buffer read past
+                // its copy's end faulted in the interpreter): the copy at its start, and the
+                // view's title bytes (4 MiB at most).
+                None => {
+                    held.extend(crate::shadow::find(a, 1));
+                    crate::capsule_cap::title_range(a, n.min(4 << 20));
+                }
+            }
+        }
         // A by-address program may write any copy its list declared written.
         if t.host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY) {
             for s in crate::capsule_cap::list_declared_copies(std::ptr::from_ref(list) as usize) {
@@ -4490,7 +4519,11 @@ impl State {
         // VICTORY_CAPSULE: the arguments as the card will read them (after any
         // earlier GPU writes in this list), into the capture as after-event
         // copy u64::MAX - 3 of this dispatch.
+        // (Not with batched clamps, the default: the scratch is filled when the batch closes,
+        // later in the list, so this read the arguments as zeros (lab, cgcap1 dispatch 18).
+        // The capsule keeps the title's arguments at record time in the dispatch event.)
         if let Some((seq, _, _)) = &indirect_afters
+            && batches() == 0
             && let Some(host) = crate::host::host()
             && let Some(rb) = host.read_back_buffer(12)
         {

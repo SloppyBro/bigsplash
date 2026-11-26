@@ -6,6 +6,7 @@ pub mod decode;
 pub mod diff;
 pub mod exec;
 pub mod float;
+pub mod image;
 pub mod mem;
 pub mod opcodes;
 pub mod run;

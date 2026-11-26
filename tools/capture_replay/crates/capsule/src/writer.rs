@@ -38,6 +38,25 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// Open a closed capsule to add events after its last (`victory replay --capsule`: the
+    /// replay's before/after states). Blobs already there are not written again; `close`
+    /// writes `index.json` again with the new events counted.
+    pub fn append(dir: impl AsRef<Path>) -> Result<Writer> {
+        let dir = dir.as_ref().to_path_buf();
+        let blobs_dir = dir.join("blobs");
+        let index: Index = serde_json::from_str(&fs::read_to_string(dir.join("index.json"))?)?;
+        let out = BufWriter::new(fs::OpenOptions::new().append(true).open(dir.join("events.jsonl"))?);
+        let seen = fs::read_dir(&blobs_dir)?
+            .filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".zst").map(str::to_owned))
+            .collect();
+        Ok(Writer {
+            dir,
+            blobs_dir,
+            inner: Mutex::new(Inner { out: Some(out), next_seq: index.last_seq + 1, index }),
+            seen: Mutex::new(seen),
+        })
+    }
+
     /// Create a new capsule directory (must not already contain `events.jsonl`).
     pub fn create(dir: impl AsRef<Path>) -> Result<Writer> {
         let dir = dir.as_ref().to_path_buf();
