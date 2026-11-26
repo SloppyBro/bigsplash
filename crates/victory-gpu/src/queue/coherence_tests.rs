@@ -119,12 +119,21 @@ fn coherence_1_a_copy_reads_its_source_as_it_is_when_submitted() {
     let _turn = crate::indirect::tests::warp_turn();
     let Some(got) = scenario_1() else { return };
     assert!(got.iter().all(|&b| b == 2), "the copy took {:?}.. instead of the submission's 2s", &got[..8]);
-    // Control: with the copy taken when recorded, the check must fail.
-    crate::list::BREAK_COPY_AT_RECORD.set(true);
-    let broken = scenario_1();
-    crate::list::BREAK_COPY_AT_RECORD.set(false);
-    let broken = broken.expect("the same host");
-    assert!(!broken.iter().all(|&b| b == 2), "the broken mode passed the check: the scenario cannot fail");
+    use std::sync::atomic::Ordering::Relaxed;
+    // Control (both switch sets): with the copy dropped the check must fail.
+    crate::list::BREAK_COPY_DROPPED.store(true, Relaxed);
+    let dropped = scenario_1();
+    crate::list::BREAK_COPY_DROPPED.store(false, Relaxed);
+    assert!(!dropped.expect("the same host").iter().all(|&b| b == 2), "the dropped-copy mode passed: the scenario cannot fail");
+    // Control (the timing): with the copy taken when recorded the check must
+    // fail. Under VICTORY_THIN the call is replayed at submission, so record
+    // time is submission time there and this mode is the correct one.
+    if !crate::switch::on("VICTORY_THIN") {
+        crate::list::BREAK_COPY_AT_RECORD.store(true, Relaxed);
+        let broken = scenario_1();
+        crate::list::BREAK_COPY_AT_RECORD.store(false, Relaxed);
+        assert!(!broken.expect("the same host").iter().all(|&b| b == 2), "the record-time mode passed: the scenario cannot fail");
+    }
 }
 
 /// A console compute program, ours, that copies `threads` dwords from the

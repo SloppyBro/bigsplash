@@ -847,11 +847,16 @@ fn buffer_range(buffer: This, offset: u64, len: u64) -> Option<*mut u8> {
     Some(unsafe { data.add(offset as usize) })
 }
 
+/// T4's broken mode for scenario 1 (`queue::coherence_tests`): buffer copies
+/// are taken where they are recorded (at the title's call, or where
+/// `VICTORY_THIN`'s threads replay it) straight from title memory, not at
+/// submission. A process-wide switch: with `VICTORY_THIN` the call runs on a
+/// thread of ours.
 #[cfg(test)]
-thread_local! {
-    /// T4's broken mode for scenario 1 (`queue::coherence_tests`).
-    pub(crate) static BREAK_COPY_AT_RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
+pub(crate) static BREAK_COPY_AT_RECORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// T4's second broken mode for scenario 1: buffer copies are dropped.
+#[cfg(test)]
+pub(crate) static BREAK_COPY_DROPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A copy of title memory that `list` records: on the card at its place in
 /// the list ([`crate::host::HostList::place_copy`]), or at submission.
@@ -862,7 +867,11 @@ fn buffer_copy(this: This, list: &crate::host::HostList, to: *mut u8, from: *con
     }
     // T4 broken mode (tests only): the copy taken when it is recorded.
     #[cfg(test)]
-    if BREAK_COPY_AT_RECORD.get() {
+    if BREAK_COPY_DROPPED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(test)]
+    if BREAK_COPY_AT_RECORD.load(std::sync::atomic::Ordering::Relaxed) {
         // SAFETY: both ranges are title buffers' (checked by the caller).
         unsafe { std::ptr::copy(from, to, len) };
         return;
