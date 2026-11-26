@@ -10929,3 +10929,19 @@ fn alloc_failed(what: &'static str, e: &windows::core::Error, size: u64) {
         tracing::warn!(error = %e, size, failures = n, "{what} (failures since the last such line)");
     }
 }
+
+/// Read-only probe (run by hand, on the card: `cargo test ... gpu_upload_heaps_probe -- --ignored --nocapture`):
+/// whether this PC offers card memory the CPU maps (`D3D12_HEAP_TYPE_GPU_UPLOAD`,
+/// resizable BAR), for the unified-memory bet (lanes/resident.md).
+#[cfg(test)]
+mod gpu_upload_probe {
+    #[test]
+    #[ignore = "a probe of the PC's card, run by hand"]
+    fn gpu_upload_heaps_probe() {
+        let Some(host) = crate::host::host() else {
+            eprintln!("no host device");
+            return;
+        };
+        eprintln!("GPU upload heaps (OPTIONS16.GPUUploadHeapSupported): {}", host.mapped_card_memory());
+    }
+}
