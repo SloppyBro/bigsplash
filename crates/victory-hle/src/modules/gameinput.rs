@@ -532,6 +532,7 @@ impl State {
         if let Some(value) = value
             && (!was || slot.history.back().is_none_or(|r| r.value != value))
         {
+            input_log(index, &value);
             slot.sequence += 1;
             if slot.history.len() == HISTORY {
                 slot.history.pop_front();
@@ -559,6 +560,41 @@ impl State {
                     .map(|r| r.event(index, now, current, previous)),
             );
         }
+    }
+}
+
+/// `VICTORY_INPUT_LOG=<file>`: every changed input reading (pad slots, the
+/// keyboard's stand-in pad, the keyboard) as one line `ms_since_start device
+/// value`, so a played session can be studied and replayed. From our old base
+/// (1d37dfc).
+fn input_log(device: usize, value: &Value) {
+    use std::io::Write;
+    static LOG: std::sync::OnceLock<Option<(Mutex<std::fs::File>, std::time::Instant)>> = std::sync::OnceLock::new();
+    let log = LOG.get_or_init(|| {
+        let path = std::env::var_os("VICTORY_INPUT_LOG")?;
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        Some((Mutex::new(file), std::time::Instant::now()))
+    });
+    if let Some((file, start)) = log {
+        let line = match value {
+            Value::Pad(p) => format!(
+                "{} {device} pad b={:#x} lt={:.2} rt={:.2} lx={:.2} ly={:.2} rx={:.2} ry={:.2}\n",
+                start.elapsed().as_millis(),
+                p.buttons,
+                p.left_trigger,
+                p.right_trigger,
+                p.left_x,
+                p.left_y,
+                p.right_x,
+                p.right_y
+            ),
+            Value::Keys(k) => format!(
+                "{} {device} keys {:?}\n",
+                start.elapsed().as_millis(),
+                k.iter().map(|k| k.virtual_key).collect::<Vec<_>>()
+            ),
+        };
+        let _ = lock(file).write_all(line.as_bytes());
     }
 }
 
