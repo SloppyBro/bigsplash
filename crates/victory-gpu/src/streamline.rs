@@ -1966,6 +1966,8 @@ pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
         check_texture(device, output, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UNORDERED)?;
     let shown = check_texture(device, output, DXGI_FORMAT_R8G8B8A8_UNORM, none, COPY_SOURCE)?;
     let list = host.new_list().map_err(|e| format!("list: {e}"))?;
+    // Made open; each frame resets it.
+    list.close();
     let viewport = new_viewport();
     let (mut evaluated, mut refused) = (0, 0);
     for frame in 1..=u64::from(frames.max(1)) {
