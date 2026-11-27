@@ -302,19 +302,31 @@ mod bench {
         let mut submissions = 0u64;
         use crate::copystat::{C, peek};
         let take = || [peek(C::MoveUs), peek(C::WatchUs), peek(C::GuardUs), peek(C::Refreshes), peek(C::Watches), peek(C::GuardFaults)];
-        let before = take();
+        // The first frames copy every copy whole (the bench starts from
+        // nothing): measured from the third frame on.
+        const WARM: u64 = 2;
+        let mut before = take();
         let mut at = 0;
         while at < trace.len() {
             let (kind, words, _) = trace[at];
             if kind == Kind::Frame as u64 {
                 frames += 1;
+                if frames == WARM {
+                    before = take();
+                    wall = std::time::Duration::ZERO;
+                    submissions = 0;
+                }
             }
             if kind != Kind::Submission as u64 {
                 at += 1;
                 continue;
             }
+            // Its records run to its end, or to the next submission's begin
+            // (a submission that ended on another path has no end record).
             let end = (at + 1..trace.len())
-                .find(|&i| trace[i].0 == Kind::SubmissionEnd as u64 && trace[i].1[0] == words[0])
+                .find(|&i| {
+                    (trace[i].0 == Kind::SubmissionEnd as u64 && trace[i].1[0] == words[0]) || trace[i].0 == Kind::Submission as u64
+                })
                 .unwrap_or(trace.len());
             let records = &trace[at + 1..end];
             for &(k, w, _) in records {
@@ -357,9 +369,10 @@ mod bench {
             wall += started.elapsed();
             list.reset();
             submissions += 1;
-            at = end + 1;
+            at = if end < trace.len() && trace[end].0 == Kind::Submission as u64 { end } else { end + 1 };
         }
         let after = take();
+        let frames = frames.saturating_sub(WARM);
         let per = |i: usize| (after[i] - before[i]) as f64 / frames.max(1) as f64;
         eprintln!(
             "hostbench: {frames} frames, {submissions} submissions: {:.1} ms a frame in submissions (wall); moves {:.1} ms, watch {:.1} ms, guards {:.1} ms a frame; {:.0} refreshes, {:.0} watches, {:.0} guard faults a frame; steps not replayed (by kind) {skipped:?}",
