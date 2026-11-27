@@ -165,6 +165,9 @@ enum Command {
         /// Frames to present.
         #[arg(long, default_value_t = 120)]
         frames: u32,
+        /// Frames a second to present at (0: as fast as it goes).
+        #[arg(long, default_value_t = 20)]
+        fps: u32,
     },
     /// What each shader program reads and writes (table slots, root views,
     /// raw addresses, LDS), from the translator's IR; queries over the
@@ -357,7 +360,7 @@ fn main() -> Result<()> {
         }),
         Command::Config => show_config(),
         #[cfg(all(windows, feature = "nvidia"))]
-        Command::DlssCheck { frames } => match victory_hle::modules::dlss::self_check(frames) {
+        Command::DlssCheck { frames, fps } => match victory_hle::modules::dlss::self_check(frames, fps) {
             Ok(lines) => {
                 lines.iter().for_each(|l| println!("{l}"));
                 println!("dlss-check: PASS");

@@ -223,8 +223,8 @@ pub fn prepare() {
 
 /// `victory dlss-check`: Streamline, DLSS and frame generation without the
 /// title (`victory_gpu::streamline::self_check`).
-pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
-    streamline::self_check(frames)
+pub fn self_check(frames: u32, fps: u32) -> Result<Vec<String>, String> {
+    streamline::self_check(frames, fps)
 }
 
 /// Whether this module serves `amd_fidelityfx_loader_xbox.dll`.

@@ -603,9 +603,13 @@ extern "C" fn log_message(kind: u32, message: *const c_char) {
     // SAFETY: a NUL-terminated message from Streamline.
     let text = unsafe { CStr::from_ptr(message) }.to_string_lossy();
     let text = text.trim_end();
+    // `VICTORY_STREAMLINE_LOG=2`: its information lines too, at info.
+    static VERBOSE: OnceLock<bool> = OnceLock::new();
+    let verbose = *VERBOSE.get_or_init(|| std::env::var("VICTORY_STREAMLINE_LOG").as_deref() == Ok("2"));
     match kind {
         2 => tracing::warn!(target: "streamline", "{text}"),
         1 => tracing::info!(target: "streamline", "warning: {text}"),
+        _ if verbose => tracing::info!(target: "streamline", "{text}"),
         _ => tracing::debug!(target: "streamline", "{text}"),
     }
 }
@@ -1868,9 +1872,61 @@ pub(crate) fn after_present(frame: u64) {
         return;
     }
     marker(frame, PRESENT_END);
+    if framegen() && FG_TOLD.load(Ordering::Relaxed) != 0 {
+        count_shown(frame);
+    }
     if framegen() && frame.is_power_of_two() && frame >= 256 {
         state_line(frame);
     }
+}
+
+/// Frames shown and rendered while frame generation is on, since the last
+/// line about them (`numFramesActuallyPresented` is per rendered frame:
+/// asked after every present, as NVIDIA's guide does for the real rate).
+static SHOWN_SUM: AtomicU64 = AtomicU64::new(0);
+static RENDERED: AtomicU64 = AtomicU64::new(0);
+/// The same over the whole run, for `dlss-check`.
+static SHOWN_ALL: AtomicU64 = AtomicU64::new(0);
+static RENDERED_ALL: AtomicU64 = AtomicU64::new(0);
+
+fn count_shown(frame: u64) {
+    let (Some(_), Some(get)) = (sl(), FEATURES.get().and_then(|f| f.dlssg_state)) else {
+        return;
+    };
+    let vp = Viewport::new(VIEWPORT_FG);
+    // SAFETY: plain data, zero is valid for every field.
+    let mut state: DlssgState = unsafe { std::mem::zeroed() };
+    state.base = Base::new(DLSSG_STATE, 4);
+    let code = {
+        let _lock = held();
+        // SAFETY: an out structure, no options.
+        unsafe { get(&vp, &mut state, std::ptr::null()) }
+    };
+    if code != 0 {
+        return;
+    }
+    let shown = u64::from(state.num_frames_actually_presented);
+    SHOWN_ALL.fetch_add(shown, Ordering::Relaxed);
+    RENDERED_ALL.fetch_add(1, Ordering::Relaxed);
+    let sum = SHOWN_SUM.fetch_add(shown, Ordering::Relaxed) + shown;
+    let n = RENDERED.fetch_add(1, Ordering::Relaxed) + 1;
+    if n >= 128 {
+        SHOWN_SUM.store(0, Ordering::Relaxed);
+        RENDERED.store(0, Ordering::Relaxed);
+        tracing::info!(
+            frame,
+            shown_per_rendered = format_args!("{:.2}", sum as f64 / n as f64),
+            rendered = n,
+            status = format_args!("{:#x}", state.status),
+            "frame generation: frames shown per rendered frame (2.00 = every generated frame reached the screen)"
+        );
+    }
+}
+
+/// Frames shown per rendered with frame generation on, over the run (0: none counted).
+fn shown_per_rendered() -> f64 {
+    let n = RENDERED_ALL.load(Ordering::Relaxed);
+    if n == 0 { 0.0 } else { SHOWN_ALL.load(Ordering::Relaxed) as f64 / n as f64 }
 }
 
 /// Frame generation's state, in the log.
@@ -1941,7 +1997,7 @@ fn check_texture(
 }
 
 /// Runs the check; a line per finding, or what failed.
-pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
+pub fn self_check(frames: u32, fps: u32) -> Result<Vec<String>, String> {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
     const READ: u32 = 0x40; // non-pixel shader resource
@@ -1970,7 +2026,16 @@ pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
     list.close();
     let viewport = new_viewport();
     let (mut evaluated, mut refused) = (0, 0);
+    let pace = (fps > 0).then(|| std::time::Duration::from_secs_f64(1.0 / f64::from(fps)));
+    let mut next = std::time::Instant::now();
     for frame in 1..=u64::from(frames.max(1)) {
+        // As the title's frame rate: frame generation drops what comes too fast.
+        if let Some(pace) = pace {
+            next += pace;
+            if let Some(wait) = next.checked_duration_since(std::time::Instant::now()) {
+                std::thread::sleep(wait);
+            }
+        }
         title_submits(frame);
         list.reset();
         fn input(t: &ID3D12Resource, size: [u32; 2], state: u32) -> Input<'_> {
@@ -2046,6 +2111,15 @@ pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
     ));
     if framegen() {
         state_line(u64::from(frames));
+        let ratio = shown_per_rendered();
+        out.push(format!(
+            "frame generation: {ratio:.2} frames shown per rendered over {} frames with it on (2.00: every generated frame shown)",
+            RENDERED_ALL.load(Ordering::Relaxed)
+        ));
+        if ratio < 1.8 {
+            out.push("frame generation: generated frames do not reach the screen".into());
+            return Err(out.join("\n"));
+        }
     }
     if refused > 0 {
         return Err(out.join("\n"));
