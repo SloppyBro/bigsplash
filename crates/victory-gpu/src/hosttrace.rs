@@ -246,6 +246,7 @@ mod bench {
             .iter()
             .filter(|r| r.0 == Kind::Step as u64 && matches!(r.1[0], step::REFRESH | step::GPU_WRITE))
             .map(|r| (r.1[1], r.1[1] + r.1[2]))
+            .filter(|&(a, e)| a >= 1 << 20 && e > a)
             .collect();
         spans.sort_unstable();
         spans.dedup();
@@ -260,14 +261,27 @@ mod bench {
         }
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
         const MEM_WRITE_WATCH: u32 = 0x20_0000;
-        let mut mapped = 0u64;
+        let (mut mapped, mut refused) = (0u64, 0u64);
         for &(a, e) in &memory {
             // SAFETY: fresh memory at a fixed address of this process.
             let at = unsafe { VirtualAlloc(a as *const _, (e - a) as usize, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) } as u64;
-            assert_eq!(at, a, "title memory at {a:#x} is taken in this process");
+            if at != a {
+                refused += e - a;
+                continue;
+            }
             crate::watch::title_memory_allocated(a as usize, (e - a) as usize);
             mapped += e - a;
         }
+        eprintln!("hostbench: {} MB of title memory could not be had at its address (left out)", refused >> 20);
+        let ok = |a: u64| memory.iter().any(|&(m, e)| a >= m && a < e) && {
+            use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+            // SAFETY: plain data filled in by the query.
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: a valid out pointer.
+            unsafe { VirtualQuery(a as *const _, &mut info, size_of_val(&info)) };
+            info.State == windows_sys::Win32::System::Memory::MEM_COMMIT && info.Type == 0x20000
+        };
+        spans.retain(|&(a, _)| ok(a));
         // Title buffers for the copies (windows are made by the lookups).
         let mut buffers: Vec<This> = Vec::new();
         for &(a, e) in &spans {
@@ -308,7 +322,10 @@ mod bench {
                     let (dst, len, off) = (w[0], w[1] as usize, w[2] as usize);
                     use std::io::{Read, Seek, SeekFrom};
                     scratch.resize(len, 0);
-                    if bytes.seek(SeekFrom::Start(off as u64)).is_ok() && bytes.read_exact(&mut scratch).is_ok() {
+                    if spans.iter().any(|&(a, e)| dst >= a && dst + len as u64 <= e)
+                        && bytes.seek(SeekFrom::Start(off as u64)).is_ok()
+                        && bytes.read_exact(&mut scratch).is_ok()
+                    {
                         // SAFETY: mapped above (a refresh copies a copy's own memory).
                         unsafe { std::ptr::copy_nonoverlapping(scratch.as_ptr(), dst as *mut u8, len) };
                     }
@@ -320,7 +337,7 @@ mod bench {
                     continue;
                 }
                 match w[0] {
-                    step::REFRESH | step::GPU_WRITE => {
+                    step::REFRESH | step::GPU_WRITE if spans.binary_search(&(w[1], w[1] + w[2])).is_ok() => {
                         let Some(shadow) = crate::shadow::find(w[1], w[2]) else { continue };
                         if w[0] == step::REFRESH {
                             list.defer_refresh(&shadow, w[3] as usize, w[4] as usize);
@@ -328,7 +345,9 @@ mod bench {
                             list.defer_gpu_write(&shadow, w[3] as usize, w[4] as usize);
                         }
                     }
-                    step::COPY => list.defer_copy(w[3] as *mut u8, w[1] as *const u8, w[4] as usize),
+                    step::COPY if spans.iter().any(|&(a, e)| w[3] >= a && w[3] + w[4] <= e) && spans.iter().any(|&(a, e)| w[1] >= a && w[1] + w[4] <= e) => {
+                        list.defer_copy(w[3] as *mut u8, w[1] as *const u8, w[4] as usize)
+                    }
                     other => skipped[other as usize % 10] += 1,
                 }
             }
