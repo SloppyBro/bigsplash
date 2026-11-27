@@ -1554,6 +1554,9 @@ fn scenario_11() -> Option<(u32, u32)> {
         crate::frame::test_advance();
     }
     let second = read();
+    if std::env::var_os("VICTORY_T4_THIRD").is_some() {
+        eprintln!("T4 11: third read {:#x}", read());
+    }
     let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
     release(pipeline);
     release(texture);
