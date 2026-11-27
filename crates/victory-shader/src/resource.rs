@@ -1119,12 +1119,13 @@ impl<'a> Tracer<'a> {
         self.address(lo, hi, extra)
     }
 
-    /// The source of the descriptor operand `op` of `inst`, at `at`.
-    fn descriptor(&self, inst: &Inst, op: &Operand, at: Site) -> Result<Source, &'static str> {
+    /// The words of the descriptor operand `op` of `inst` that tracing
+    /// follows (a buffer descriptor made raw: the words it is made from).
+    fn words(&self, inst: &Inst, op: &Operand) -> Result<Vec<Term>, &'static str> {
         let Operand::Scalar { code, dwords } = *op else {
             return Err("a descriptor not in SGPRs");
         };
-        let mut words = (0..dwords)
+        let words = (0..dwords)
             .map(|k| inst.read(Reg::S(code + k)).map(|v| self.origin(v)))
             .collect::<Option<Vec<_>>>()
             .ok_or("a descriptor not in SGPRs")?;
@@ -1133,8 +1134,14 @@ impl<'a> Tracer<'a> {
         if !inst.name().contains("format")
             && let Some(raw) = self.made_raw(&words)
         {
-            words = raw.to_vec();
+            return Ok(raw.to_vec());
         }
+        Ok(words)
+    }
+
+    /// The source of the descriptor operand `op` of `inst`, at `at`.
+    fn descriptor(&self, inst: &Inst, op: &Operand, at: Site) -> Result<Source, &'static str> {
+        let words = self.words(inst, op)?;
         // Only the lanes that reach and run the access read the descriptor.
         let mut known = Vec::new();
         if let Some(l) = self.lanes {
@@ -1598,13 +1605,14 @@ impl<'a> Tracer<'a> {
     }
 
     /// The `v_readfirstlane_b32` results the descriptor operand `op` of
-    /// `inst` is, when every dword is one.
+    /// `inst` is traced to ([`Self::words`]: those a buffer descriptor made
+    /// raw is made from), when every dword is one (VIctory PR #2869: such a
+    /// descriptor needs its waterfall too).
     fn first_lane_words(&self, inst: &Inst, op: &Operand) -> Option<Vec<Value>> {
-        let Operand::Scalar { code, dwords } = *op else {
-            return None;
-        };
-        (0..dwords)
-            .map(|k| match self.origin(inst.read(Reg::S(code + k))?) {
+        let words = self.words(inst, op).ok()?;
+        words
+            .into_iter()
+            .map(|w| match w {
                 Term::Value(v) => self.first_lane_source(v).map(|_| v),
                 Term::Const(_) => None,
             })
