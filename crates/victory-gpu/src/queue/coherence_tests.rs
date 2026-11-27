@@ -598,7 +598,11 @@ fn coherence_6_a_descriptor_written_after_recording_is_the_one_used() {
     assert_eq!(got, want, "the dispatch read the descriptor as it was when recorded");
 }
 
-fn scenario_7() -> Option<Vec<u32>> {
+/// `broken`: the control's order: queue A is waited for before queue B is
+/// submitted (with A's wait dropped A then copies the old bytes, whatever the
+/// line merges or how fast the threads run; t4_check at Idle priority once
+/// saw the control pass by timing alone).
+fn scenario_7(broken: bool) -> Option<Vec<u32>> {
     const N: usize = 256;
     let (mut a, mut b) = (Rig::new()?, Rig::new()?);
     let (flag, src, next, dst) = (
@@ -625,6 +629,9 @@ fn scenario_7() -> Option<Vec<u32>> {
     slot::<CopyRegion>(b.list, 0x78)(b.list, src, 0, next, 0, N as u64);
     slot::<extern "system" fn(This, u64, u32, u32, u32)>(b.list, 0x228)(b.list, flag_gpu, 1, 0, 0);
     a.submit();
+    if broken {
+        a.wait();
+    }
     b.submit();
     b.wait();
     a.wait();
@@ -642,12 +649,12 @@ fn scenario_7() -> Option<Vec<u32>> {
 #[test]
 fn coherence_7_a_wait_for_a_value_another_queue_writes_orders_the_copy() {
     let _turn = crate::indirect::tests::warp_turn();
-    let Some(got) = scenario_7() else { return };
+    let Some(got) = scenario_7(false) else { return };
     let want: Vec<u32> = (0..64u32).map(|i| 0x7000 + i).collect();
     assert_eq!(got, want, "the copy after the wait has the bytes from before the other queue's write");
     use std::sync::atomic::Ordering::Relaxed;
     crate::list::BREAK_VALUE_WAITS.store(true, Relaxed);
-    let broken = scenario_7();
+    let broken = scenario_7(true);
     crate::list::BREAK_VALUE_WAITS.store(false, Relaxed);
     assert_ne!(broken.expect("the same host"), want, "the broken mode (waits dropped) passed: the scenario cannot fail");
 }
