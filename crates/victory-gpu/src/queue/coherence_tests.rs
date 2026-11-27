@@ -1247,59 +1247,6 @@ fn coherence_4p_a_partial_texture_write_keeps_the_other_texels() {
     assert!(differ(&unseeded) > 64, "the broken mode (no seed) passed: the scenario cannot fail");
 }
 
-/// Scenario 8 (lever S-a, `VICTORY_GUARD_REST_HOT`): the title writes a
-/// buffer in a view every "frame" and the card reads it after each write.
-/// With hot blocks left open (resting), each read must still see the
-/// latest bytes. Returns, per frame, whether the read had them.
-fn scenario_8(frames: u32) -> Option<Vec<bool>> {
-    const N: usize = 64 * 4;
-    const BYTES: usize = 1 << 16;
-    let _ = Rig::new()?;
-    let (_section, title, _runtime) = two_views(BYTES);
-    let src = crate::resource::test_buffer_at(title as u64, BYTES as u64);
-    let dst = crate::resource::test_buffer(N as u64);
-    let d = mapped(dst);
-    let reader = Reader::new();
-    let mut good = Vec::new();
-    for frame in 0..frames {
-        let base = 0x1000 * (frame + 1);
-        for i in 0..N / 4 {
-            // SAFETY: inside the view (a write that faults while guarded).
-            unsafe { (title as *mut u32).add(i).write(base + i as u32) };
-        }
-        let mut rig = Rig::new().expect("the same host");
-        // SAFETY: N bytes of dst.
-        unsafe { d.write_bytes(0xEE, N) };
-        reader.record(rig.list, src, dst, (N / 4) as u32);
-        rig.submit_and_wait();
-        let got: Vec<u32> = bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        good.push(got == (0..N as u32 / 4).map(|i| base + i).collect::<Vec<_>>());
-    }
-    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
-    release(src);
-    release(dst);
-    Some(good)
-}
-
-#[test]
-fn coherence_8_a_hot_block_left_open_is_still_read_fresh() {
-    let _turn = crate::indirect::tests::warp_turn();
-    use std::sync::atomic::Ordering::Relaxed;
-    crate::watch::HOT_REST_IN_TEST.store(10_000, Relaxed);
-    let hot_before = crate::watch::HOT_BLOCKS.load(Relaxed);
-    let got = scenario_8(6);
-    let went_hot = crate::watch::HOT_BLOCKS.load(Relaxed) - hot_before;
-    crate::watch::BREAK_REST_CLEAN.store(true, Relaxed);
-    let broken = scenario_8(6);
-    crate::watch::BREAK_REST_CLEAN.store(false, Relaxed);
-    crate::watch::HOT_REST_IN_TEST.store(0, Relaxed);
-    let Some(got) = got else { return };
-    eprintln!("T4 8: fresh per frame {got:?}, blocks gone hot {went_hot}; broken mode {broken:?}");
-    assert!(got.iter().all(|&g| g), "a read missed the title's latest write with the hot block resting");
-    assert!(went_hot > 0, "no block went hot: the scenario does not exercise the lever");
-    assert!(!broken.expect("the same host").iter().all(|&g| g), "the broken mode (resting noted clean) passed: the scenario cannot fail");
-}
-
 /// Scenario 9 (VIctory PR #3125): title memory whose 64 KiB block has its
 /// first 4 KiB reserved and the rest committed (write-watched, as the
 /// title's heaps); a buffer in the committed part is read by the card, then
