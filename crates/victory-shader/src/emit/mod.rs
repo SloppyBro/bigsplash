@@ -1182,6 +1182,22 @@ mod tests {
     use super::lower::LOOP_LIMIT;
     use super::parse_loop_limit;
 
+    /// `VICTORY_TRANSLATE_FILE=<container>`: the places the translation names for the host
+    /// (half views, 2-D array views) of one title container.
+    /// `cargo test -p victory-shader --lib -- --ignored places_of_a_container --nocapture`
+    #[test]
+    #[ignore]
+    fn places_of_a_container() {
+        let Some(path) = std::env::var_os("VICTORY_TRANSLATE_FILE") else {
+            return;
+        };
+        let container = std::fs::read(path).unwrap_or_default();
+        match super::translate(&container) {
+            Ok(s) => println!("half_views {:?} array_views {:?}", s.half_views, s.array_views),
+            Err(e) => println!("not translated: {e}"),
+        }
+    }
+
     /// The LLVM text `dxc -dumpbin` prints for a DXIL container, when dxc
     /// is installed.
     #[cfg(windows)]
