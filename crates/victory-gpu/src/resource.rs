@@ -502,6 +502,7 @@ fn twin_texture(
             &mut texture,
         )
     };
+    crate::census::made(6, 0);
     if let Err(e) = made {
         tracing::warn!(error = %e, desc = ?d, "no colour twin for a depth texture");
     }
@@ -2546,6 +2547,7 @@ fn host_texture_as(
             )
         }
     };
+    crate::census::made(if reserved { 5 } else { 4 }, 0);
     if let Err(e) = &made {
         crate::residency::allocation_error(&e);
         tracing::warn!(error = %e, desc = ?d, reserved, "no host texture");
@@ -3302,6 +3304,13 @@ pub(crate) fn test_buffer_at(address: u64, width: u64) -> This {
 /// `address`; and the bytes it takes there.
 #[cfg(test)]
 pub(crate) fn test_texture_at(address: u64, width: u64, height: u32, format: u32) -> (This, usize) {
+    test_texture_flags_at(address, width, height, format, 4)
+}
+
+/// [`test_texture_at`] with the description's flags (0: a texture the title
+/// fills, read by shaders only).
+#[cfg(test)]
+pub(crate) fn test_texture_flags_at(address: u64, width: u64, height: u32, format: u32, flags: u32) -> (This, usize) {
     let desc = ResourceDesc {
         dimension: 3,
         alignment: 0,
@@ -3313,7 +3322,7 @@ pub(crate) fn test_texture_at(address: u64, width: u64, height: u32, format: u32
         sample_count: 1,
         sample_quality: 0,
         layout: 0,
-        flags: 4,
+        flags,
     };
     let mut out = std::ptr::null();
     let hr = create_at_address(std::ptr::null(), address, &desc, 0, std::ptr::null(), &RESOURCE_IIDS[0], &mut out);

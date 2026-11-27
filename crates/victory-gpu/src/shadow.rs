@@ -2890,6 +2890,11 @@ unsafe impl Send for Shadow {}
 unsafe impl Sync for Shadow {}
 
 impl Shadow {
+    /// Where the title buffer starts (`crate::census`).
+    pub(crate) fn title_start(&self) -> u64 {
+        self.start
+    }
+
     /// The host GPU address of a title address inside the buffer.
     pub(crate) fn gpu(&self, address: u64) -> u64 {
         self.gpu + (address - self.start)
@@ -4129,6 +4134,11 @@ impl Shadow {
         } else {
             crate::host::copy_mapped(at, from as *const u8, to - from, false);
         }
+        if crate::hosttrace::recording() && from < to {
+            // SAFETY: the bytes just copied, inside the mapping.
+            let taken = unsafe { std::slice::from_raw_parts(at.cast_const(), to - from) };
+            crate::hosttrace::moved(from as u64, taken, self.start);
+        }
         // After the bytes are in: a snapshot taken meanwhile is not current.
         self.changed(from - start, to - start);
         self.card_changed(from - start, to - start);
@@ -4927,6 +4937,28 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
     n
 }
 
+/// The host trace's list of copies (`crate::hosttrace`, when it begins):
+/// title buffers' (kind 2, 1 in the card's memory) and windows' (3).
+pub(crate) fn trace_copies() {
+    // With the memory's type (MEM_MAPPED: a view, guarded; MEM_PRIVATE:
+    // write-watched).
+    let kind_of = |at: u64| {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out pointer of the right size.
+        unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+        u64::from(info.Type)
+    };
+    for shadow in carded_copies() {
+        let (start, len) = shadow.span();
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, 1, kind_of(start), 0]);
+    }
+    for (start, len, window) in spans() {
+        crate::hosttrace::note(crate::hosttrace::Kind::Copy, [start, len, if window { 3 } else { 2 }, kind_of(start), 0]);
+    }
+}
+
 /// For the in-place census (`crate::inplace`): the title buffers (start,
 /// bytes, false) and the windows outside buffers that have a copy (start,
 /// bytes, true).
@@ -5037,6 +5069,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
                     len,
                     "a buffer's host copy is in the card's memory"
                 );
+                crate::census::copy_made(key.0, len);
                 let card = Card {
                     staging: buffer,
                     before: Mutex::default(),

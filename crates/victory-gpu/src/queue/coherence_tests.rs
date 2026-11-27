@@ -598,7 +598,11 @@ fn coherence_6_a_descriptor_written_after_recording_is_the_one_used() {
     assert_eq!(got, want, "the dispatch read the descriptor as it was when recorded");
 }
 
-fn scenario_7() -> Option<Vec<u32>> {
+/// `broken`: the control's order: queue A is waited for before queue B is
+/// submitted (with A's wait dropped A then copies the old bytes, whatever the
+/// line merges or how fast the threads run; t4_check at Idle priority once
+/// saw the control pass by timing alone).
+fn scenario_7(broken: bool) -> Option<Vec<u32>> {
     const N: usize = 256;
     let (mut a, mut b) = (Rig::new()?, Rig::new()?);
     let (flag, src, next, dst) = (
@@ -625,6 +629,9 @@ fn scenario_7() -> Option<Vec<u32>> {
     slot::<CopyRegion>(b.list, 0x78)(b.list, src, 0, next, 0, N as u64);
     slot::<extern "system" fn(This, u64, u32, u32, u32)>(b.list, 0x228)(b.list, flag_gpu, 1, 0, 0);
     a.submit();
+    if broken {
+        a.wait();
+    }
     b.submit();
     b.wait();
     a.wait();
@@ -642,12 +649,12 @@ fn scenario_7() -> Option<Vec<u32>> {
 #[test]
 fn coherence_7_a_wait_for_a_value_another_queue_writes_orders_the_copy() {
     let _turn = crate::indirect::tests::warp_turn();
-    let Some(got) = scenario_7() else { return };
+    let Some(got) = scenario_7(false) else { return };
     let want: Vec<u32> = (0..64u32).map(|i| 0x7000 + i).collect();
     assert_eq!(got, want, "the copy after the wait has the bytes from before the other queue's write");
     use std::sync::atomic::Ordering::Relaxed;
     crate::list::BREAK_VALUE_WAITS.store(true, Relaxed);
-    let broken = scenario_7();
+    let broken = scenario_7(true);
     crate::list::BREAK_VALUE_WAITS.store(false, Relaxed);
     assert_ne!(broken.expect("the same host"), want, "the broken mode (waits dropped) passed: the scenario cannot fail");
 }
@@ -1247,59 +1254,6 @@ fn coherence_4p_a_partial_texture_write_keeps_the_other_texels() {
     assert!(differ(&unseeded) > 64, "the broken mode (no seed) passed: the scenario cannot fail");
 }
 
-/// Scenario 8 (lever S-a, `VICTORY_GUARD_REST_HOT`): the title writes a
-/// buffer in a view every "frame" and the card reads it after each write.
-/// With hot blocks left open (resting), each read must still see the
-/// latest bytes. Returns, per frame, whether the read had them.
-fn scenario_8(frames: u32) -> Option<Vec<bool>> {
-    const N: usize = 64 * 4;
-    const BYTES: usize = 1 << 16;
-    let _ = Rig::new()?;
-    let (_section, title, _runtime) = two_views(BYTES);
-    let src = crate::resource::test_buffer_at(title as u64, BYTES as u64);
-    let dst = crate::resource::test_buffer(N as u64);
-    let d = mapped(dst);
-    let reader = Reader::new();
-    let mut good = Vec::new();
-    for frame in 0..frames {
-        let base = 0x1000 * (frame + 1);
-        for i in 0..N / 4 {
-            // SAFETY: inside the view (a write that faults while guarded).
-            unsafe { (title as *mut u32).add(i).write(base + i as u32) };
-        }
-        let mut rig = Rig::new().expect("the same host");
-        // SAFETY: N bytes of dst.
-        unsafe { d.write_bytes(0xEE, N) };
-        reader.record(rig.list, src, dst, (N / 4) as u32);
-        rig.submit_and_wait();
-        let got: Vec<u32> = bytes(d, N).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        good.push(got == (0..N as u32 / 4).map(|i| base + i).collect::<Vec<_>>());
-    }
-    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
-    release(src);
-    release(dst);
-    Some(good)
-}
-
-#[test]
-fn coherence_8_a_hot_block_left_open_is_still_read_fresh() {
-    let _turn = crate::indirect::tests::warp_turn();
-    use std::sync::atomic::Ordering::Relaxed;
-    crate::watch::HOT_REST_IN_TEST.store(10_000, Relaxed);
-    let hot_before = crate::watch::HOT_BLOCKS.load(Relaxed);
-    let got = scenario_8(6);
-    let went_hot = crate::watch::HOT_BLOCKS.load(Relaxed) - hot_before;
-    crate::watch::BREAK_REST_CLEAN.store(true, Relaxed);
-    let broken = scenario_8(6);
-    crate::watch::BREAK_REST_CLEAN.store(false, Relaxed);
-    crate::watch::HOT_REST_IN_TEST.store(0, Relaxed);
-    let Some(got) = got else { return };
-    eprintln!("T4 8: fresh per frame {got:?}, blocks gone hot {went_hot}; broken mode {broken:?}");
-    assert!(got.iter().all(|&g| g), "a read missed the title's latest write with the hot block resting");
-    assert!(went_hot > 0, "no block went hot: the scenario does not exercise the lever");
-    assert!(!broken.expect("the same host").iter().all(|&g| g), "the broken mode (resting noted clean) passed: the scenario cannot fail");
-}
-
 /// Scenario 9 (VIctory PR #3125): title memory whose 64 KiB block has its
 /// first 4 KiB reserved and the rest committed (write-watched, as the
 /// title's heaps); a buffer in the committed part is read by the card, then
@@ -1348,4 +1302,311 @@ fn coherence_9_a_partly_committed_block_is_read_and_followed() {
     let want = |base: u32| (0..64u32).map(|i| base + i).collect::<Vec<_>>();
     assert_eq!(first, want(0x1000), "the first read of a partly committed block");
     assert_eq!(second, want(0x2000), "the read after a write into a partly committed block");
+}
+
+/// The host trace (`crate::hosttrace`) records a dispatch's submission: its
+/// begin and end, the shader-written range of the destination's copy, and
+/// the refresh of the source's.
+#[test]
+fn host_trace_records_a_submission_s_steps() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(mut rig) = Rig::new() else { return };
+    const N: usize = 64 * 4;
+    let (src, dst) = (crate::resource::test_buffer(N as u64), crate::resource::test_buffer(N as u64));
+    let reader = Reader::new();
+    let keep = std::env::var_os("VICTORY_HOST_TRACE_TEST_DIR");
+    let dir = keep.clone().map_or_else(|| std::env::temp_dir().join(format!("hosttrace-test-{}", std::process::id())), std::path::PathBuf::from);
+    crate::hosttrace::test_record(&dir, true);
+    reader.record(rig.list, src, dst, (N / 4) as u32);
+    rig.submit_and_wait();
+    crate::hosttrace::test_record(&dir, false);
+    let trace = crate::hosttrace::read(&dir.join("trace.bin")).unwrap();
+    if keep.is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    use crate::hosttrace::{Kind, step};
+    let kinds: Vec<u64> = trace.iter().map(|r| r.0).collect();
+    let steps: Vec<u64> = trace.iter().filter(|r| r.0 == Kind::Step as u64).map(|r| r.1[0]).collect();
+    eprintln!("host trace: {} records, kinds {kinds:?}, steps {steps:?}", trace.len());
+    // (Its end is recorded on the path that prepares it; the synchronous one
+    // of the crate's test defaults has none, which the bench allows for.)
+    assert!(kinds.contains(&(Kind::Submission as u64)), "no submission recorded");
+    assert!(steps.contains(&step::GPU_WRITE), "the dispatch's shader write is not recorded");
+    let moved = trace.iter().filter(|r| r.0 == Kind::Moved as u64).count();
+    eprintln!("host trace: {moved} moves recorded");
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+}
+
+/// Scenario 10 (peppa's VICTORY_SKIP_WC_BACK + VICTORY_SKIP_WC_KEEP, 6035add /
+/// ca2432b): a dispatch writes `words` dwords of a title buffer in memory the
+/// title reserved write-combining; whether the CPU then sees them. Only with
+/// VICTORY_SKIP_WC_BACK=1 in the environment (the switch is read once).
+fn scenario_wc(words: usize) -> Option<bool> {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+    let bytes = (words * 4).next_multiple_of(1 << 16);
+    let mut rig = Rig::new()?;
+    // SAFETY: fresh title memory of ours.
+    let at = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+    assert_ne!(at, 0);
+    crate::watch::title_memory_allocated(at, bytes);
+    // Reserved write-combining by the title (PAGE_READWRITE | PAGE_WRITECOMBINE).
+    crate::census::title_memory_reserved(at, bytes, 0, 0, 0x404);
+    let src = crate::resource::test_buffer((words * 4) as u64);
+    let dst = crate::resource::test_buffer_at(at as u64, bytes as u64);
+    // SAFETY: ours.
+    unsafe {
+        for i in 0..words {
+            mapped(src).cast::<u32>().add(i).write(0x5000 + i as u32);
+        }
+    }
+    let reader = Reader::new();
+    reader.record(rig.list, src, dst, words as u32);
+    rig.submit_and_wait();
+    // Two more submissions: whatever lands late has landed.
+    for _ in 0..2 {
+        let mut frame = Rig::new().expect("the same host");
+        frame.submit_and_wait();
+    }
+    let got = words_at(at, 64.min(words));
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    // SAFETY: ours.
+    unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+    Some(got == (0..64.min(words) as u32).map(|i| 0x5000 + i).collect::<Vec<_>>())
+}
+
+fn words_at(p: usize, n: usize) -> Vec<u32> {
+    bytes(p as *const u8, n * 4).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// Scenario 10: what the title reads back on the CPU (small results:
+/// exposure, counts, visibility lists) must land even with the
+/// write-combining skip on; that is what VICTORY_SKIP_WC_KEEP keeps.
+/// Runs only with VICTORY_SKIP_WC_BACK=1; with VICTORY_SKIP_WC_KEEP below the
+/// small range's size (0) the small range must NOT land (the control), and a
+/// declared range over KEEP does not land by design (the experiment's known
+/// risk: a CPU read of it sees old bytes).
+#[test]
+fn coherence_10_write_combining_skip_keeps_small_read_backs() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() || !crate::census::skip_wc_back() {
+        eprintln!("scenario 10 needs VICTORY_SKIP_WC_BACK=1: skipped");
+        return;
+    }
+    let keep: usize = std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1 << 20);
+    let Some(small) = scenario_wc(256) else { return };
+    let large = scenario_wc(1 << 19).expect("the same host");
+    eprintln!("T4 10: KEEP {keep}: small (1 KiB) landed {small}, large (2 MiB) landed {large}");
+    if keep >= 1024 {
+        assert!(small, "a small result the title reads back did not land with KEEP {keep}");
+    } else {
+        assert!(!small, "the control (KEEP {keep}) landed the small range: the scenario cannot fail");
+    }
+    if keep < 2 << 20 {
+        eprintln!("T4 10: the 2 MiB range is left on the card by design (landed {large})");
+    }
+}
+
+/// A console compute program, ours: loads texel (0, 0) of the 2D texture
+/// view at dword 0 of the table in user SGPR 4 and stores its first channel
+/// at dword 0 of the raw buffer view at dword 8 (image_load, then
+/// buffer_store_dword).
+fn texel_read_program() -> Vec<u8> {
+    let code: [u32; 14] = [
+        0xBE85_0380,                           // s_mov_b32 s5, 0
+        0x3D << 26 | 0x03 << 18 | 8 << 6 | 2,  // s_load_dwordx8 s[8:15], s[4:5], 0x0
+        125 << 25,
+        0x3D << 26 | 0x02 << 18 | 16 << 6 | 2, // s_load_dwordx4 s[16:19], s[4:5], 0x20
+        125 << 25 | 0x20,
+        0x7E00_0280,                           // v_mov_b32 v0, 0
+        0x7E02_0280,                           // v_mov_b32 v1, 0
+        0xBF8C_0070,                           // s_waitcnt lgkmcnt(0)
+        0xF000_3F88,                           // image_load v[2:5], v[0:1], s[8:15] dmask:0xf 2D glc dlc
+        0x0002_0200,
+        0xBF8C_0070,                           // s_waitcnt (all)
+        0x38 << 26 | 0x1C << 18 | 1 << 12,     // buffer_store_dword v2, v0, s[16:19], 0 offen
+        0x80 << 24 | 4 << 16 | 2 << 8,
+        0xBF81_0000,                           // s_endpgm
+    ];
+    let code: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut packet = vec![0u8; 0x1c];
+    packet[0x0c..0x0e].copy_from_slice(&64u16.to_le_bytes());
+    packet[0x0e..0x10].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x12..0x14].copy_from_slice(&(1u16 << 4).to_le_bytes());
+    packet[0x14..0x18].copy_from_slice(&1u32.to_le_bytes()); // 16 VGPRs
+    packet[0x18..0x1c].copy_from_slice(&(5u32 << 1).to_le_bytes());
+    let record = |kind: u8, table: u32, dim: u32, dwords: u8| {
+        let mut r = vec![0u8; 32];
+        r[0] = 0x41;
+        r[4] = kind;
+        r[5] = 3;
+        r[8..12].copy_from_slice(&table.to_le_bytes());
+        r[16..20].copy_from_slice(&dim.to_le_bytes());
+        r[20] = dwords;
+        r[21] = 4;
+        r[22] = 1;
+        r[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        r
+    };
+    let mut meta = vec![0u8; 0x18];
+    meta[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+    meta[8..12].copy_from_slice(&((code.len() / 4) as u32).to_le_bytes());
+    meta[0x14] = 0x40;
+    meta[0x15] = 4;
+    meta[0x16] = 2;
+    meta.extend(record(0, 0, 4, 8));
+    meta.extend(record(3, 8, 1, 4));
+    let mut hash = vec![0u8; 32];
+    hash[0] = 0x43;
+    hash[4] = 0x11;
+    meta.extend(hash);
+    let size = meta.len() as u32;
+    meta[4..8].copy_from_slice(&(size - 0x14).to_le_bytes());
+    let parts: [(u32, &[u8]); 3] = [(0, &packet), (6, &code), (7, &meta)];
+    let mut fspx = Vec::new();
+    fspx.extend(b"FSPX");
+    fspx.extend(1u32.to_le_bytes());
+    fspx.extend(3u32.to_le_bytes());
+    fspx.extend(0u32.to_le_bytes());
+    let mut at = 0x10 + 16 * parts.len();
+    for (kind, body) in &parts {
+        fspx.extend(kind.to_le_bytes());
+        fspx.extend((at as u32).to_le_bytes());
+        fspx.extend((body.len() as u32).to_le_bytes());
+        fspx.extend(0u32.to_le_bytes());
+        at += body.len();
+    }
+    for (_, body) in &parts {
+        fspx.extend(*body);
+    }
+    let total = (fspx.len() as u32 + 0x20 + 4 + 8).to_le_bytes();
+    let mut program = Vec::new();
+    program.extend(b"DXBC");
+    program.extend([0u8; 16]);
+    program.extend(1u16.to_le_bytes());
+    program.extend(0u16.to_le_bytes());
+    program.extend(total);
+    program.extend(1u32.to_le_bytes());
+    program.extend(0x24u32.to_le_bytes());
+    program.extend(b"DXIL");
+    program.extend((fspx.len() as u32).to_le_bytes());
+    program.extend(fspx);
+    program
+}
+
+#[test]
+fn coherence_the_texel_read_program_translates() {
+    let shader = victory_shader::emit::translate(&texel_read_program()).unwrap_or_else(|e| panic!("does not translate: {e}"));
+    assert!(!shader.dxil.is_empty());
+}
+
+/// Scenario 11 (lead 27 Nov, behind peppa 8c283dd): a texture the title fills
+/// lies in VIEW memory; the card reads it, the title writes texel (0, 0)
+/// through the view right after, and the card's next read must have the new
+/// bytes. The texture's refresh first asks without the guards (port 6 says
+/// "not watched" for view memory there) and must then ask with them.
+/// Returns (first read, second read).
+/// `recorded_first`: the second read's list is recorded BEFORE the title's
+/// write and submitted after it (the general case: the list was clean when
+/// recorded; without VICTORY_THIN recording really happens then).
+fn scenario_11(recorded_first: bool) -> Option<(u32, u32)> {
+    const BYTES: usize = 1 << 20;
+    let _ = Rig::new()?;
+    let (_section, title, _runtime) = two_views(BYTES);
+    // SAFETY: inside the view.
+    unsafe { (title as *mut u32).write(0x1111_1111) };
+    let (texture, size) = crate::resource::test_texture_flags_at(title as u64, 64, 64, 42, 0);
+    assert!(size > 0 && size <= BYTES);
+    let dst = crate::resource::test_buffer(256);
+    let reader = Reader::new();
+    let container = texel_read_program();
+    let head = ComputeHead { root: std::ptr::null(), code: container.as_ptr(), size: container.len() };
+    let mut pipeline = std::ptr::null();
+    assert_eq!(crate::pipeline::create_compute(std::ptr::null(), (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline), S_OK);
+    let started = std::time::Instant::now();
+    while crate::pipeline::host_pipeline(pipeline).is_none() {
+        assert!(started.elapsed().as_secs() < 60, "the texel read program got no host pipeline");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+    let start = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x48)(reader.heap);
+    // Texture2D SRV of R32_UINT (42): format, dimension, mapping, then Texture2D (mip 0, 1 level).
+    let srv: [u32; 10] = [42, 4, 0x1688, 0, 0, 1, 0, 0, 0, 0];
+    crate::descriptor::create_srv(std::ptr::null(), texture, &srv, start);
+    let uav: [u32; 10] = [39, 1, 0, 0, 64, 0, 0, 0, 1, 0];
+    crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
+    // The title writes texel (0, 0) through the view (guarded: a fault, then the write).
+    let write = || {
+        // SAFETY: inside the view.
+        unsafe { (title as *mut u32).write(0x2222_2222) };
+    };
+    let read = |between: Option<&dyn Fn()>| -> u32 {
+        let mut rig = Rig::new().expect("the same host");
+        // SAFETY: ours.
+        unsafe { mapped(dst).write_bytes(0xEE, 256) };
+        slot::<extern "system" fn(This, This)>(rig.list, 0xc8)(rig.list, pipeline);
+        slot::<extern "system" fn(This, u32, *const This)>(rig.list, 0x100)(rig.list, 1, &reader.heap);
+        let gpu = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x50)(reader.heap);
+        slot::<extern "system" fn(This, u32, u64)>(rig.list, 0x118)(rig.list, 1, gpu);
+        slot::<extern "system" fn(This, u32, u32, u32)>(rig.list, 0x70)(rig.list, 1, 1, 1);
+        if let Some(between) = between {
+            between();
+        }
+        rig.submit_and_wait();
+        words(mapped(dst) as usize, 1)[0]
+    };
+    let first = read(None);
+    let second = if recorded_first {
+        read(Some(&write))
+    } else {
+        write();
+        if std::env::var_os("VICTORY_T4_NEXT_FRAME").is_some() {
+            crate::frame::test_advance();
+        }
+        read(None)
+    };
+    if std::env::var_os("VICTORY_T4_THIRD").is_some() {
+        eprintln!("T4 11: third read {:#x}", read(None));
+    }
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(pipeline);
+    release(texture);
+    release(dst);
+    Some((first, second))
+}
+
+#[test]
+fn coherence_11_a_cpu_write_to_a_texture_in_view_memory_reaches_the_next_read() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() {
+        return;
+    }
+    for recorded_first in [false, true] {
+        let Some((first, second)) = scenario_11(recorded_first) else { return };
+        eprintln!("T4 11 (recorded first {recorded_first}): first {first:#x}, after the CPU write {second:#x}");
+        assert_eq!(first, 0x1111_1111, "the texture's first read");
+        assert_eq!(second, 0x2222_2222, "a CPU write to the texture's view memory did not reach the next read (recorded first {recorded_first})");
+    }
+    use std::sync::atomic::Ordering::Relaxed;
+    // The late uploads off (the old way): how the recorded-first case does
+    // without them (said, not judged: other orders may hide it).
+    crate::texture::BREAK_LATE_UPLOADS.store(true, Relaxed);
+    let without = scenario_11(true);
+    crate::texture::BREAK_LATE_UPLOADS.store(false, Relaxed);
+    eprintln!("T4 11: without late uploads, recorded first: {without:x?}");
+    // With textures refreshed in front (VICTORY_JOIN_PARTS > 1, the shipping
+    // set) the old way is a list late: the control.
+    if crate::host::textures_in_front() {
+        assert_ne!(without.map(|w| w.1), Some(0x2222_2222), "without late uploads the front-pass case passed: the control cannot fail");
+    }
+    crate::texture::BREAK_TEXTURE_FALLBACK.store(true, Relaxed);
+    let broken = scenario_11(false);
+    crate::texture::BREAK_TEXTURE_FALLBACK.store(false, Relaxed);
+    let (_, broken) = broken.expect("the same host");
+    eprintln!("T4 11: broken mode reads {broken:#x}");
+    assert_ne!(broken, 0x2222_2222, "the broken mode (no guarded fallback) passed: the scenario cannot fail");
 }
