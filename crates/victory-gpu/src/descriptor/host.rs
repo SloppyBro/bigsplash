@@ -5353,6 +5353,59 @@ mod tests {
 
     /// The unsigned twin of a 16-bit float or signed format has its layout,
     /// and only buffer views in such a format are shown as another view.
+    /// The face view of a cube array is one the host device makes: a 2-D
+    /// array view of a 26-cube BC7 texture (32x32, 156 slices), made from the
+    /// words `array_view` gives, leaves the device in place (the first version's
+    /// description, read one word off, removed it in game).
+    #[test]
+    fn a_face_view_of_a_cube_array_is_made_on_the_host() {
+        let Some(host) = host() else {
+            return; // no host GPU
+        };
+        let device = &host.device;
+        let mut texture: Option<ID3D12Resource> = None;
+        // SAFETY: plain creations into our own objects.
+        unsafe {
+            device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                        Width: 32,
+                        Height: 32,
+                        DepthOrArraySize: 156,
+                        MipLevels: 1,
+                        Format: DXGI_FORMAT_BC7_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut texture,
+                )
+                .expect("a 26-cube BC7 texture");
+        }
+        let texture = texture.expect("made");
+        // SAFETY: a CPU-only heap of one view.
+        let heap: ID3D12DescriptorHeap = unsafe {
+            device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                NumDescriptors: 1,
+                ..Default::default()
+            })
+        }
+        .expect("a view heap");
+        let cube_array = [98, 10, 5768, 0, 0, 1, 0, 26, 0, 0];
+        let Some(View::Shader(_, Some(words))) = array_view(&View::Shader(7, Some(cube_array))) else {
+            panic!("a cube array is shown as a 2-D array");
+        };
+        let desc = srv_desc(&words);
+        // SAFETY: the view names the live texture; the heap is ours.
+        unsafe { device.CreateShaderResourceView(&texture, Some(&desc), heap.GetCPUDescriptorHandleForHeapStart()) };
+        assert_eq!(device_removed(), None, "the face view removed the device");
+    }
+
     /// A cube or cube-array view where a program reads a 2-D array
     /// (`HostShader::array_views`) is shown as a 2-D array over the same
     /// faces; other views are not (gs2_cell 231:156: 26 cubes of BC7, 32x32,
