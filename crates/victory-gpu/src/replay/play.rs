@@ -466,6 +466,9 @@ pub fn listing(folder: &Path, lists: (u32, u32), line: &mut dyn FnMut(&str)) -> 
     }
     let mut place = 0;
     for (i, s) in frame.submits.iter().enumerate() {
+        for (at, _) in s.lists.iter().enumerate().filter(|(_, l)| **l == MISSING) {
+            line(&format!("list MISSING (not recorded) of submission {i}, {at} of its {}", s.lists.len()));
+        }
         for &l in s.lists.iter().filter(|&&l| l != MISSING) {
             let here = place;
             place += 1;

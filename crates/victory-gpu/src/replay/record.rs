@@ -268,6 +268,9 @@ pub(super) struct ListState {
 struct ListInner {
     /// Recorded from its reset on.
     whole: bool,
+    /// When it was made or last reset (for the note of a list not recorded
+    /// whole).
+    reset: Option<std::time::Instant>,
     bytes: Vec<u8>,
     changes: Vec<Change>,
     closed: Option<(Option<Arc<Vec<u8>>>, Arc<Vec<Change>>)>,
@@ -286,6 +289,18 @@ impl ListState {
     /// reset.
     pub(super) fn closed(&self) -> Option<(Option<Arc<Vec<u8>>>, Arc<Vec<Change>>)> {
         lock(&self.inner).closed.clone()
+    }
+
+    /// Why the list's recording is not whole, for the log.
+    pub(super) fn why_not_whole(&self) -> String {
+        let inner = lock(&self.inner);
+        let age = inner.reset.map_or_else(|| "never".to_owned(), |t| format!("{:.0} ms ago", t.elapsed().as_secs_f64() * 1e3));
+        format!(
+            "type {}, recorded from its reset: {}, reset {age}, closed: {}",
+            self.kind,
+            inner.whole,
+            inner.closed.is_some()
+        )
     }
 }
 
@@ -1351,6 +1366,7 @@ unsafe extern "system" fn create_list(
                 let mut inner = lock(&state.inner);
                 inner.whole =
                     r.armed.load(Ordering::SeqCst) && kind == D3D12_COMMAND_LIST_TYPE_DIRECT;
+                inner.reset = Some(std::time::Instant::now());
                 begin(&mut inner, r, pso);
             }
             for q in all {
@@ -2008,6 +2024,7 @@ unsafe extern "system" fn list_reset(this: Ptr, allocator: Ptr, pso: Ptr) -> HRE
             inner.closed = None;
             inner.whole =
                 r.armed.load(Ordering::SeqCst) && state.kind == D3D12_COMMAND_LIST_TYPE_DIRECT.0;
+            inner.reset = Some(std::time::Instant::now());
             begin(&mut inner, r, pso);
         }
         hr

@@ -90,7 +90,25 @@ pub(super) fn submit(
         .zip(&closed)
         .filter(|(p, c)| !whole(c) && r.knows(**p))
         .count() as u32;
+    let submission = phase.submits - 1;
     if let Stage::Capturing(c) = &mut phase.stage {
+        // Which list of the captured frame is missing, and why (GOLDEN_FRAMES:
+        // gs2_intro's one list "not recorded whole").
+        for (at, (&p, closed)) in lists.iter().zip(&closed).enumerate() {
+            if !whole(closed) {
+                let why = r.list(p).map_or_else(
+                    || format!("not a list of the hooked device (known: {})", r.knows(p)),
+                    |l| l.why_not_whole(),
+                );
+                tracing::warn!(
+                    submission,
+                    at,
+                    of = lists.len(),
+                    list = format_args!("{p:?}"),
+                    "frame recorder: a list of the captured frame is not recorded whole: {why}"
+                );
+            }
+        }
         let commands: Vec<Option<Arc<Vec<u8>>>> = closed
             .iter()
             .map(|c| c.as_ref().and_then(|c| c.0.clone()))
