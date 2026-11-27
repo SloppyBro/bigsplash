@@ -237,7 +237,10 @@ mod bench {
             return;
         };
         let trace = super::read(&dir.join("trace.bin")).expect("trace.bin");
-        let bytes = std::fs::read(dir.join("bytes.bin")).unwrap_or_default();
+        // (Read as needed: a trace's bytes are gigabytes.)
+        let mut bytes = std::fs::File::open(dir.join("bytes.bin")).expect("bytes.bin");
+        let bytes_len = bytes.metadata().map_or(0, |m| m.len());
+        let mut scratch: Vec<u8> = Vec::new();
         // The copies the steps name, joined into the memory to map.
         let mut spans: Vec<(u64, u64)> = trace
             .iter()
@@ -275,7 +278,7 @@ mod bench {
             trace.len(),
             spans.len(),
             mapped >> 20,
-            bytes.len() >> 20
+            bytes_len >> 20
         );
         // Per submission: its moved bytes first (the title's writes), then
         // its steps, then the submission.
@@ -303,9 +306,11 @@ mod bench {
             for &(k, w, _) in records {
                 if k == Kind::Moved as u64 {
                     let (dst, len, off) = (w[0], w[1] as usize, w[2] as usize);
-                    if let Some(src) = bytes.get(off..off + len) {
+                    use std::io::{Read, Seek, SeekFrom};
+                    scratch.resize(len, 0);
+                    if bytes.seek(SeekFrom::Start(off as u64)).is_ok() && bytes.read_exact(&mut scratch).is_ok() {
                         // SAFETY: mapped above (a refresh copies a copy's own memory).
-                        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, len) };
+                        unsafe { std::ptr::copy_nonoverlapping(scratch.as_ptr(), dst as *mut u8, len) };
                     }
                 }
             }
