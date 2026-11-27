@@ -871,7 +871,8 @@ fn merge_on() -> bool {
         return on;
     }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_MERGE_SUBMISSIONS").is_some_and(|v| v == "1"))
+    // On by default (drops lane's stack, 27 Nov: -1.6 ms in-run on Series S); `=0` turns it off.
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MERGE_SUBMISSIONS").is_none_or(|v| v != "0"))
 }
 
 /// The longest a gathering waits for a part not translated yet

@@ -915,7 +915,8 @@ pub(crate) fn port_guard() -> bool {
     }
     // Read here: the switch of renderer port #6.
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_PORT_GUARD").is_ok_and(|v| v.trim() == "1"))
+    // On by default (drops lane's stack, 27 Nov: peppa's watch -8 / guards -8 ms); `=0` turns it off.
+    *ON.get_or_init(|| std::env::var("VICTORY_PORT_GUARD").map_or(true, |v| v.trim() != "0"))
 }
 
 #[cfg(test)]

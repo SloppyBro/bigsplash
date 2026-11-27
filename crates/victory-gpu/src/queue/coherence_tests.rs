@@ -1387,7 +1387,7 @@ fn coherence_10_write_combining_skip_keeps_small_read_backs() {
         eprintln!("scenario 10 needs VICTORY_SKIP_WC_BACK=1: skipped");
         return;
     }
-    let keep: usize = std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let keep: usize = std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1 << 20);
     let Some(small) = scenario_wc(256) else { return };
     let large = scenario_wc(1 << 19).expect("the same host");
     eprintln!("T4 10: KEEP {keep}: small (1 KiB) landed {small}, large (2 MiB) landed {large}");

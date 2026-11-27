@@ -59,7 +59,9 @@ pub fn title_memory_reserved(at: usize, len: usize, kind: u32, flags: u64, prote
 pub(crate) fn skip_wc_back() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = skip_wc_compare() || std::env::var_os("VICTORY_SKIP_WC_BACK").is_some_and(|v| v == "1");
+        // On by default with a 1 MiB keep (drops lane's stack, 27 Nov: -3.1 to -3.6 ms in four
+        // in-run A/Bs on Series S; T4 scenario 10); `=0` turns it off.
+        let on = skip_wc_compare() || std::env::var_os("VICTORY_SKIP_WC_BACK").is_none_or(|v| v != "0");
         if on {
             tracing::warn!("VICTORY_SKIP_WC_BACK=1: shader writes to write-combining title memory are NOT copied back (experiment)");
         }
@@ -117,7 +119,7 @@ pub(crate) fn skip_back(declared: (usize, usize), bytes: u64) -> bool {
     // results the title reads on the CPU (the picture went black without
     // them: exposure, likely). 0 (the default): none kept.
     static KEEP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let keep = *KEEP.get_or_init(|| std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    let keep = *KEEP.get_or_init(|| std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1 << 20));
     if declared.1.saturating_sub(declared.0) <= keep {
         return false;
     }

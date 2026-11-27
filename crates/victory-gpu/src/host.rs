@@ -2988,10 +2988,11 @@ fn late_blocked(runs: &[&HostList]) -> Option<usize> {
 fn fill_is_titles(src: usize, len: usize) -> bool {
     const SMALL: usize = 64 << 10;
     static MODE: OnceLock<u32> = OnceLock::new();
+    // `=2` by default (drops lane's stack, 27 Nov: -1 ms in-run on Series S); `=0` off.
     let mode = *MODE.get_or_init(|| match std::env::var("VICTORY_FILL_TITLE").ok().as_deref() {
         Some("1") => 1,
-        Some("2") => 2,
-        _ => 0,
+        Some("0") => 0,
+        _ => 2,
     });
     #[cfg(feature = "diagnostics")]
     let mode = crate::ab::pick("VICTORY_FILL_TITLE").map_or(mode, |on| if on { 2 } else { 0 });
@@ -3497,7 +3498,8 @@ fn land() {
 fn land_after_submission() {
     static WANTED: OnceLock<bool> = OnceLock::new();
     static ASIDE: OnceLock<Option<Mutex<std::sync::mpsc::Sender<()>>>> = OnceLock::new();
-    let wanted = *WANTED.get_or_init(|| std::env::var_os("VICTORY_LAND_ASIDE").is_some_and(|v| v == "1"));
+    // On by default (drops lane's stack, 27 Nov); `=0` turns it off.
+    let wanted = *WANTED.get_or_init(|| std::env::var_os("VICTORY_LAND_ASIDE").is_none_or(|v| v != "0"));
     #[cfg(feature = "diagnostics")]
     let wanted = crate::ab::pick("VICTORY_LAND_ASIDE").unwrap_or(wanted);
     if wanted {
