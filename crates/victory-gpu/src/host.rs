@@ -8299,6 +8299,14 @@ fn wide_fills() -> bool {
 /// buffer then holds (`texture.rs`, `dirty`) may come ahead of the refresh
 /// an earlier list of the submission asked for, not behind it. The texture
 /// is then uploaded by a later list too, once more than needed.
+/// Whether [`Batch::refresh_front`] refreshes textures too (`VICTORY_FRONT_TEXTURES=1`;
+/// off: a texture written by the title between two submissions reached the card
+/// one submission late that way, T4 scenario 11).
+fn front_textures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FRONT_TEXTURES").is_some_and(|v| v == "1"))
+}
+
 fn wide_textures() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_TEXTURES").is_none_or(|v| v != "0") && wide_refresh())
@@ -8413,7 +8421,10 @@ impl Batch {
                         touches.push(Touch::Refresh(key, *at, *at + *len));
                     }
                     Step::GpuWrite(shadow, ..) => touches.push(Touch::Write(std::sync::Arc::as_ptr(shadow) as usize)),
-                    Step::Texture(staging) if wide_textures() => {
+                    // Textures are left to the steps (`VICTORY_FRONT_TEXTURES=1`: in
+                    // front, as before): refreshed here they reached the card one
+                    // submission late (T4 scenario 11, drops lane 27 Nov).
+                    Step::Texture(staging) if wide_textures() && front_textures() => {
                         if self.texture_due(staging) {
                             due.push(staging.clone());
                         }
