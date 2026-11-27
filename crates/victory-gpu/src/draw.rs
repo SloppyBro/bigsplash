@@ -146,6 +146,12 @@ const DEPTH_READ: u32 = 0x20;
 const SHADER_RESOURCE: u32 = 0x40 | 0x80;
 
 thread_local! {
+    /// Why the last [`State::prepare_for`] or [`State::bind`] returned false, for the log of
+    /// indirect executions dropped there (diagnostics: which program and why).
+    static PREPARE_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+thread_local! {
     /// While a draw is prepared (`State::bind`, then its targets' states):
     /// the depth target the draw only tests (0: none, or one it writes),
     /// and whether a view its shaders read is of that same texture.
@@ -1459,13 +1465,16 @@ impl State {
     fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool) -> bool {
         #[cfg(feature = "diagnostics")]
         if crate::pipeline::is_skipped(self.pipeline as This) {
+            PREPARE_WHY.set("its shader is skipped (diagnostics)");
             return false;
         }
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            PREPARE_WHY.set("no host pipeline");
             return false;
         };
         if p.compute || p.mesh != mesh {
             once!(mesh, "a draw or mesh dispatch with another kind of pipeline");
+            PREPARE_WHY.set("a pipeline of another kind (compute/mesh)");
             return false;
         }
         if p.rects && self.topology != RECTANGLES {
@@ -1506,6 +1515,7 @@ impl State {
         if indexed {
             let v = self.index;
             let Some(shadow) = crate::shadow::find_any(v.address, u64::from(v.size)) else {
+                PREPARE_WHY.set("the index buffer is in no title buffer");
                 return false;
             };
             shadow.refresh(list, v.address, u64::from(v.size));
@@ -1650,6 +1660,7 @@ impl State {
             STORES.set(true);
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
+                PREPARE_WHY.set("a descriptor table found no free slots");
                 return false;
             }
             if stage.shader.ambient.is_some() {
@@ -1671,6 +1682,7 @@ impl State {
                 };
                 let Some(ready) = self.memory_ready(list, &t, compute, use_) else {
                     once!("a shader that reads title memory by address without a view heap to hold its views: the draw is dropped");
+                    PREPARE_WHY.set("title memory by address without a view heap");
                     return false;
                 };
                 Some(ready)
@@ -1774,6 +1786,7 @@ impl State {
                         once!(slot, "a shader reads a root view the title did not set");
                         // A table left unset is undefined: a null view.
                         if tabled && !self.root_srv_table(list, None, param, compute, false) {
+                            PREPARE_WHY.set("an unset root view's null table failed");
                             return false;
                         }
                         continue;
@@ -1786,6 +1799,7 @@ impl State {
                         });
                     if tabled {
                         if !self.root_srv_table(list, Some(address), param, compute, biased) {
+                            PREPARE_WHY.set("a root view's table failed");
                             return false;
                         }
                         continue;
@@ -1837,6 +1851,7 @@ impl State {
                     }
                 };
                 if !self.root_uav(list, address, param, compute, writes) {
+                    PREPARE_WHY.set("a root UAV could not be given a view");
                     return false;
                 }
             }
@@ -4487,6 +4502,7 @@ impl State {
                 (bounded, 0)
             }
         };
+        PREPARE_WHY.set("unnamed");
         let ran = match kind {
             DRAW | INDEXED => self.prepare(list, kind == INDEXED),
             MESH => self.prepare_for(list, false, true),
@@ -4494,7 +4510,10 @@ impl State {
             _ => false,
         };
         if !ran {
-            why("prepare failed");
+            // Which program, and the step that refused it (the 5 s burst of a play run at 19:54
+            // named only the kind).
+            let hashes: Vec<&str> = p.stages.iter().map(|stage| stage.shader.hash.as_str()).collect();
+            why(&format!("prepare failed: {} [{}]", PREPARE_WHY.get(), hashes.join(" ")));
             return false;
         }
         let mut indirect_afters: crate::capsule_cap::Afters = None;
