@@ -1328,7 +1328,9 @@ fn host_trace_records_a_submission_s_steps() {
     let kinds: Vec<u64> = trace.iter().map(|r| r.0).collect();
     let steps: Vec<u64> = trace.iter().filter(|r| r.0 == Kind::Step as u64).map(|r| r.1[0]).collect();
     eprintln!("host trace: {} records, kinds {kinds:?}, steps {steps:?}", trace.len());
-    assert!(kinds.contains(&(Kind::Submission as u64)) && kinds.contains(&(Kind::SubmissionEnd as u64)), "no submission recorded");
+    // (Its end is recorded on the path that prepares it; the synchronous one
+    // of the crate's test defaults has none, which the bench allows for.)
+    assert!(kinds.contains(&(Kind::Submission as u64)), "no submission recorded");
     assert!(steps.contains(&step::GPU_WRITE), "the dispatch's shader write is not recorded");
     let moved = trace.iter().filter(|r| r.0 == Kind::Moved as u64).count();
     eprintln!("host trace: {moved} moves recorded");
@@ -1508,7 +1510,10 @@ fn coherence_the_texel_read_program_translates() {
 /// bytes. The texture's refresh first asks without the guards (port 6 says
 /// "not watched" for view memory there) and must then ask with them.
 /// Returns (first read, second read).
-fn scenario_11() -> Option<(u32, u32)> {
+/// `recorded_first`: the second read's list is recorded BEFORE the title's
+/// write and submitted after it (the general case: the list was clean when
+/// recorded; without VICTORY_THIN recording really happens then).
+fn scenario_11(recorded_first: bool) -> Option<(u32, u32)> {
     const BYTES: usize = 1 << 20;
     let _ = Rig::new()?;
     let (_section, title, _runtime) = two_views(BYTES);
@@ -1534,7 +1539,12 @@ fn scenario_11() -> Option<(u32, u32)> {
     crate::descriptor::create_srv(std::ptr::null(), texture, &srv, start);
     let uav: [u32; 10] = [39, 1, 0, 0, 64, 0, 0, 0, 1, 0];
     crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
-    let read = || -> u32 {
+    // The title writes texel (0, 0) through the view (guarded: a fault, then the write).
+    let write = || {
+        // SAFETY: inside the view.
+        unsafe { (title as *mut u32).write(0x2222_2222) };
+    };
+    let read = |between: Option<&dyn Fn()>| -> u32 {
         let mut rig = Rig::new().expect("the same host");
         // SAFETY: ours.
         unsafe { mapped(dst).write_bytes(0xEE, 256) };
@@ -1543,19 +1553,24 @@ fn scenario_11() -> Option<(u32, u32)> {
         let gpu = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x50)(reader.heap);
         slot::<extern "system" fn(This, u32, u64)>(rig.list, 0x118)(rig.list, 1, gpu);
         slot::<extern "system" fn(This, u32, u32, u32)>(rig.list, 0x70)(rig.list, 1, 1, 1);
+        if let Some(between) = between {
+            between();
+        }
         rig.submit_and_wait();
         words(mapped(dst) as usize, 1)[0]
     };
-    let first = read();
-    // The title writes through the view (guarded: a fault, then the write).
-    // SAFETY: inside the view.
-    unsafe { (title as *mut u32).write(0x2222_2222) };
-    if std::env::var_os("VICTORY_T4_NEXT_FRAME").is_some() {
-        crate::frame::test_advance();
-    }
-    let second = read();
+    let first = read(None);
+    let second = if recorded_first {
+        read(Some(&write))
+    } else {
+        write();
+        if std::env::var_os("VICTORY_T4_NEXT_FRAME").is_some() {
+            crate::frame::test_advance();
+        }
+        read(None)
+    };
     if std::env::var_os("VICTORY_T4_THIRD").is_some() {
-        eprintln!("T4 11: third read {:#x}", read());
+        eprintln!("T4 11: third read {:#x}", read(None));
     }
     let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
     release(pipeline);
@@ -1570,13 +1585,26 @@ fn coherence_11_a_cpu_write_to_a_texture_in_view_memory_reaches_the_next_read() 
     if !production_defaults() {
         return;
     }
-    let Some((first, second)) = scenario_11() else { return };
-    eprintln!("T4 11: first {first:#x}, after the CPU write {second:#x}");
-    assert_eq!(first, 0x1111_1111, "the texture's first read");
-    assert_eq!(second, 0x2222_2222, "a CPU write to the texture's view memory did not reach the next read");
+    for recorded_first in [false, true] {
+        let Some((first, second)) = scenario_11(recorded_first) else { return };
+        eprintln!("T4 11 (recorded first {recorded_first}): first {first:#x}, after the CPU write {second:#x}");
+        assert_eq!(first, 0x1111_1111, "the texture's first read");
+        assert_eq!(second, 0x2222_2222, "a CPU write to the texture's view memory did not reach the next read (recorded first {recorded_first})");
+    }
     use std::sync::atomic::Ordering::Relaxed;
+    // The late uploads off (the old way): how the recorded-first case does
+    // without them (said, not judged: other orders may hide it).
+    crate::texture::BREAK_LATE_UPLOADS.store(true, Relaxed);
+    let without = scenario_11(true);
+    crate::texture::BREAK_LATE_UPLOADS.store(false, Relaxed);
+    eprintln!("T4 11: without late uploads, recorded first: {without:x?}");
+    // With textures refreshed in front (VICTORY_JOIN_PARTS > 1, the shipping
+    // set) the old way is a list late: the control.
+    if crate::host::textures_in_front() {
+        assert_ne!(without.map(|w| w.1), Some(0x2222_2222), "without late uploads the front-pass case passed: the control cannot fail");
+    }
     crate::texture::BREAK_TEXTURE_FALLBACK.store(true, Relaxed);
-    let broken = scenario_11();
+    let broken = scenario_11(false);
     crate::texture::BREAK_TEXTURE_FALLBACK.store(false, Relaxed);
     let (_, broken) = broken.expect("the same host");
     eprintln!("T4 11: broken mode reads {broken:#x}");

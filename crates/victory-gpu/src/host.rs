@@ -2405,6 +2405,10 @@ enum Step {
 struct Deferred {
     /// Destination, source, bytes.
     copies: Vec<Step>,
+    /// Textures the list samples with no upload of its own recorded (their
+    /// staging buffer was clean): uploaded in the prelude if the
+    /// submission's check finds them written ([`crate::texture::late_uploads`]).
+    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -5991,16 +5995,21 @@ impl Host {
         stage.next("submit: the lists' steps");
         for list in runs {
             list.run_deferred(&mut batch, &air, |i| own.as_ref().is_some_and(|own| own.takes(list, i)));
+        }
+        batch.fill();
+        stage.next("submit: the last refreshes");
+        batch.flush();
+        crate::watch::ask_once_end();
+        // The preludes, in the lists' order, once every refresh is done: a
+        // prelude uploads what the checks found the title wrote
+        // ([`crate::texture::late_uploads`]).
+        for list in runs {
             firsts.push(lists.len());
             if let Some(prelude) = list.prelude() {
                 lists.push(Some(prelude));
             }
             lists.push(list.list.cast().ok());
         }
-        batch.fill();
-        stage.next("submit: the last refreshes");
-        batch.flush();
-        crate::watch::ask_once_end();
         #[cfg(feature = "diagnostics")]
         split.part(2);
         stage.next("submit: snapshots");
@@ -7038,6 +7047,11 @@ impl HostList {
         // The copies (depth texture, twin, whether into the twin); the
         // sides are then as this list leaves them.
         let mut syncs = Vec::new();
+        // Textures the submission's check found written that the list
+        // recorded no upload of ([`crate::texture::late_uploads`]): taken
+        // here, in submission order, so later lists do not upload them again.
+        let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)> =
+            std::mem::take(&mut self.deferred().late_uploads).into_iter().filter(|(staging, _)| staging.take_late()).collect();
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
             let real = u.twin.behind.load(Ordering::Relaxed);
@@ -7059,13 +7073,18 @@ impl HostList {
         let mut to_copy = Vec::new();
         let mut barriers = Vec::new();
         let mut copying = std::collections::HashMap::new();
-        for (depth, twin, colour) in &syncs {
+        let uploads = late.iter().map(|(_, copy)| (copy, COPY_DEST));
+        let syncing = syncs.iter().flat_map(|(depth, twin, colour)| {
             let (from, to) = if *colour {
                 (depth, &twin.colour)
             } else {
                 (&twin.colour, depth)
             };
-            for (texture, state) in [(from, COPY_SOURCE), (to, COPY_DEST)] {
+            [(from, COPY_SOURCE), (to, COPY_DEST)]
+        });
+        let moved: Vec<(&std::sync::Arc<crate::resource::HostTexture>, u32)> = syncing.chain(uploads).collect();
+        {
+            for &(texture, state) in &moved {
                 let key = std::sync::Arc::as_ptr(texture) as usize;
                 let real = texture.state.load(Ordering::Relaxed);
                 copying.insert(key, state);
@@ -7091,7 +7110,7 @@ impl HostList {
             (real != *first)
                 .then(|| transition(&copy.texture, host_state(real), host_state(*first)))
         }));
-        if barriers.is_empty() && syncs.is_empty() {
+        if barriers.is_empty() && syncs.is_empty() && late.is_empty() {
             return None;
         }
         let Some((allocator, list)) = self
@@ -7111,6 +7130,9 @@ impl HostList {
                 }
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
+                }
+                for (staging, copy) in &late {
+                    staging.record_copies(list, &copy.texture);
                 }
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);
@@ -7683,6 +7705,18 @@ impl HostList {
     /// submitted, keeping it alive until the list is reset.
     pub(crate) fn defer_texture(&self, staging: std::sync::Arc<crate::texture::Staging>) {
         self.deferred().copies.push(Step::Texture(staging));
+    }
+
+    /// See [`Deferred::late_uploads`].
+    pub(crate) fn note_late_upload(
+        &self,
+        staging: std::sync::Arc<crate::texture::Staging>,
+        copy: std::sync::Arc<crate::resource::HostTexture>,
+    ) {
+        let mut deferred = self.deferred();
+        if !deferred.late_uploads.iter().any(|(s, _)| std::sync::Arc::ptr_eq(s, &staging)) {
+            deferred.late_uploads.push((staging, copy));
+        }
     }
 
     /// A copy source owned exclusively by this list until reset after its
@@ -8299,9 +8333,11 @@ fn wide_fills() -> bool {
 /// buffer then holds (`texture.rs`, `dirty`) may come ahead of the refresh
 /// an earlier list of the submission asked for, not behind it. The texture
 /// is then uploaded by a later list too, once more than needed.
-/// Whether [`Batch::refresh_front`] refreshes textures too (`VICTORY_FRONT_TEXTURES=1`;
-/// off: a texture written by the title between two submissions reached the card
-/// one submission late that way, T4 scenario 11).
+/// Whether [`Batch::refresh_front`] refreshes textures too (on by default;
+/// `VICTORY_FRONT_TEXTURES=0`: left to the steps). Refreshed in front, a
+/// texture the title wrote between two submissions reached the card one list
+/// late until the late uploads ([`crate::texture::late_uploads`]) put it into
+/// the list's prelude (T4 scenario 11).
 fn front_textures() -> bool {
     // In-run A/B (diagnostics builds): `VICTORY_AB=<s>,VICTORY_FRONT_TEXTURES`.
     #[cfg(feature = "diagnostics")]
@@ -8309,7 +8345,13 @@ fn front_textures() -> bool {
         return on;
     }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FRONT_TEXTURES").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FRONT_TEXTURES").is_none_or(|v| v != "0"))
+}
+
+/// Whether textures are refreshed in front of a submission's steps (T4).
+#[cfg(test)]
+pub(crate) fn textures_in_front() -> bool {
+    refresh_front() && wide_textures() && front_textures()
 }
 
 fn wide_textures() -> bool {

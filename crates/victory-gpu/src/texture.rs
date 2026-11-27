@@ -545,6 +545,10 @@ pub(crate) fn let_go_idle() {
     }
 }
 
+/// T4 (tests only): [`late_uploads`] off, as before.
+#[cfg(test)]
+pub(crate) static BREAK_LATE_UPLOADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// T4's broken mode for scenario 11 (tests only).
 #[cfg(test)]
 pub(crate) static BREAK_TEXTURE_FALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -829,6 +833,13 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
     if !baking && staging.uploaded.load(Relaxed) && !staging.dirty.load(Relaxed) {
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexSkipped, 1);
+        // If this submission's check finds the title wrote it, the upload is
+        // recorded in the list's prelude ([`late_uploads`]): what the list
+        // samples is what the title wrote before the submission, as on the
+        // console, not one list late.
+        if late_uploads() && !staging.on_demand && !staging.movie_plane() {
+            list.note_late_upload(staging.clone(), copy.clone());
+        }
         list.defer_texture(staging);
         return;
     }
@@ -883,6 +894,63 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
             crate::descriptor::host::levels_waiting(staging.memory as u64);
         }
     });
+}
+
+/// Whether a list that recorded no upload of a texture (its staging buffer
+/// was clean when the list was recorded) gets one in its prelude when the
+/// submission's check finds the title wrote the texture since
+/// (`VICTORY_LATE_UPLOADS=0`: not; the next list that samples it uploads, a
+/// list late, as before). T4 scenario 11.
+pub(crate) fn late_uploads() -> bool {
+    #[cfg(test)]
+    if BREAK_LATE_UPLOADS.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_LATE_UPLOADS") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LATE_UPLOADS").is_none_or(|v| v != "0"))
+}
+
+impl Staging {
+    /// For a prelude ([`late_uploads`]): whether the submission's check
+    /// detiled the title's bytes since a list last uploaded them. Taken: the
+    /// caller records the upload.
+    pub(crate) fn take_late(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.dirty.swap(false, Relaxed)
+    }
+
+    /// Records the copies of the staging buffer into `texture`, its
+    /// subresources from the first held on (the texture in the copy
+    /// destination state; no states changed here).
+    pub(crate) fn record_copies(&self, list: &ID3D12GraphicsCommandList, texture: &ID3D12Resource) {
+        for (i, footprint) in self.footprints.iter().enumerate() {
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: a borrowed pointer the location never releases.
+                pResource: unsafe { std::mem::transmute_copy(texture) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    SubresourceIndex: self.first - self.level0 + i as u32,
+                },
+            };
+            let from = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(&self.buffer) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: self.base + footprint.Offset,
+                        ..*footprint
+                    },
+                },
+            };
+            // SAFETY: an open list; both locations name live resources.
+            unsafe { list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
+        }
+    }
 }
 
 fn record_upload(
