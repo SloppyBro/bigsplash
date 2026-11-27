@@ -62,6 +62,8 @@ pub(crate) struct Lowered {
     pub root_uavs: Vec<u8>,
     /// See [`super::HostShader::half_views`].
     pub half_views: Vec<(u8, u32)>,
+    /// See [`super::HostShader::array_views`].
+    pub array_views: Vec<(u8, u32)>,
     pub user_data: Vec<UserData>,
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
@@ -305,6 +307,8 @@ struct Lower<'a> {
     /// Table descriptors read or written sixteen bits a channel
     /// ([`super::HostShader::half_views`]): root parameter, dword offset.
     half_views: std::collections::BTreeSet<(u8, u32)>,
+    /// Table textures read as 2-D arrays ([`super::HostShader::array_views`]).
+    array_views: std::collections::BTreeSet<(u8, u32)>,
     /// [`Self::places_read_as_halves`], found before the code is lowered.
     halves_only: std::collections::BTreeSet<(u8, u32)>,
     samplers: Vec<[u32; 4]>,
@@ -2093,6 +2097,7 @@ impl<'a> Lower<'a> {
             user_data: None,
             user_reads: BTreeMap::new(),
             half_views: Default::default(),
+            array_views: Default::default(),
             halves_only: Default::default(),
             samplers: Vec::new(),
             descriptors: x
@@ -3101,6 +3106,7 @@ impl<'a> Lower<'a> {
         let root_srvs = self.s.root_srvs.iter().map(|r| r.0).collect();
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let half_views = std::mem::take(&mut self.half_views).into_iter().collect();
+        let array_views = std::mem::take(&mut self.array_views).into_iter().collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
         Ok(Lowered {
@@ -3110,6 +3116,7 @@ impl<'a> Lower<'a> {
             root_srvs,
             root_uavs,
             half_views,
+            array_views,
             #[cfg(test)]
             nonuniform_handles: self.s.nonuniform_handles,
             #[cfg(test)]
@@ -7325,6 +7332,15 @@ impl<'a> Lower<'a> {
                     5 => 7,
                     _ => return Err("an image dimension (cube or MSAA)"),
                 };
+                // A 2-D array read from a fixed place in a table: the title's view there may be a
+                // cube or cube array, which the console's instruction (dim 2D array) reads as its
+                // faces; the host is told (`HostShader::array_views`).
+                if kind == 7
+                    && u == 0
+                    && let Some(place) = self.table_place(&Source::Loaded { load: site, first })
+                {
+                    self.array_views.insert(place);
+                }
                 ((kind | u, 0x409), Some(kind))
             }
             Fields::Buffer { idxen, format, .. } => {

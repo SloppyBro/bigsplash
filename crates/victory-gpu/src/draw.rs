@@ -1656,7 +1656,7 @@ impl State {
             if t.stores && crate::picked::on() && crate::picked::picks(&stage.shader, &t.picks) {
                 crate::picked::runs_in(list);
             }
-            let made = self.tables(list, &t.tables, &t.host.half_views, compute);
+            let made = self.tables(list, &t.tables, &t.host.half_views, &t.host.array_views, compute);
             STORES.set(true);
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
@@ -3797,6 +3797,7 @@ impl State {
         list: &HostList,
         plan: &TablePlan,
         half: &[(u8, u32)],
+        arrays: &[(u8, u32)],
         compute: bool,
     ) -> Few<(u8, u32), 16> {
         let mut fresh = [0u64; 4];
@@ -3827,6 +3828,33 @@ impl State {
             };
             crate::descriptor::host::half_view(&crate::descriptor::view(table + u64::from(at) * 4)?)
         };
+        // The view shown at dword `at` of the table in root parameter `slot` if the shader reads
+        // a 2-D array there and the title's view is a cube or cube array (`arrays`,
+        // `HostShader::array_views`): a 2-D array view over its faces.
+        let arrayed = |state: &Self, slot: u8, at: u32| -> Option<View> {
+            if !arrays.contains(&(slot, at)) {
+                return None;
+            }
+            let Some(&Root::Table(table)) = state.roots_ref(compute).get(usize::from(slot)) else {
+                return None;
+            };
+            crate::descriptor::host::array_view(&crate::descriptor::view(table + u64::from(at) * 4)?)
+        };
+        // Either re-shown view, at dword `at` of `slot`'s table.
+        let shown = |state: &Self, slot: u8, at: u32| halved(state, slot, at).or_else(|| arrayed(state, slot, at));
+        let reshown = |slot: u8, at: u32| half.contains(&(slot, at)) || arrays.contains(&(slot, at));
+        for &(slot, at) in arrays {
+            let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
+                continue;
+            };
+            if crate::descriptor::view(table + u64::from(at) * 4)
+                .as_ref()
+                .and_then(crate::descriptor::host::array_view)
+                .is_some()
+            {
+                fresh[usize::from(slot / 64)] |= 1u64 << (slot % 64);
+            }
+        }
         for &(slot, at) in half {
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
                 continue;
@@ -3885,7 +3913,7 @@ impl State {
             selected.sort_unstable();
             selected.dedup();
             // (Past the entries' range starts: the views it moves halves through.)
-            let halves_end = half.iter().filter(|h| h.0 == slot).map(|h| h.1 / 8).max().unwrap_or(0);
+            let halves_end = half.iter().chain(arrays).filter(|h| h.0 == slot).map(|h| h.1 / 8).max().unwrap_or(0);
             let n = (group.max_dword / 8).max(selected.last().copied().unwrap_or(0)).max(halves_end) + 1;
             let last = table.checked_add(u64::from(n - 1) * 32);
             if n > crate::descriptor::host::DYNAMIC
@@ -3903,7 +3931,7 @@ impl State {
                     h.add(unsafe { (at as *const [u32; 3]).read_unaligned() });
                     // (Another table than the same slots made for a shader
                     // that reads them in the title's formats.)
-                    if half.contains(&(slot, k * 8)) {
+                    if reshown(slot, k * 8) {
                         h.add([u32::MAX, k, u32::from(slot)]);
                     }
                 }
@@ -3998,7 +4026,7 @@ impl State {
                 // A view this list has made before: its descriptor copied,
                 // and nothing more if nothing changed in the list since.
                 if list_views
-                    && !half.contains(&(slot, k * 8))
+                    && !reshown(slot, k * 8)
                     && let Some(words) = crate::descriptor::record_at(table + u64::from(k) * 32)
                     && let Some(mut listed) = host.make_listed(recording, words, index)
                 {
@@ -4051,7 +4079,7 @@ impl State {
                         host.constant_at(index, &buffer, gpu, size);
                     }
                     Some(view) => {
-                        match halved(self, slot, k * 8) {
+                        match shown(self, slot, k * 8) {
                             Some(shown) => host.make_at(index, &shown),
                             None => host.make_at(index, &view),
                         }
