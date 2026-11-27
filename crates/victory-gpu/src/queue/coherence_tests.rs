@@ -1407,3 +1407,175 @@ fn coherence_10_write_combining_skip_keeps_small_read_backs() {
         eprintln!("T4 10: the 2 MiB range is left on the card by design (landed {large})");
     }
 }
+
+/// A console compute program, ours: loads texel (0, 0) of the 2D texture
+/// view at dword 0 of the table in user SGPR 4 and stores its first channel
+/// at dword 0 of the raw buffer view at dword 8 (image_load, then
+/// buffer_store_dword).
+fn texel_read_program() -> Vec<u8> {
+    let code: [u32; 14] = [
+        0xBE85_0380,                           // s_mov_b32 s5, 0
+        0x3D << 26 | 0x03 << 18 | 8 << 6 | 2,  // s_load_dwordx8 s[8:15], s[4:5], 0x0
+        125 << 25,
+        0x3D << 26 | 0x02 << 18 | 16 << 6 | 2, // s_load_dwordx4 s[16:19], s[4:5], 0x20
+        125 << 25 | 0x20,
+        0x7E00_0280,                           // v_mov_b32 v0, 0
+        0x7E02_0280,                           // v_mov_b32 v1, 0
+        0xBF8C_0070,                           // s_waitcnt lgkmcnt(0)
+        0xF000_3F88,                           // image_load v[2:5], v[0:1], s[8:15] dmask:0xf 2D glc dlc
+        0x0002_0200,
+        0xBF8C_0070,                           // s_waitcnt (all)
+        0x38 << 26 | 0x1C << 18 | 1 << 12,     // buffer_store_dword v2, v0, s[16:19], 0 offen
+        0x80 << 24 | 4 << 16 | 2 << 8,
+        0xBF81_0000,                           // s_endpgm
+    ];
+    let code: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut packet = vec![0u8; 0x1c];
+    packet[0x0c..0x0e].copy_from_slice(&64u16.to_le_bytes());
+    packet[0x0e..0x10].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x10..0x12].copy_from_slice(&1u16.to_le_bytes());
+    packet[0x12..0x14].copy_from_slice(&(1u16 << 4).to_le_bytes());
+    packet[0x14..0x18].copy_from_slice(&1u32.to_le_bytes()); // 16 VGPRs
+    packet[0x18..0x1c].copy_from_slice(&(5u32 << 1).to_le_bytes());
+    let record = |kind: u8, table: u32, dim: u32, dwords: u8| {
+        let mut r = vec![0u8; 32];
+        r[0] = 0x41;
+        r[4] = kind;
+        r[5] = 3;
+        r[8..12].copy_from_slice(&table.to_le_bytes());
+        r[16..20].copy_from_slice(&dim.to_le_bytes());
+        r[20] = dwords;
+        r[21] = 4;
+        r[22] = 1;
+        r[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        r
+    };
+    let mut meta = vec![0u8; 0x18];
+    meta[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+    meta[8..12].copy_from_slice(&((code.len() / 4) as u32).to_le_bytes());
+    meta[0x14] = 0x40;
+    meta[0x15] = 4;
+    meta[0x16] = 2;
+    meta.extend(record(0, 0, 4, 8));
+    meta.extend(record(3, 8, 1, 4));
+    let mut hash = vec![0u8; 32];
+    hash[0] = 0x43;
+    hash[4] = 0x11;
+    meta.extend(hash);
+    let size = meta.len() as u32;
+    meta[4..8].copy_from_slice(&(size - 0x14).to_le_bytes());
+    let parts: [(u32, &[u8]); 3] = [(0, &packet), (6, &code), (7, &meta)];
+    let mut fspx = Vec::new();
+    fspx.extend(b"FSPX");
+    fspx.extend(1u32.to_le_bytes());
+    fspx.extend(3u32.to_le_bytes());
+    fspx.extend(0u32.to_le_bytes());
+    let mut at = 0x10 + 16 * parts.len();
+    for (kind, body) in &parts {
+        fspx.extend(kind.to_le_bytes());
+        fspx.extend((at as u32).to_le_bytes());
+        fspx.extend((body.len() as u32).to_le_bytes());
+        fspx.extend(0u32.to_le_bytes());
+        at += body.len();
+    }
+    for (_, body) in &parts {
+        fspx.extend(*body);
+    }
+    let total = (fspx.len() as u32 + 0x20 + 4 + 8).to_le_bytes();
+    let mut program = Vec::new();
+    program.extend(b"DXBC");
+    program.extend([0u8; 16]);
+    program.extend(1u16.to_le_bytes());
+    program.extend(0u16.to_le_bytes());
+    program.extend(total);
+    program.extend(1u32.to_le_bytes());
+    program.extend(0x24u32.to_le_bytes());
+    program.extend(b"DXIL");
+    program.extend((fspx.len() as u32).to_le_bytes());
+    program.extend(fspx);
+    program
+}
+
+#[test]
+fn coherence_the_texel_read_program_translates() {
+    let shader = victory_shader::emit::translate(&texel_read_program()).unwrap_or_else(|e| panic!("does not translate: {e}"));
+    assert!(!shader.dxil.is_empty());
+}
+
+/// Scenario 11 (lead 27 Nov, behind peppa 8c283dd): a texture the title fills
+/// lies in VIEW memory; the card reads it, the title writes texel (0, 0)
+/// through the view right after, and the card's next read must have the new
+/// bytes. The texture's refresh first asks without the guards (port 6 says
+/// "not watched" for view memory there) and must then ask with them.
+/// Returns (first read, second read).
+fn scenario_11() -> Option<(u32, u32)> {
+    const BYTES: usize = 1 << 20;
+    let _ = Rig::new()?;
+    let (_section, title, _runtime) = two_views(BYTES);
+    // SAFETY: inside the view.
+    unsafe { (title as *mut u32).write(0x1111_1111) };
+    let (texture, size) = crate::resource::test_texture_flags_at(title as u64, 64, 64, 42, 0);
+    assert!(size > 0 && size <= BYTES);
+    let dst = crate::resource::test_buffer(256);
+    let reader = Reader::new();
+    let container = texel_read_program();
+    let head = ComputeHead { root: std::ptr::null(), code: container.as_ptr(), size: container.len() };
+    let mut pipeline = std::ptr::null();
+    assert_eq!(crate::pipeline::create_compute(std::ptr::null(), (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline), S_OK);
+    let started = std::time::Instant::now();
+    while crate::pipeline::host_pipeline(pipeline).is_none() {
+        assert!(started.elapsed().as_secs() < 60, "the texel read program got no host pipeline");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+    let start = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x48)(reader.heap);
+    // Texture2D SRV of R32_UINT (42): format, dimension, mapping, then Texture2D (mip 0, 1 level).
+    let srv: [u32; 10] = [42, 4, 0x1688, 0, 0, 1, 0, 0, 0, 0];
+    crate::descriptor::create_srv(std::ptr::null(), texture, &srv, start);
+    let uav: [u32; 10] = [39, 1, 0, 0, 64, 0, 0, 0, 1, 0];
+    crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
+    let read = || -> u32 {
+        let mut rig = Rig::new().expect("the same host");
+        // SAFETY: ours.
+        unsafe { mapped(dst).write_bytes(0xEE, 256) };
+        slot::<extern "system" fn(This, This)>(rig.list, 0xc8)(rig.list, pipeline);
+        slot::<extern "system" fn(This, u32, *const This)>(rig.list, 0x100)(rig.list, 1, &reader.heap);
+        let gpu = slot::<extern "system" fn(This) -> u64>(reader.heap, 0x50)(reader.heap);
+        slot::<extern "system" fn(This, u32, u64)>(rig.list, 0x118)(rig.list, 1, gpu);
+        slot::<extern "system" fn(This, u32, u32, u32)>(rig.list, 0x70)(rig.list, 1, 1, 1);
+        rig.submit_and_wait();
+        words(mapped(dst) as usize, 1)[0]
+    };
+    let first = read();
+    // The title writes through the view (guarded: a fault, then the write).
+    // SAFETY: inside the view.
+    unsafe { (title as *mut u32).write(0x2222_2222) };
+    if std::env::var_os("VICTORY_T4_NEXT_FRAME").is_some() {
+        crate::frame::test_advance();
+    }
+    let second = read();
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(pipeline);
+    release(texture);
+    release(dst);
+    Some((first, second))
+}
+
+#[test]
+fn coherence_11_a_cpu_write_to_a_texture_in_view_memory_reaches_the_next_read() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() {
+        return;
+    }
+    let Some((first, second)) = scenario_11() else { return };
+    eprintln!("T4 11: first {first:#x}, after the CPU write {second:#x}");
+    assert_eq!(first, 0x1111_1111, "the texture's first read");
+    assert_eq!(second, 0x2222_2222, "a CPU write to the texture's view memory did not reach the next read");
+    use std::sync::atomic::Ordering::Relaxed;
+    crate::texture::BREAK_TEXTURE_FALLBACK.store(true, Relaxed);
+    let broken = scenario_11();
+    crate::texture::BREAK_TEXTURE_FALLBACK.store(false, Relaxed);
+    let (_, broken) = broken.expect("the same host");
+    eprintln!("T4 11: broken mode reads {broken:#x}");
+    assert_ne!(broken, 0x2222_2222, "the broken mode (no guarded fallback) passed: the scenario cannot fail");
+}

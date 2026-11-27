@@ -545,6 +545,10 @@ pub(crate) fn let_go_idle() {
     }
 }
 
+/// T4's broken mode for scenario 11 (tests only).
+#[cfg(test)]
+pub(crate) static BREAK_TEXTURE_FALLBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Textures the host GPU wrote by a copy or resolve: their contents are on
 /// the host, not in title memory, which stays as it was.
 static HOST_WRITTEN: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
@@ -1270,6 +1274,17 @@ impl Staging {
         let exact = self.exact.swap(false, std::sync::atomic::Ordering::Relaxed);
         let alone = self.once.load(std::sync::atomic::Ordering::Relaxed);
         if alone && !exact && last.hash.is_some() {
+            return 0;
+        }
+        // T4's broken mode for scenario 11 (tests only): the unguarded
+        // asking's "not watched" taken as "nothing written".
+        #[cfg(test)]
+        if BREAK_TEXTURE_FALLBACK.load(std::sync::atomic::Ordering::Relaxed)
+            && !alone
+            && !exact
+            && last.hash.is_some()
+            && crate::watch::writes(start, start + size, false).is_none()
+        {
             return 0;
         }
         if !alone && let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, false)) {
