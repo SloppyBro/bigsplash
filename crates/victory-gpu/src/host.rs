@@ -594,8 +594,9 @@ fn bury_aside(finished: u64) {
     }
     let finished = finished.saturating_sub(bury_lag());
     let mut done = Vec::new();
-    for part in &RETIRED {
-        let mut retired = part.lock().unwrap_or_else(|e| e.into_inner());
+    // (cgbase: one list, not peppa's parts.)
+    {
+        let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         let n = retired.iter().take_while(|(at, _)| *at <= finished).count();
         done.extend(retired.drain(..n));
     }
