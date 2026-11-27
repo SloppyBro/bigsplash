@@ -221,6 +221,12 @@ pub fn prepare() {
     tracing::info!(?mode, framegen = streamline::framegen(), "DLSS serves the title's FidelityFX upscaler");
 }
 
+/// `victory dlss-check`: Streamline, DLSS and frame generation without the
+/// title (`victory_gpu::streamline::self_check`).
+pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
+    streamline::self_check(frames)
+}
+
 /// Whether this module serves `amd_fidelityfx_loader_xbox.dll`.
 pub fn serving() -> bool {
     SERVING.load(Ordering::Relaxed)

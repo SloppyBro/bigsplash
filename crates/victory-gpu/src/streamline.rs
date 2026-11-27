@@ -847,14 +847,43 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12Device> {
     if !ready.dlss {
         return None;
     }
-    upgraded(device)
+    // The proxy lives as long as the process: Streamline's queue proxy keeps
+    // a plain pointer to it (D3D12CommandQueue::m_device, no reference), and
+    // the swap chain made with that queue reads it. Dropped after the queue
+    // was made, it was freed: the first real run read freed memory inside
+    // CreateSwapChainForHwnd (sl.interposer, 27 Nov, both with and without
+    // frame generation).
+    let proxy = upgraded(device)?;
+    // `VICTORY_SL_DROP_PROXY=1` (for `victory dlss-check` only): the old
+    // behaviour, to show the crash it caused.
+    if std::env::var_os("VICTORY_SL_DROP_PROXY").is_some_and(|v| v == "1") {
+        tracing::warn!("VICTORY_SL_DROP_PROXY=1: the proxy device is let go after the queue (the 27 Nov crash)");
+        return Some(proxy);
+    }
+    Some(PROXY_DEVICE.get_or_init(|| ProxyHeld(proxy.clone())).0.clone())
 }
+
+/// Streamline's proxies, held for the process (see [`device_made`]).
+struct ProxyHeld<T>(T);
+// SAFETY: D3D12 and DXGI objects are free-threaded.
+unsafe impl<T> Send for ProxyHeld<T> {}
+// SAFETY: as above.
+unsafe impl<T> Sync for ProxyHeld<T> {}
+static PROXY_DEVICE: OnceLock<ProxyHeld<ID3D12Device>> = OnceLock::new();
+static PROXY_FACTORY: OnceLock<ProxyHeld<IDXGIFactory2>> = OnceLock::new();
 
 /// The proxy of `factory` our swap chain must be made with, if Streamline
 /// is on: its Present, GetBuffer, ResizeBuffers and the like are
 /// Streamline's then.
 pub(crate) fn proxy_factory(factory: &IDXGIFactory2) -> Option<IDXGIFactory2> {
-    active().then(|| upgraded(factory)).flatten()
+    if !active() {
+        return None;
+    }
+    if let Some(held) = PROXY_FACTORY.get() {
+        return Some(held.0.clone());
+    }
+    let proxy = upgraded(factory)?;
+    Some(PROXY_FACTORY.get_or_init(|| ProxyHeld(proxy)).0.clone())
 }
 
 fn ready() -> Ready {
@@ -1254,9 +1283,26 @@ const COPY_DEST: u32 = 0x400;
 /// before it left them) and its camera.
 struct Noted {
     id: u64,
-    depth: std::sync::Arc<crate::resource::HostTexture>,
-    motion: std::sync::Arc<crate::resource::HostTexture>,
+    depth: Source,
+    motion: Source,
     camera: Camera,
+}
+
+/// A texture frame generation reads at the present: a title texture's host
+/// copy (in the state the lists submitted so far left it in), or one of the
+/// self-check's in a fixed state (as trustno1's `Source`).
+enum Source {
+    Host(std::sync::Arc<crate::resource::HostTexture>),
+    Fixed(ID3D12Resource, u32),
+}
+
+impl Source {
+    fn now(&self) -> ResourceAt {
+        match self {
+            Source::Host(t) => ResourceAt { texture: t.texture.clone(), state: t.state.load(Ordering::Relaxed) },
+            Source::Fixed(t, state) => ResourceAt { texture: t.clone(), state: *state },
+        }
+    }
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -1294,7 +1340,7 @@ pub fn note_inputs(
     {
         let mut pending = locked(&PENDING);
         pending.retain(|n| id.saturating_sub(n.id) < 16);
-        pending.push(Noted { id, depth, motion, camera });
+        pending.push(Noted { id, depth: Source::Host(depth), motion: Source::Host(motion), camera });
     }
     host.defer_host(move || submitted(id));
 }
@@ -1319,11 +1365,7 @@ fn fresh() -> Option<(ResourceAt, ResourceAt, Camera)> {
     let latest = locked(&SUBMITTED);
     let n = latest.as_ref().filter(|n| n.id > PRESENTED_ID.load(Ordering::Relaxed))?;
     PRESENTED_ID.store(n.id, Ordering::Relaxed);
-    let at = |t: &crate::resource::HostTexture| ResourceAt {
-        texture: t.texture.clone(),
-        state: t.state.load(Ordering::Relaxed),
-    };
-    Some((at(&n.depth), at(&n.motion), n.camera))
+    Some((n.depth.now(), n.motion.now(), n.camera))
 }
 
 /// A host texture and the host state it is in.
@@ -1853,6 +1895,160 @@ fn state_line(frame: u64) {
         held_back_mb = ESTIMATE.load(Ordering::Relaxed) >> 20,
         "frame generation state"
     );
+}
+
+// ----------------------------------------------------------------------------
+// Without the title (`victory dlss-check`): the host device and queue made
+// through Streamline, our swap chain made through its proxy factory, DLSS
+// evaluated on textures of ours, frame generation tagged and switched at our
+// presents, Reflex's markers and sleep, as a play run does them, in a window
+// of ours for `frames` frames. The startup crash of 27 Nov happens in this
+// path (the swap chain).
+
+fn check_texture(
+    device: &ID3D12Device,
+    size: [u32; 2],
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    flags: windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAGS,
+    state: u32,
+) -> Result<ID3D12Resource, String> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+    let mut made: Option<ID3D12Resource> = None;
+    // SAFETY: a plain committed texture.
+    unsafe {
+        device.CreateCommittedResource(
+            &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            D3D12_HEAP_FLAG_NONE,
+            &D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: u64::from(size[0]),
+                Height: size[1],
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: flags,
+                ..Default::default()
+            },
+            D3D12_RESOURCE_STATES(state as i32),
+            None,
+            &mut made,
+        )
+    }
+    .map_err(|e| format!("texture: {e}"))?;
+    made.ok_or_else(|| "texture: none".to_owned())
+}
+
+/// Runs the check; a line per finding, or what failed.
+pub fn self_check(frames: u32) -> Result<Vec<String>, String> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    const READ: u32 = 0x40; // non-pixel shader resource
+    const UNORDERED: u32 = 0x8;
+    const COPY_SOURCE: u32 = 0x800;
+    if !wanted() {
+        return Err("set VICTORY_DLSS (and VICTORY_FRAMEGEN=1 for frame generation) and VICTORY_STREAMLINE_DIR".into());
+    }
+    let host = crate::host::host().ok_or("no host device")?;
+    let ready = ready();
+    let mut out = vec![format!("streamline ready: {ready:?}")];
+    if !ready.dlss {
+        return Err(format!("DLSS not available ({ready:?}); see the log"));
+    }
+    let device = &host.device;
+    let (render, output) = ([1280, 720], [1920, 1080]);
+    let none = D3D12_RESOURCE_FLAG_NONE;
+    let color = check_texture(device, render, DXGI_FORMAT_R16G16B16A16_FLOAT, none, READ)?;
+    let depth = check_texture(device, render, DXGI_FORMAT_R32_FLOAT, none, READ)?;
+    let motion = check_texture(device, render, DXGI_FORMAT_R16G16_FLOAT, none, READ)?;
+    let upscaled =
+        check_texture(device, output, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, UNORDERED)?;
+    let shown = check_texture(device, output, DXGI_FORMAT_R8G8B8A8_UNORM, none, COPY_SOURCE)?;
+    let list = host.new_list().map_err(|e| format!("list: {e}"))?;
+    let viewport = new_viewport();
+    let (mut evaluated, mut refused) = (0, 0);
+    for frame in 1..=u64::from(frames.max(1)) {
+        title_submits(frame);
+        list.reset();
+        fn input(t: &ID3D12Resource, size: [u32; 2], state: u32) -> Input<'_> {
+            Input { texture: t, state, extent: Extent::of(size[0], size[1]) }
+        }
+        let jitter_index = (frame % 18) as i32 + 1;
+        let halton = |mut i: i32, b: i32| {
+            let (mut f, mut r) = (1.0f32, 0.0f32);
+            while i > 0 {
+                f /= b as f32;
+                r += f * (i % b) as f32;
+                i /= b;
+            }
+            r
+        };
+        let u = Upscale {
+            frame,
+            viewport,
+            color: input(&color, render, READ),
+            depth: input(&depth, render, READ),
+            motion: input(&motion, render, READ),
+            output: input(&upscaled, output, UNORDERED),
+            exposure: None,
+            reactive: None,
+            jitter: [halton(jitter_index, 2) - 0.5, halton(jitter_index, 3) - 0.5],
+            motion_scale: [1.0, 1.0],
+            render,
+            output_size: output,
+            hdr: true,
+            depth_inverted: true,
+            auto_exposure: true,
+            motion_jittered: false,
+            pre_exposure: 1.0,
+            reset: frame == 1,
+            near: 0.1,
+            far: 10_000.0,
+            fov_vertical: 0.9,
+        };
+        let code = evaluate(&list.list, &u);
+        if code == 0 {
+            evaluated += 1;
+        } else {
+            refused += 1;
+            if refused == 1 {
+                out.push(format!("frame {frame}: DLSS evaluate refused: {}", result_name(code)));
+            }
+        }
+        list.close();
+        host.execute(&[&list]);
+        if code == 0 && framegen() {
+            // As the submission of an upscaling's list hands it on.
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
+            *locked(&SUBMITTED) = Some(Noted {
+                id,
+                depth: Source::Fixed(depth.clone(), READ),
+                motion: Source::Fixed(motion.clone(), READ),
+                camera: u.camera(),
+            });
+        }
+        title_present_begins(frame);
+        if host.present(&shown, COPY_SOURCE, frame).is_none() {
+            return Err(format!("frame {frame}: our present did not show (see the log)"));
+        }
+        title_present_ends(frame);
+    }
+    out.push(format!("{frames} frames: DLSS evaluated {evaluated}, refused {refused}"));
+    out.push(format!(
+        "frame generation: {} (shown per rendered {}; memory estimate {} MB, card budget as the layer sees it {} MB)",
+        if framegen() { "ready" } else { "not ready" },
+        FG_TOLD.load(Ordering::Relaxed),
+        ESTIMATE.load(Ordering::Relaxed) >> 20,
+        host.video_memory().map_or(0, |m| m[0] >> 20),
+    ));
+    if framegen() {
+        state_line(u64::from(frames));
+    }
+    if refused > 0 {
+        return Err(out.join("\n"));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
