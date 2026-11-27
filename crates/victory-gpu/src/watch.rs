@@ -3713,9 +3713,15 @@ mod tests {
         ask_ahead(&ranges);
         ask_rest(&ranges, false);
         ask_once_end();
-        let (_, written) = writes(p, p + 4 * PAGE, false).expect("watched");
+        // The unguarded asking (textures' first look) may say "not watched"
+        // for memory noted as a view (port 6, peppa 8c283dd: the kernel would
+        // refuse); a caller then asks with the guards (textures do), and
+        // that finds no view, forgets the note and asks the kernel.
+        let first = writes(p, p + 4 * PAGE, false);
+        let (_, written) = writes(p, p + 4 * PAGE, true).expect("watched");
         PORT_GUARD_IN_TEST.set(false);
         let _ = copied;
+        assert!(first.as_ref().is_none_or(|(_, w)| w.iter().any(|w| w.0 == p / PAGE + 1)), "the unguarded asking lost the write: {first:?}");
         assert!(written.iter().any(|w| w.0 == p / PAGE + 1), "the write is lost: {written:?}");
         // SAFETY: our allocation.
         unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
