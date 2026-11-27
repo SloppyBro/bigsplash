@@ -960,14 +960,19 @@ pub(crate) fn title_present_ends(frame: u64) {
         return;
     }
     let next = frame + 1;
-    if let (Some(sl), Some(sleep)) = (sl(), FEATURES.get().and_then(|f| f.reflex_sleep)) {
+    // `VICTORY_REFLEX_SLEEP=0`: the markers only (to measure what the sleep costs).
+    static SLEEPS: OnceLock<bool> = OnceLock::new();
+    let sleeps = *SLEEPS.get_or_init(|| std::env::var_os("VICTORY_REFLEX_SLEEP").is_none_or(|v| v != "0"));
+    if sleeps && let (Some(sl), Some(sleep)) = (sl(), FEATURES.get().and_then(|f| f.reflex_sleep)) {
         let token = {
             let _lock = held();
             token(sl, next)
         };
         if let Some(token) = token {
+            let began = std::time::Instant::now();
             // SAFETY: a token of the next frame (its index is read at the call).
             unsafe { sleep(token) };
+            SLEPT_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
     }
     marker(next, SIMULATION_START);
@@ -1918,6 +1923,16 @@ pub(crate) fn after_present(frame: u64) {
     }
 }
 
+/// Microseconds the title's thread slept in Reflex and our line thread spent
+/// in the swap chain's Present, since the last line about frames shown.
+static SLEPT_US: AtomicU64 = AtomicU64::new(0);
+static PRESENT_US: AtomicU64 = AtomicU64::new(0);
+
+/// Our Present of a frame took `us` microseconds (Streamline's pacer runs in it).
+pub(crate) fn presented_in(us: u64) {
+    PRESENT_US.fetch_add(us, Ordering::Relaxed);
+}
+
 /// Frames shown and rendered while frame generation is on, since the last
 /// line about them (`numFramesActuallyPresented` is per rendered frame:
 /// asked after every present, as NVIDIA's guide does for the real rate).
@@ -1951,11 +1966,14 @@ fn count_shown(frame: u64) {
     if n >= 128 {
         SHOWN_SUM.store(0, Ordering::Relaxed);
         RENDERED.store(0, Ordering::Relaxed);
+        let per_frame = |us: &AtomicU64| us.swap(0, Ordering::Relaxed) as f64 / 1000.0 / n as f64;
         tracing::info!(
             frame,
             shown_per_rendered = format_args!("{:.2}", sum as f64 / n as f64),
             rendered = n,
             status = format_args!("{:#x}", state.status),
+            reflex_sleep_ms = format_args!("{:.1}", per_frame(&SLEPT_US)),
+            present_ms = format_args!("{:.1}", per_frame(&PRESENT_US)),
             "frame generation: frames shown per rendered frame (2.00 = every generated frame reached the screen)"
         );
     }

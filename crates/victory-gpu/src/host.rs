@@ -9559,7 +9559,11 @@ impl Host {
                 let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
                 let _ = queue.Wait(&self.fence, value);
             }
+            #[cfg(feature = "nvidia")]
+            let presenting = std::time::Instant::now();
             let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            #[cfg(feature = "nvidia")]
+            crate::streamline::presented_in(presenting.elapsed().as_micros() as u64);
             #[cfg(feature = "nvidia")]
             crate::streamline::after_present(frame);
             showing.next("the frame meter");
