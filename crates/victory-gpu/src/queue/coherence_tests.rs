@@ -1329,3 +1329,74 @@ fn host_trace_records_a_submission_s_steps() {
     release(src);
     release(dst);
 }
+
+/// Scenario 10 (peppa's VICTORY_SKIP_WC_BACK + VICTORY_SKIP_WC_KEEP, 6035add /
+/// ca2432b): a dispatch writes `words` dwords of a title buffer in memory the
+/// title reserved write-combining; whether the CPU then sees them. Only with
+/// VICTORY_SKIP_WC_BACK=1 in the environment (the switch is read once).
+fn scenario_wc(words: usize) -> Option<bool> {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree};
+    let bytes = (words * 4).next_multiple_of(1 << 16);
+    let mut rig = Rig::new()?;
+    // SAFETY: fresh title memory of ours.
+    let at = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as usize;
+    assert_ne!(at, 0);
+    crate::watch::title_memory_allocated(at, bytes);
+    // Reserved write-combining by the title (PAGE_READWRITE | PAGE_WRITECOMBINE).
+    crate::census::title_memory_reserved(at, bytes, 0, 0, 0x404);
+    let src = crate::resource::test_buffer((words * 4) as u64);
+    let dst = crate::resource::test_buffer_at(at as u64, bytes as u64);
+    // SAFETY: ours.
+    unsafe {
+        for i in 0..words {
+            mapped(src).cast::<u32>().add(i).write(0x5000 + i as u32);
+        }
+    }
+    let reader = Reader::new();
+    reader.record(rig.list, src, dst, words as u32);
+    rig.submit_and_wait();
+    // Two more submissions: whatever lands late has landed.
+    for _ in 0..2 {
+        let mut frame = Rig::new().expect("the same host");
+        frame.submit_and_wait();
+    }
+    let got = words_at(at, 64.min(words));
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    // SAFETY: ours.
+    unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+    Some(got == (0..64.min(words) as u32).map(|i| 0x5000 + i).collect::<Vec<_>>())
+}
+
+fn words_at(p: usize, n: usize) -> Vec<u32> {
+    bytes(p as *const u8, n * 4).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// Scenario 10: what the title reads back on the CPU (small results:
+/// exposure, counts, visibility lists) must land even with the
+/// write-combining skip on; that is what VICTORY_SKIP_WC_KEEP keeps.
+/// Runs only with VICTORY_SKIP_WC_BACK=1; with VICTORY_SKIP_WC_KEEP below the
+/// small range's size (0) the small range must NOT land (the control), and a
+/// declared range over KEEP does not land by design (the experiment's known
+/// risk: a CPU read of it sees old bytes).
+#[test]
+fn coherence_10_write_combining_skip_keeps_small_read_backs() {
+    let _turn = crate::indirect::tests::warp_turn();
+    if !production_defaults() || !crate::census::skip_wc_back() {
+        eprintln!("scenario 10 needs VICTORY_SKIP_WC_BACK=1: skipped");
+        return;
+    }
+    let keep: usize = std::env::var("VICTORY_SKIP_WC_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let Some(small) = scenario_wc(256) else { return };
+    let large = scenario_wc(1 << 19).expect("the same host");
+    eprintln!("T4 10: KEEP {keep}: small (1 KiB) landed {small}, large (2 MiB) landed {large}");
+    if keep >= 1024 {
+        assert!(small, "a small result the title reads back did not land with KEEP {keep}");
+    } else {
+        assert!(!small, "the control (KEEP {keep}) landed the small range: the scenario cannot fail");
+    }
+    if keep < 2 << 20 {
+        eprintln!("T4 10: the 2 MiB range is left on the card by design (landed {large})");
+    }
+}
