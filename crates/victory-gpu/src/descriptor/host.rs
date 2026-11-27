@@ -3693,15 +3693,20 @@ pub(crate) fn half_view(view: &View) -> Option<View> {
 /// view: the title's own serves.
 pub(crate) fn array_view(view: &View) -> Option<View> {
     let arrayed = |desc: &[u32]| -> Option<[u32; 6]> {
-        // D3D12 shader resource dimensions and their unions (after format,
-        // dimension and mapping): TEXTURECUBE (9) MostDetailedMip, MipLevels,
-        // MinLOD; TEXTURECUBEARRAY (10) MostDetailedMip, MipLevels,
-        // First2DArrayFace, NumCubes, MinLOD. TEXTURE2DARRAY (5):
-        // MostDetailedMip, MipLevels, FirstArraySlice, ArraySize, PlaneSlice,
-        // MinLOD.
+        // D3D12_SHADER_RESOURCE_VIEW_DESC as words (`srv_desc`): format,
+        // dimension, mapping, a padding word (the union holds 64-bit buffer
+        // fields), then the dimension's union from word 4: TEXTURECUBE (9)
+        // MostDetailedMip, MipLevels, MinLOD; TEXTURECUBEARRAY (10)
+        // MostDetailedMip, MipLevels, First2DArrayFace, NumCubes, MinLOD.
+        // TEXTURE2DARRAY (5): MostDetailedMip, MipLevels, FirstArraySlice,
+        // ArraySize, PlaneSlice, MinLOD.
+        // (A first version read the union from word 3, so MipLevels came out
+        // as MostDetailedMip (0) and ArraySize as First2DArrayFace x6 (0):
+        // an invalid view, and the device was removed when it was made,
+        // local/cg-cubearray-rb 86b7b9da, 4 of 4 game runs at world load.)
         match desc[1] {
-            9 => Some([desc[3], desc[4], 0, 6, 0, desc[5]]),
-            10 => Some([desc[3], desc[4], desc[5], desc[6].checked_mul(6)?, 0, desc[7]]),
+            9 => Some([desc[4], desc[5], 0, 6, 0, desc[6]]),
+            10 => Some([desc[4], desc[5], desc[6], desc[7].checked_mul(6)?, 0, desc[8]]),
             _ => None,
         }
     };
@@ -3711,14 +3716,16 @@ pub(crate) fn array_view(view: &View) -> Option<View> {
             let u = arrayed(desc)?;
             let mut d = *desc;
             d[1] = TEXTURE2DARRAY;
-            d[3..9].copy_from_slice(&u);
+            d[3] = 0;
+            d[4..10].copy_from_slice(&u);
             Some(View::Shader(*resource, Some(d)))
         }
         View::Placed(false, resource, desc) => {
             let u = arrayed(desc)?;
             let mut d = *desc;
             d[1] = TEXTURE2DARRAY;
-            d[3..9].copy_from_slice(&u);
+            d[3] = 0;
+            d[4..10].copy_from_slice(&u);
             Some(View::Placed(false, *resource, d))
         }
         _ => None,
@@ -5352,23 +5359,29 @@ mod tests {
     /// read as 156 slices).
     #[test]
     fn a_cube_array_read_as_a_2d_array_is_shown_its_faces() {
-        // format, dimension, mapping, then the dimension's union.
-        let cube_array = [98, 10, 5768, 0, 1, 0, 26, 0, 0, 0];
-        assert_eq!(
-            array_view(&View::Shader(7, Some(cube_array))),
-            Some(View::Shader(7, Some([98, 5, 5768, 0, 1, 0, 156, 0, 0, 0])))
-        );
-        // A cube array from face 4, two cubes, minimum LOD 1.0: twelve faces from face 4.
-        let from = [98, 10, 5768, 2, 3, 4, 2, 0x3f80_0000, 0, 0];
+        // format, dimension, mapping, padding, then the dimension's union
+        // from word 4 (the host's D3D12_SHADER_RESOURCE_VIEW_DESC, 40 bytes).
+        let cube_array = [98, 10, 5768, 0, 0, 1, 0, 26, 0, 0];
+        let shown = array_view(&View::Shader(7, Some(cube_array)));
+        assert_eq!(shown, Some(View::Shader(7, Some([98, 5, 5768, 0, 0, 1, 0, 156, 0, 0]))));
+        // Read back as the host's description: a valid 2-D array of 156 slices, 1 level.
+        let Some(View::Shader(_, Some(words))) = shown else { unreachable!() };
+        let d = srv_desc(&words);
+        assert_eq!(d.ViewDimension, D3D12_SRV_DIMENSION_TEXTURE2DARRAY);
+        // SAFETY: the union member the dimension names.
+        let a = unsafe { d.Anonymous.Texture2DArray };
+        assert_eq!((a.MostDetailedMip, a.MipLevels, a.FirstArraySlice, a.ArraySize, a.PlaneSlice), (0, 1, 0, 156, 0));
+        // A cube array from face 4, two cubes, levels 2..5, minimum LOD 1.0: twelve faces from face 4.
+        let from = [98, 10, 5768, 0, 2, 3, 4, 2, 0x3f80_0000, 0];
         assert_eq!(
             array_view(&View::Shader(7, Some(from))),
-            Some(View::Shader(7, Some([98, 5, 5768, 2, 3, 4, 12, 0, 0x3f80_0000, 0])))
+            Some(View::Shader(7, Some([98, 5, 5768, 0, 2, 3, 4, 12, 0, 0x3f80_0000])))
         );
         // A cube: its six faces.
-        let cube = [28, 9, 5768, 1, 2, 0, 0, 0, 0, 0];
+        let cube = [28, 9, 5768, 0, 1, 2, 0, 0, 0, 0];
         assert_eq!(
             array_view(&View::Shader(7, Some(cube))),
-            Some(View::Shader(7, Some([28, 5, 5768, 1, 2, 0, 6, 0, 0, 0])))
+            Some(View::Shader(7, Some([28, 5, 5768, 0, 1, 2, 0, 6, 0, 0])))
         );
         // A placed cube array (a texture in memory the title placed) alike.
         let mut placed = [0u32; 16];
@@ -5377,10 +5390,10 @@ mod tests {
         let Some(View::Placed(false, _, shown)) = array_view(&View::Placed(false, [0; 14], placed)) else {
             panic!("a placed cube array is shown as a 2-D array");
         };
-        assert_eq!(shown[..10], [98, 5, 5768, 0, 1, 0, 156, 0, 0, 0]);
+        assert_eq!(shown[..10], [98, 5, 5768, 0, 0, 1, 0, 156, 0, 0]);
         assert_eq!(shown[10], 0x1234, "the placed view's memory fields are kept");
         // A 2-D array, a 2-D texture, a buffer, the resource's own view, an unordered view: as they are.
-        for other in [[98, 5, 5768, 0, 1, 0, 156, 0, 0, 0], [98, 4, 5768, 0, 1, 0, 0, 0, 0, 0], [98, 1, 5768, 0, 0, 0, 64, 0, 0, 0]] {
+        for other in [[98, 5, 5768, 0, 0, 1, 0, 156, 0, 0], [98, 4, 5768, 0, 0, 1, 0, 0, 0, 0], [98, 1, 5768, 0, 0, 0, 64, 0, 0, 0]] {
             assert_eq!(array_view(&View::Shader(7, Some(other))), None);
         }
         assert_eq!(array_view(&View::Shader(7, None)), None);
