@@ -4104,6 +4104,10 @@ impl State {
         self.window = None;
         #[cfg(feature = "diagnostics")]
         self.trace("draw", vertices, first);
+        #[cfg(feature = "nvidia")]
+        if crate::streamline::hudless_wanted() {
+            self.before_shown_target(list, vertices == 3 && instances == 1);
+        }
         let ready = self.prepare(list, false);
         // A pipeline with the rectangle geometry stage draws the title's
         // vertices as they are; any other gets its rectangles expanded.
@@ -4201,6 +4205,31 @@ impl State {
         true
     }
 
+    /// With frame generation (`crate::streamline`), before a draw into one
+    /// colour target without depth: if the target is one the title
+    /// presents, the draw is told there, where the colour without the
+    /// interface is copied in front of the title's interface composite
+    /// (Series X). `triangle`: one triangle, one instance (the composite's
+    /// shape). Only a copy and barriers are recorded; the draw's own
+    /// preparation makes the target a render target again. (From
+    /// trustno1-coder/VIctory-NVIDIA 1d0fa87.)
+    #[cfg(feature = "nvidia")]
+    fn before_shown_target(&self, list: &HostList, triangle: bool) {
+        if self.depth != 0 {
+            return;
+        }
+        let &[target] = self.targets.as_slice() else {
+            return;
+        };
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return;
+        };
+        if p.compute || p.mesh {
+            return;
+        }
+        crate::streamline::before_target_draw(list, target as This, p, triangle);
+    }
+
     pub(crate) fn draw_indexed(
         &mut self,
         list: &HostList,
@@ -4213,6 +4242,10 @@ impl State {
         self.window = None;
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
+        #[cfg(feature = "nvidia")]
+        if crate::streamline::hudless_wanted() {
+            self.before_shown_target(list, false);
+        }
         // Indexed rectangles are drawn by the rectangle geometry stage
         // alone (nothing expands them on the CPU).
         let lost = self.topology == RECTANGLES && !self.completes_rects();

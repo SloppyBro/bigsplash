@@ -632,6 +632,14 @@ fn upscale(list: ListRef, p: Pending) {
     let code = external::record(list, |cmd| streamline::evaluate(cmd, &u));
     if code == Some(0) {
         external::output_written(d.resources[6].resource.cast::<Object>().cast_const());
+        // Frame generation takes this upscaling's depth and motion vectors
+        // at the present after the list's submission.
+        streamline::note_inputs(
+            list,
+            d.resources[1].resource.cast::<Object>().cast_const(),
+            d.resources[2].resource.cast::<Object>().cast_const(),
+            u.camera(),
+        );
     }
 }
 

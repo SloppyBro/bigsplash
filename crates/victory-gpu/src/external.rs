@@ -18,6 +18,13 @@ use crate::object::{Object, This};
 #[derive(Clone, Copy)]
 pub struct ListRef(This);
 
+impl ListRef {
+    /// The list.
+    pub(crate) fn this(self) -> This {
+        self.0
+    }
+}
+
 /// Work for a list: runs with the list its host commands go to.
 pub type Job = Box<dyn FnOnce(ListRef) + Send>;
 

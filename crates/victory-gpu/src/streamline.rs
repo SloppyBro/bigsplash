@@ -950,10 +950,6 @@ pub fn new_viewport() -> u32 {
     VIEWPORTS.fetch_add(1, Ordering::Relaxed) as u32
 }
 
-/// The viewport whose depth and motion vectors frame generation takes (the
-/// last one upscaled).
-static FG_VIEWPORT: AtomicU64 = AtomicU64::new(0);
-
 /// Frees what DLSS holds for `viewport`.
 pub fn free_viewport(viewport: u32) {
     let Some(sl) = sl() else { return };
@@ -1087,10 +1083,47 @@ fn projection(near: f32, far: f32, fov: f32, aspect: f32, inverted: bool) -> (Fl
     (m, inv)
 }
 
-fn constants(u: &Upscale) -> Constants {
+/// What Streamline is told of the camera (common constants), from the
+/// title's FidelityFX description.
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub render: [u32; 2],
+    pub motion_size: [u32; 2],
+    /// Pixels.
+    pub jitter: [f32; 2],
+    /// FidelityFX's: pixel motion = stored motion * scale.
+    pub motion_scale: [f32; 2],
+    pub near: f32,
+    pub far: f32,
+    pub fov_vertical: f32,
+    pub depth_inverted: bool,
+    pub motion_jittered: bool,
+    pub reset: bool,
+}
+
+impl Upscale<'_> {
+    pub fn camera(&self) -> Camera {
+        Camera {
+            render: self.render,
+            motion_size: [self.motion.extent.width, self.motion.extent.height],
+            jitter: self.jitter,
+            motion_scale: self.motion_scale,
+            near: self.near,
+            far: self.far,
+            fov_vertical: self.fov_vertical,
+            depth_inverted: self.depth_inverted,
+            motion_jittered: self.motion_jittered,
+            reset: self.reset,
+        }
+    }
+}
+
+fn constants(u: &Camera) -> Constants {
     let render = u.render.map(|v| v.max(1) as f32);
-    let (to_clip, from_clip) =
-        projection(u.near, u.far, u.fov_vertical, render[0] / render[1], u.depth_inverted);
+    // The nearer plane is the near one, whichever way the title names them
+    // (trustno1's planes_in_order): inverted depth swaps them in places.
+    let (near, far) = (u.near.min(u.far), u.near.max(u.far));
+    let (to_clip, from_clip) = projection(near, far, u.fov_vertical, render[0] / render[1], u.depth_inverted);
     let signs = jitter_signs();
     let flag = |b: bool| if b { TRUE } else { FALSE };
     Constants {
@@ -1108,8 +1141,8 @@ fn constants(u: &Upscale) -> Constants {
         camera_up: [0.0, 1.0, 0.0],
         camera_right: [1.0, 0.0, 0.0],
         camera_fwd: [0.0, 0.0, 1.0],
-        camera_near: u.near,
-        camera_far: u.far,
+        camera_near: near,
+        camera_far: far,
         camera_fov: u.fov_vertical,
         camera_aspect_ratio: render[0] / render[1],
         motion_vectors_invalid_value: INVALID_FLOAT,
@@ -1134,9 +1167,6 @@ fn tag(resource: *mut Resource, kind: u32, extent: Extent) -> ResourceTag {
     }
 }
 
-/// The last frame upscaled, for frame generation's on/off.
-static UPSCALED: AtomicU64 = AtomicU64::new(0);
-
 /// Records DLSS for `u` into `list`; Streamline's result code (0: done).
 /// The textures are in the states given and are left in them. What the
 /// list had bound is not restored here (`crate::external::record`).
@@ -1155,7 +1185,7 @@ pub fn evaluate(list: &ID3D12GraphicsCommandList, u: &Upscale) -> i32 {
         once!(info, asked = ?mode, running = ?run, render = ?u.render, output = ?u.output_size,
             "DLSS: the title's render size does not fit the mode asked for; a finer mode runs");
     }
-    let consts = constants(u);
+    let consts = constants(&u.camera());
     let options = dlss_options(run, u.output_size, u.hdr, u.pre_exposure, u.auto_exposure || u.exposure.is_none());
     let vp = Viewport::new(u.viewport);
     let mut resources = vec![
@@ -1194,8 +1224,6 @@ pub fn evaluate(list: &ID3D12GraphicsCommandList, u: &Upscale) -> i32 {
         }
     };
     if code == 0 {
-        UPSCALED.store(u.frame, Ordering::Relaxed);
-        FG_VIEWPORT.store(u64::from(u.viewport), Ordering::Relaxed);
         once!(info, frame = u.frame, render = ?u.render, output = ?u.output_size, mode = ?run,
             jitter = ?consts.jitter_offset, mvec_scale = ?consts.mvec_scale, hdr = u.hdr,
             depth_inverted = u.depth_inverted, "DLSS: first upscaling recorded");
@@ -1206,17 +1234,436 @@ pub fn evaluate(list: &ID3D12GraphicsCommandList, u: &Upscale) -> i32 {
 }
 
 // ----------------------------------------------------------------------------
-// Frame generation, at our present.
+// Frame generation, at our present. After trustno1-coder/VIctory-NVIDIA
+// (22c6be2 live 2x-6x switching, 175d62f / 1d0fa87 tagging at the present
+// and the Series X colour without the interface, play.rs' memory held back
+// for it), on our line of submissions.
+
+/// The viewport frame generation's tags and constants go to (DLSS's own
+/// are per upscaler context).
+const VIEWPORT_FG: u32 = 0x7f00_0000;
+
+// DLSS-G option flags.
+const DLSSG_REQUEST_VRAM_ESTIMATE: u32 = 1 << 2;
+const DLSSG_RETAIN_RESOURCES_WHEN_OFF: u32 = 1 << 3;
+const VALID_UNTIL_PRESENT: u32 = 1;
+const COPY_DEST: u32 = 0x400;
+
+/// What an upscaling hands frame generation: its depth and motion vectors
+/// (host copies, read at the present in the state the lists submitted
+/// before it left them) and its camera.
+struct Noted {
+    id: u64,
+    depth: std::sync::Arc<crate::resource::HostTexture>,
+    motion: std::sync::Arc<crate::resource::HostTexture>,
+    camera: Camera,
+}
+
+// SAFETY: D3D12 resources are free-threaded.
+unsafe impl Send for Noted {}
+
+/// Upscalings recorded and not submitted yet; the latest submitted; the
+/// one the last present took.
+static PENDING: Mutex<Vec<Noted>> = Mutex::new(Vec::new());
+static SUBMITTED: Mutex<Option<Noted>> = Mutex::new(None);
+static PRESENTED_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// After an upscaling recorded on `list`: its depth and motion vectors
+/// (title resources) and camera are frame generation's, once the list is
+/// submitted.
+pub fn note_inputs(
+    list: crate::external::ListRef,
+    depth: *const crate::object::Object,
+    motion: *const crate::object::Object,
+    camera: Camera,
+) {
+    if !framegen() {
+        return;
+    }
+    let (Some(host), Some(depth), Some(motion)) =
+        (crate::list::host_list(list.this()), crate::resource::host_copy(depth), crate::resource::host_copy(motion))
+    else {
+        return;
+    };
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    {
+        let mut pending = locked(&PENDING);
+        pending.retain(|n| id.saturating_sub(n.id) < 16);
+        pending.push(Noted { id, depth, motion, camera });
+    }
+    host.defer_host(move || submitted(id));
+}
+
+/// The list that recorded upscaling `id` is submitted (in submission
+/// order, before the present that follows it).
+fn submitted(id: u64) {
+    let noted = {
+        let mut pending = locked(&PENDING);
+        pending.iter().position(|n| n.id == id).map(|i| pending.swap_remove(i))
+    };
+    if let Some(noted) = noted {
+        let mut latest = locked(&SUBMITTED);
+        if latest.as_ref().is_none_or(|l| l.id < noted.id) {
+            *latest = Some(noted);
+        }
+    }
+}
+
+/// The latest upscaling submitted since the last present that took one.
+fn fresh() -> Option<(ResourceAt, ResourceAt, Camera)> {
+    let latest = locked(&SUBMITTED);
+    let n = latest.as_ref().filter(|n| n.id > PRESENTED_ID.load(Ordering::Relaxed))?;
+    PRESENTED_ID.store(n.id, Ordering::Relaxed);
+    let at = |t: &crate::resource::HostTexture| ResourceAt {
+        texture: t.texture.clone(),
+        state: t.state.load(Ordering::Relaxed),
+    };
+    Some((at(&n.depth), at(&n.motion), n.camera))
+}
+
+/// A host texture and the host state it is in.
+struct ResourceAt {
+    texture: ID3D12Resource,
+    state: u32,
+}
+
+// ---- Live switching: frames shown for each one rendered.
+
+/// Frames shown for each rendered: 0 or 1 off, 2 to 6 (clamped to what the
+/// card generates: 2 on an RTX 40, up to 6 on an RTX 50).
+static TIMES_WANTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// `VICTORY_FRAMEGEN_X` (2 unless set), then whatever [`set_framegen`] or
+/// the hotkey asked.
+pub fn framegen_times() -> u32 {
+    let now = TIMES_WANTED.load(Ordering::Relaxed);
+    if now != u32::MAX {
+        return now;
+    }
+    let first = parse_times(&std::env::var("VICTORY_FRAMEGEN_X").unwrap_or_default());
+    let _ = TIMES_WANTED.compare_exchange(u32::MAX, first, Ordering::Relaxed, Ordering::Relaxed);
+    TIMES_WANTED.load(Ordering::Relaxed)
+}
+
+fn parse_times(value: &str) -> u32 {
+    match value.trim().parse::<u32>() {
+        Ok(0 | 1) => 0,
+        Ok(n) => n.min(6),
+        Err(_) => 2,
+    }
+}
+
+/// Asks for `times` frames shown per rendered (0: off) from the next present.
+pub fn set_framegen(times: u32) {
+    TIMES_WANTED.store(parse_times(&times.to_string()), Ordering::Relaxed);
+}
+
+/// The next amount after `now` in the hotkey's turn: off, 2, 3, 4, then off
+/// (amounts over what the card generates are clamped at the present).
+fn next_times(now: u32) -> u32 {
+    match now {
+        0 | 1 => 2,
+        2 => 3,
+        3 => 4,
+        _ => 0,
+    }
+}
+
+/// Ctrl+Alt+G (on the window that has the keyboard): the next amount.
+/// `VICTORY_FRAMEGEN_CYCLE=<presents>` (a check with nobody at the keys):
+/// every that many presents the amount goes on in turn 2, 4, off, 3.
+fn live_controls() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU};
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // SAFETY: plain key queries.
+    let down = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } as u16 & 0x8000 != 0;
+    let combo = down(VK_CONTROL) && down(VK_MENU) && down(u16::from(b'G'));
+    if combo && !HELD.swap(true, Ordering::Relaxed) {
+        let next = next_times(framegen_times());
+        set_framegen(next);
+        tracing::info!(times = next, "frame generation asked from the keyboard (Ctrl+Alt+G)");
+    } else if !combo {
+        HELD.store(false, Ordering::Relaxed);
+    }
+    static CYCLE: OnceLock<u64> = OnceLock::new();
+    let every = *CYCLE.get_or_init(|| {
+        std::env::var("VICTORY_FRAMEGEN_CYCLE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+    });
+    if every > 0 {
+        static PRESENTS: AtomicU64 = AtomicU64::new(0);
+        let n = PRESENTS.fetch_add(1, Ordering::Relaxed);
+        if n.is_multiple_of(every) {
+            set_framegen([2, 4, 0, 3][(n / every % 4) as usize]);
+        }
+    }
+}
+
+// ---- Memory held back for frame generation.
+
+/// Its estimate from Streamline (0: not asked yet).
+static ESTIMATE: AtomicU64 = AtomicU64::new(0);
+/// It ran once: its memory is in use (kept when off) and counted as such.
+static FG_EVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What of the card's `budget` the layer leaves for frame generation while
+/// it is ready and has not run yet: Streamline's estimate, a fifth of the
+/// budget until there is one (trustno1's play.rs holds back a fifth). Once it
+/// has run, its memory is in the use the system reports: nothing more.
+pub(crate) fn vram_reserve(budget: u64) -> u64 {
+    if !framegen() || FG_EVER_ON.load(Ordering::Relaxed) {
+        return 0;
+    }
+    reserve_for(budget, ESTIMATE.load(Ordering::Relaxed))
+}
+
+fn reserve_for(budget: u64, estimate: u64) -> u64 {
+    if estimate != 0 { estimate.min(budget / 2) } else { budget / 5 }
+}
+
+fn format_of(t: &ID3D12Resource) -> u32 {
+    // SAFETY: a live texture.
+    unsafe { t.GetDesc() }.Format.0 as u32
+}
+
+fn size_of_texture(t: &ID3D12Resource) -> [u32; 2] {
+    // SAFETY: a live texture.
+    let d = unsafe { t.GetDesc() };
+    [d.Width as u32, d.Height]
+}
+
+/// Asks Streamline once for frame generation's memory at these sizes and
+/// formats. Under `LOCK`.
+fn ask_estimate(get: FnDlssgState, back: [u32; 2], format: i32, buffers: u32, depth: &ResourceAt, motion: &ResourceAt, camera: &Camera) {
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mut options = dlssg_options(true, 1, DLSSG_REQUEST_VRAM_ESTIMATE, buffers);
+    options.mvec_depth_width = camera.render[0];
+    options.mvec_depth_height = camera.render[1];
+    options.color_width = back[0];
+    options.color_height = back[1];
+    options.color_buffer_format = format as u32;
+    options.mvec_buffer_format = format_of(&motion.texture);
+    options.depth_buffer_format = format_of(&depth.texture);
+    options.hud_less_buffer_format = format as u32;
+    options.ui_buffer_format = format as u32;
+    // SAFETY: plain data, zero is valid for every field.
+    let mut state: DlssgState = unsafe { std::mem::zeroed() };
+    state.base = Base::new(DLSSG_STATE, 4);
+    let vp = Viewport::new(VIEWPORT_FG);
+    // SAFETY: filled-in options and an out structure.
+    let code = unsafe { get(&vp, &mut state, &options) };
+    if code == 0 && state.estimated_vram_usage_in_bytes != 0 {
+        ESTIMATE.store(state.estimated_vram_usage_in_bytes, Ordering::Relaxed);
+    }
+    tracing::info!(
+        code = result_name(code),
+        estimate_mb = state.estimated_vram_usage_in_bytes >> 20,
+        max_generated = state.num_frames_to_generate_max,
+        "frame generation: Streamline's memory estimate (held back from the textures until it first runs)"
+    );
+}
+
+fn dlssg_options(on: bool, generated: u32, flags: u32, buffers: u32) -> DlssgOptions {
+    DlssgOptions {
+        base: Base::new(DLSSG_OPTIONS, 5),
+        mode: u32::from(on),
+        num_frames_to_generate: generated.max(1),
+        flags,
+        dynamic_res_width: 0,
+        dynamic_res_height: 0,
+        num_back_buffers: buffers,
+        mvec_depth_width: 0,
+        mvec_depth_height: 0,
+        color_width: 0,
+        color_height: 0,
+        color_buffer_format: 0,
+        mvec_buffer_format: 0,
+        depth_buffer_format: 0,
+        hud_less_buffer_format: 0,
+        ui_buffer_format: 0,
+        on_error_callback: 0,
+        b_reserved15: INVALID,
+        queue_parallelism_mode: 0,
+        enable_user_interface_recomposition: FALSE,
+        dynamic_target_frame_rate: 0.0,
+    }
+}
+
+// ---- The colour without the interface on Series X (one presented plane):
+// a copy of the presented texture taken in front of the title's interface
+// composite (trustno1 1d0fa87).
+
+/// The composite's shaders (vertex, pixel `default_ps_tex`).
+const INTERFACE_COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088fa55aa495"];
+
+static HUDLESS_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether draws are looked at for the colour without the interface:
+/// frame generation is ready, the title presents one plane and
+/// `VICTORY_FRAMEGEN_HUDLESS` is not 0.
+#[inline]
+pub(crate) fn hudless_wanted() -> bool {
+    HUDLESS_WANTED.load(Ordering::Relaxed)
+}
+
+/// The host textures the title presented last (their addresses).
+static SHOWN: [std::sync::atomic::AtomicUsize; 4] = [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
+static SHOWN_NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// A copy of a presented texture (`target`, its address).
+struct Copied {
+    id: u64,
+    target: usize,
+    texture: ID3D12Resource,
+}
+
+// SAFETY: D3D12 resources are free-threaded.
+unsafe impl Send for Copied {}
+
+static HUD_PENDING: Mutex<Vec<Copied>> = Mutex::new(Vec::new());
+static HUD_SUBMITTED: Mutex<Vec<Copied>> = Mutex::new(Vec::new());
+static HUD_NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// The two textures the copies go to in turn, their size and format.
+static HUD_TEXTURES: Mutex<Option<([u32; 2], i32, [ID3D12Resource; 2])>> = Mutex::new(None);
+
+/// Before a draw of `pipeline` into `target` alone: if `target` is a
+/// texture the title presents and the draw is the interface composite (one
+/// triangle), the target as it is now is copied into a texture of ours, in
+/// front of the draw; the present after the list's submission tags it. One
+/// copy a list.
+pub(crate) fn before_target_draw(
+    list: &crate::host::HostList,
+    target: crate::object::This,
+    pipeline: &crate::pipeline::host::HostPipeline,
+    triangle: bool,
+) {
+    let Some(texture) = crate::resource::host_resource(target) else { return };
+    let shown = texture.as_raw() as usize;
+    if !SHOWN.iter().any(|s| s.load(Ordering::Relaxed) == shown) {
+        return;
+    }
+    let composite =
+        triangle && INTERFACE_COMPOSITE.iter().all(|hash| pipeline.stages.iter().any(|s| s.shader.hash == *hash));
+    if !composite || list.hudless() != 0 {
+        return;
+    }
+    let id = HUD_NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    let Some(copy) = hudless_texture(texture, id) else { return };
+    const COPY_SOURCE: u32 = 0x800;
+    crate::list::ensure_state(list, target, COPY_SOURCE);
+    // SAFETY: an open list; the source is a copy source in it, ours stays a
+    // copy destination; same size, one level, one format family.
+    unsafe { list.list.CopyResource(&copy, texture) };
+    list.keep(&copy);
+    list.keep(texture);
+    {
+        let mut pending = locked(&HUD_PENDING);
+        pending.retain(|c| id.saturating_sub(c.id) < 16);
+        pending.push(Copied { id, target: shown, texture: copy });
+    }
+    list.mark_hudless(id);
+    list.defer_host(move || hudless_submitted(id));
+    once!(info, pipeline = %pipeline.name, "frame generation: the colour without the interface is copied in front of the interface composite (first time)");
+}
+
+fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+    // SAFETY: a live texture.
+    let desc = unsafe { target.GetDesc() };
+    let plain = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && desc.DepthOrArraySize == 1
+        && desc.MipLevels == 1
+        && desc.SampleDesc.Count == 1;
+    let Some(format) = crate::host::swap_format(desc.Format).filter(|_| plain) else {
+        once!(warn, format = desc.Format.0, "frame generation: the presented texture cannot be copied; no colour without the interface");
+        return None;
+    };
+    let size = [desc.Width as u32, desc.Height];
+    let mut textures = locked(&HUD_TEXTURES);
+    if textures.as_ref().is_none_or(|t| t.0 != size || t.1 != format.0) {
+        let device = &crate::host::host()?.device;
+        let make = || -> windows::core::Result<ID3D12Resource> {
+            let mut made: Option<ID3D12Resource> = None;
+            // SAFETY: a plain committed texture.
+            unsafe {
+                device.CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                        Width: u64::from(size[0]),
+                        Height: size[1],
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        Format: format,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    None,
+                    &mut made,
+                )?;
+            }
+            made.ok_or_else(windows::core::Error::empty)
+        };
+        match (make(), make()) {
+            (Ok(a), Ok(b)) => *textures = Some((size, format.0, [a, b])),
+            (Err(e), _) | (_, Err(e)) => {
+                once!(warn, error = %e, "frame generation: no texture for the colour without the interface");
+                return None;
+            }
+        }
+    }
+    textures.as_ref().map(|t| t.2[(id % 2) as usize].clone())
+}
+
+fn hudless_submitted(id: u64) {
+    let copied = {
+        let mut pending = locked(&HUD_PENDING);
+        pending.iter().position(|c| c.id == id).map(|i| pending.swap_remove(i))
+    };
+    if let Some(copied) = copied {
+        let mut submitted = locked(&HUD_SUBMITTED);
+        if submitted.len() >= 8 {
+            submitted.remove(0);
+        }
+        submitted.push(copied);
+    }
+}
+
+/// At a present of host texture `shown`: the first copy of it submitted
+/// since its last present, if any (and `shown` is noted as presented).
+fn hudless_for(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
+    let shown = shown.as_raw() as usize;
+    if !SHOWN.iter().any(|s| s.load(Ordering::Relaxed) == shown) {
+        SHOWN[SHOWN_NEXT.fetch_add(1, Ordering::Relaxed) as usize % SHOWN.len()].store(shown, Ordering::Relaxed);
+    }
+    let mut submitted = locked(&HUD_SUBMITTED);
+    let first = submitted.iter().position(|c| c.target == shown).map(|i| submitted.remove(i));
+    submitted.retain(|c| c.target != shown);
+    first.map(|c| c.texture)
+}
+
+// ---- The present.
 
 /// Frames in a row that had an upscaling, for frame generation's on/off.
 static STREAK: AtomicU64 = AtomicU64::new(0);
-/// Whether frame generation was last told to run.
-static FG_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What frame generation was last told: frames shown per rendered (0 off).
+static FG_TOLD: AtomicU64 = AtomicU64::new(0);
 
 /// Frames with an upscaling needed in a row before frame generation runs.
 const STREAK_TO_START: u64 = 3;
 
-/// Whether frame generation should run for `frame`: the title upscaled it
+/// Whether frame generation should run for a frame: the title upscaled it
 /// (a 3D frame, not a menu, video or loading screen) and the frames before.
 fn fg_decision(upscaled: bool, streak: u64) -> (bool, u64) {
     let streak = if upscaled { streak + 1 } else { 0 };
@@ -1224,89 +1671,134 @@ fn fg_decision(upscaled: bool, streak: u64) -> (bool, u64) {
 }
 
 /// Our present of the title's `frame`, before its copy list is closed:
-/// frame generation's HUD-less colour (the scene plane) and UI (the
-/// interface plane over it) are tagged on `list`, and it is turned on or off.
-/// `back` is the swap chain's size and `format` its format.
+/// frame generation's constants and tags (depth and motion vectors of the
+/// latest upscaling submitted, valid until this present; the colour without
+/// the interface: the scene plane under the interface plane on Series S, or
+/// the copy taken before the interface composite on Series X), the amount
+/// asked, and the present-start marker. `base` is the presented texture,
+/// `overlay` the interface plane, `back` the swap chain's size, `format` and
+/// `buffers` its format and buffers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn before_present(
     list: &ID3D12GraphicsCommandList,
     frame: u64,
-    scene: Option<(&ID3D12Resource, u32)>,
-    ui: Option<(&ID3D12Resource, u32)>,
+    base: (&ID3D12Resource, u32),
+    overlay: Option<(&ID3D12Resource, u32)>,
     back: [u32; 2],
     format: i32,
+    buffers: u32,
 ) {
     if !active() {
         return;
     }
+    let _ = list;
     if framegen()
-        && let (Some(sl), Some(set)) = (sl(), FEATURES.get().and_then(|f| f.dlssg_options))
+        && let (Some(sl), Some(features)) = (sl(), FEATURES.get())
+        && let Some(set) = features.dlssg_options
     {
-        let upscaled = UPSCALED.load(Ordering::Relaxed) == frame;
-        let (run, streak) = fg_decision(upscaled, STREAK.load(Ordering::Relaxed));
+        live_controls();
+        static HUDLESS_SWITCH: OnceLock<bool> = OnceLock::new();
+        let hudless_on = *HUDLESS_SWITCH.get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_HUDLESS").is_none_or(|v| v != "0"));
+        HUDLESS_WANTED.store(hudless_on && overlay.is_none(), Ordering::Relaxed);
+        let copy = if overlay.is_none() && hudless_on { hudless_for(base.0) } else { None };
+        let inputs = fresh();
+        let (run, streak) = fg_decision(inputs.is_some(), STREAK.load(Ordering::Relaxed));
         STREAK.store(streak, Ordering::Relaxed);
         // DLSS-G takes no FP16 back buffer (R16G16B16A16_FLOAT = 10).
-        let run = run && format != 10;
         if format == 10 {
             once!(warn, "frame generation: the swap chain is FP16, which DLSS-G does not take; it stays off");
         }
-        let vp = Viewport::new(FG_VIEWPORT.load(Ordering::Relaxed) as u32);
-        let size = |t: &ID3D12Resource| {
-            // SAFETY: a live texture.
-            let d = unsafe { t.GetDesc() };
-            [d.Width as u32, d.Height]
-        };
+        let vp = Viewport::new(VIEWPORT_FG);
         let _lock = held();
-        if run && let Some(token) = token(sl, frame) {
-            let mut resources = Vec::new();
-            if let Some((t, state)) = scene
-                && size(t) == back
-            {
-                resources.push((Resource::texture(t, state), HUDLESS));
+        let Some(token) = token(sl, frame) else { return };
+        let mut tagged = false;
+        if let Some((depth, motion, camera)) = &inputs {
+            if let Some(get) = features.dlssg_state {
+                ask_estimate(get, back, format, buffers, depth, motion, camera);
             }
-            if let Some((t, state)) = ui {
-                if size(t) == back {
-                    resources.push((Resource::texture(t, state), UI_COLOR_AND_ALPHA));
-                } else {
-                    once!(info, ui = ?size(t), ?back, "frame generation: the interface plane is not the swap chain's size; not tagged");
+            let consts = constants(camera);
+            // SAFETY: constants of this frame for our viewport.
+            let code = unsafe { (sl.set_constants)(&consts, token, &vp) };
+            if code != 0 {
+                once!(warn, code = result_name(code), "frame generation: slSetConstants failed");
+            }
+            let mut resources = vec![
+                (Resource::texture(&depth.texture, depth.state), DEPTH, camera.render),
+                (Resource::texture(&motion.texture, motion.state), MOTION_VECTORS, camera.motion_size),
+            ];
+            match (overlay, &copy) {
+                (Some((over, over_state)), _) => {
+                    resources.push((Resource::texture(base.0, base.1), HUDLESS, back));
+                    if size_of_texture(over) == back {
+                        resources.push((Resource::texture(over, over_state), UI_COLOR_AND_ALPHA, back));
+                    } else {
+                        once!(info, ui = ?size_of_texture(over), ?back, "frame generation: the interface plane is not the swap chain's size; not tagged");
+                    }
                 }
+                (None, Some(copy)) => resources.push((Resource::texture(copy, COPY_DEST), HUDLESS, back)),
+                (None, None) => {}
             }
-            let tags: Vec<ResourceTag> =
-                resources.iter_mut().map(|(r, kind)| tag(r, *kind, Extent::of(back[0], back[1]))).collect();
-            if !tags.is_empty() {
-                // SAFETY: filled-in tags of live textures in the states named; an open list.
-                let code = unsafe { (sl.set_tags)(token, &vp, tags.as_ptr(), tags.len() as u32, list.as_raw()) };
-                if code != 0 {
-                    once!(warn, code = result_name(code), "frame generation: tagging the planes failed");
-                }
+            let tags: Vec<ResourceTag> = resources
+                .iter_mut()
+                .map(|(r, kind, size)| ResourceTag {
+                    base: Base::new(RESOURCE_TAG, 1),
+                    resource: r,
+                    kind: *kind,
+                    lifecycle: VALID_UNTIL_PRESENT,
+                    extent: Extent::of(size[0], size[1]),
+                })
+                .collect();
+            // SAFETY: tags of live textures in the states they are in at this
+            // present (the line of submissions sends it after their lists).
+            let code = unsafe { (sl.set_tags)(token, &vp, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
+            tagged = code == 0;
+            if code != 0 {
+                once!(warn, code = result_name(code), "frame generation: tagging failed");
             }
+            once!(info, frame, render = ?camera.render, ?back, interface_plane = overlay.is_some(),
+                interface_free_copy = copy.is_some(), depth_state = format_args!("{:#x}", depth.state),
+                motion_state = format_args!("{:#x}", motion.state), "frame generation: first frame tagged");
+        } else if FG_TOLD.load(Ordering::Relaxed) != 0 {
+            // No upscaling this frame (a menu, a load): what was tagged may
+            // no longer hold what it did.
+            let tags = [DEPTH, MOTION_VECTORS, HUDLESS, UI_COLOR_AND_ALPHA].map(|kind| ResourceTag {
+                base: Base::new(RESOURCE_TAG, 1),
+                resource: std::ptr::null_mut(),
+                kind,
+                lifecycle: VALID_UNTIL_PRESENT,
+                extent: Extent::default(),
+            });
+            // SAFETY: null tags.
+            unsafe { (sl.set_tags)(token, &vp, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
         }
-        if FG_ON.swap(run, Ordering::Relaxed) != run {
-            let options = DlssgOptions {
-                base: Base::new(DLSSG_OPTIONS, 5),
-                mode: u32::from(run),
-                num_frames_to_generate: 1,
-                flags: 0,
-                dynamic_res_width: 0,
-                dynamic_res_height: 0,
-                num_back_buffers: 0,
-                mvec_depth_width: 0,
-                mvec_depth_height: 0,
-                color_width: 0,
-                color_height: 0,
-                color_buffer_format: 0,
-                mvec_buffer_format: 0,
-                depth_buffer_format: 0,
-                hud_less_buffer_format: 0,
-                ui_buffer_format: 0,
-                on_error_callback: 0,
-                b_reserved15: INVALID,
-                queue_parallelism_mode: 0,
-                enable_user_interface_recomposition: FALSE,
-                dynamic_target_frame_rate: 0.0,
-            };
+        let wanted = framegen_times();
+        let on = run && tagged && format != 10 && wanted >= 2;
+        let times = if on { u64::from(wanted) } else { 0 };
+        if FG_TOLD.load(Ordering::Relaxed) != times {
+            let mut generated = wanted.max(2) - 1;
+            if on
+                && generated > 1
+                && let Some(get) = features.dlssg_state
+            {
+                // SAFETY: plain data, zero is valid for every field.
+                let mut state: DlssgState = unsafe { std::mem::zeroed() };
+                state.base = Base::new(DLSSG_STATE, 4);
+                // SAFETY: an out structure, no options.
+                let code = unsafe { get(&vp, &mut state, std::ptr::null()) };
+                let most = if code == 0 { state.num_frames_to_generate_max.max(1) } else { 1 };
+                if generated > most {
+                    tracing::warn!(asked = generated + 1, given = most + 1, "frame generation: more frames asked than this card generates");
+                    generated = most;
+                }
+            }
+            let options = dlssg_options(on, generated, DLSSG_RETAIN_RESOURCES_WHEN_OFF, buffers);
             // SAFETY: filled-in options.
             let code = unsafe { set(&vp, &options) };
-            tracing::info!(frame, on = run, code = result_name(code), "frame generation switched");
+            if on {
+                FG_EVER_ON.store(true, Ordering::Relaxed);
+            }
+            FG_TOLD.store(times, Ordering::Relaxed);
+            tracing::info!(frame, on, shown_per_rendered = if on { generated + 1 } else { 0 }, code = result_name(code), "frame generation switched");
         }
     }
     marker(frame, PRESENT_START);
@@ -1314,18 +1806,14 @@ pub(crate) fn before_present(
 
 /// Frame generation must not run across a swap chain resize.
 pub(crate) fn before_resize() {
-    if !framegen() || !FG_ON.swap(false, Ordering::Relaxed) {
+    if !framegen() || FG_TOLD.swap(0, Ordering::Relaxed) == 0 {
         return;
     }
     let (Some(_), Some(set)) = (sl(), FEATURES.get().and_then(|f| f.dlssg_options)) else {
         return;
     };
-    let vp = Viewport::new(FG_VIEWPORT.load(Ordering::Relaxed) as u32);
-    // SAFETY: plain data, zero is valid for every field (mode off).
-    let mut options: DlssgOptions = unsafe { std::mem::zeroed() };
-    options.base = Base::new(DLSSG_OPTIONS, 5);
-    options.num_frames_to_generate = 1;
-    options.b_reserved15 = INVALID;
+    let vp = Viewport::new(VIEWPORT_FG);
+    let options = dlssg_options(false, 1, DLSSG_RETAIN_RESOURCES_WHEN_OFF, 0);
     let _lock = held();
     // SAFETY: filled-in options (mode off).
     unsafe { set(&vp, &options) };
@@ -1348,7 +1836,7 @@ fn state_line(frame: u64) {
     let (Some(_), Some(get)) = (sl(), FEATURES.get().and_then(|f| f.dlssg_state)) else {
         return;
     };
-    let vp = Viewport::new(FG_VIEWPORT.load(Ordering::Relaxed) as u32);
+    let vp = Viewport::new(VIEWPORT_FG);
     // SAFETY: plain data, zero is valid for every field.
     let mut state: DlssgState = unsafe { std::mem::zeroed() };
     state.base = Base::new(DLSSG_STATE, 4);
@@ -1362,6 +1850,7 @@ fn state_line(frame: u64) {
         presented = state.num_frames_actually_presented,
         max_generated = state.num_frames_to_generate_max,
         vram_mb = state.estimated_vram_usage_in_bytes >> 20,
+        held_back_mb = ESTIMATE.load(Ordering::Relaxed) >> 20,
         "frame generation state"
     );
 }
@@ -1437,6 +1926,28 @@ mod tests {
     }
 
     #[test]
+    fn frame_generation_amounts() {
+        assert_eq!(parse_times(""), 2);
+        assert_eq!(parse_times("4"), 4);
+        assert_eq!(parse_times("9"), 6);
+        assert_eq!(parse_times("1"), 0);
+        assert_eq!(parse_times("0"), 0);
+        assert_eq!([0, 2, 3, 4, 6].map(next_times), [2, 3, 4, 0, 0]);
+    }
+
+    /// A fifth of the budget until Streamline's estimate is in, then the
+    /// estimate (at most half the budget).
+    #[test]
+    fn memory_held_back_for_frame_generation() {
+        let gib = 1u64 << 30;
+        assert_eq!(reserve_for(15 * gib, 0), 3 * gib);
+        assert_eq!(reserve_for(15 * gib, 700 << 20), 700 << 20);
+        assert_eq!(reserve_for(gib, 900 << 20), gib / 2);
+        // Off, nothing is held back.
+        assert_eq!(vram_reserve(15 * gib), 0);
+    }
+
+    #[test]
     fn frame_generation_waits_for_three_3d_frames() {
         assert_eq!(fg_decision(true, 0), (false, 1));
         assert_eq!(fg_decision(true, 1), (false, 2));
@@ -1465,7 +1976,7 @@ mod tests {
     fn constants_take_the_titles_values() {
         // SAFETY: never dereferenced by `constants`, never released.
         let t: std::mem::ManuallyDrop<ID3D12Resource> =
-            std::mem::ManuallyDrop::new(unsafe { std::mem::transmute(std::ptr::NonNull::<c_void>::dangling()) });
+            std::mem::ManuallyDrop::new(unsafe { std::mem::transmute::<std::ptr::NonNull<c_void>, ID3D12Resource>(std::ptr::NonNull::<c_void>::dangling()) });
         let input = || Input { texture: &t, state: 0, extent: Extent::of(1280, 720) };
         let u = Upscale {
             frame: 7,
@@ -1490,7 +2001,7 @@ mod tests {
             far: 10000.0,
             fov_vertical: 0.8,
         };
-        let c = constants(&u);
+        let c = constants(&u.camera());
         assert_eq!(c.mvec_scale, [1.0, 1.0]);
         assert_eq!(c.jitter_offset, [0.25, -0.125]);
         assert_eq!(c.depth_inverted, TRUE);

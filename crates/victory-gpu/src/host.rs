@@ -1295,6 +1295,10 @@ pub(crate) struct HostList {
     /// data without marker texts), with the host GPU range a copy reads.
     #[cfg(feature = "diagnostics")]
     notes: std::sync::Arc<Mutex<Vec<Note>>>,
+    /// The copy of the colour without the interface this recording took
+    /// (`crate::streamline`, frame generation; 0: none).
+    #[cfg(feature = "nvidia")]
+    hudless: std::sync::atomic::AtomicU64,
     /// With `VICTORY_GPU_TIMING`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
@@ -4266,6 +4270,8 @@ impl Host {
                 notes,
                 #[cfg(feature = "diagnostics")]
                 stamps: OnceLock::new(),
+                #[cfg(feature = "nvidia")]
+                hudless: std::sync::atomic::AtomicU64::new(0),
             })
         }
     }
@@ -6505,6 +6511,8 @@ impl HostList {
         self._alive.used();
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.deferred() = Deferred::default();
+        #[cfg(feature = "nvidia")]
+        self.hudless.store(0, Ordering::Relaxed);
         self.states.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -7478,6 +7486,18 @@ impl HostList {
         deferred.title_written();
         drop(deferred);
         self.changed_something();
+    }
+
+    /// The copy of the colour without the interface this recording took
+    /// (`crate::streamline`; 0: none), and setting it.
+    #[cfg(feature = "nvidia")]
+    pub(crate) fn hudless(&self) -> u64 {
+        self.hudless.load(Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "nvidia")]
+    pub(crate) fn mark_hudless(&self, id: u64) {
+        self.hudless.store(id, Ordering::Relaxed);
     }
 
     /// As [`HostList::defer`], for work that writes only host memory.
@@ -8870,7 +8890,7 @@ impl Host {
 
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
-fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         27..=32 => DXGI_FORMAT_R8G8B8A8_UNORM,
         87 | 90 | 91 => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -9496,10 +9516,11 @@ impl Host {
             crate::streamline::before_present(
                 list,
                 frame,
-                composed.then_some((texture, state_u32)),
+                (texture, state_u32),
                 planes.filter(|_| composed).map(|(over, over_state, _, _)| (over, over_state.0 as u32)),
                 [width, height],
                 format.0,
+                buffer_count(),
             );
             copy.close();
             let flown = match slot {
@@ -9680,7 +9701,13 @@ impl Host {
             );
             self.log_video_memory("right after that change");
         }
-        Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
+        // Frame generation's memory, until it is in use (`crate::streamline`):
+        // what is held back for it is not the textures'.
+        #[cfg(feature = "nvidia")]
+        let budget = own.Budget.saturating_sub(crate::streamline::vram_reserve(own.Budget));
+        #[cfg(not(feature = "nvidia"))]
+        let budget = own.Budget;
+        Some([budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 
     /// Both of the system's memory groups for this process, in bytes: for
