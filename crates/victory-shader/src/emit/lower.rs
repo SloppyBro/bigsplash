@@ -2998,7 +2998,6 @@ impl<'a> Lower<'a> {
             });
             let leave = self.exchange.is_none()
                 && self.halves.is_none()
-                && self.ticket.is_none()
                 && !self.split_lds
                 && !barrier
                 && p.blocks[order[0]].preds.is_empty();
