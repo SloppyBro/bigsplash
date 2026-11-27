@@ -3648,6 +3648,37 @@ mod tests {
     /// part of a submission's one asking is later than what that thread
     /// copied.
     #[test]
+    fn a_stale_view_note_on_private_memory_loses_no_write_with_port_6() {
+        // Port 6 leaves ranges known as views out of the one asking, to the
+        // guards; memory there that is no view any more (a view unmapped
+        // without a word, private memory allocated in its place) must still
+        // have its writes found: the guards find no view, forget the note
+        // and the kernel is asked (drops lane, 27 Nov: the reason the test
+        // after this one failed with the switch on in a whole-module run).
+        PORT_GUARD_IN_TEST.set(true);
+        // SAFETY: a fresh write-watched allocation, freed at the end.
+        let p = unsafe {
+            VirtualAlloc(std::ptr::null(), 4 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE)
+        } as usize;
+        assert_ne!(p, 0);
+        let (first, last) = (p / BLOCK, (p + 4 * PAGE).div_ceil(BLOCK));
+        let (copied, _) = writes(p, p + 4 * PAGE, false).expect("watched");
+        (first..last).for_each(|b| VIEWS.set(b));
+        // SAFETY: committed pages of ours.
+        unsafe { ((p + PAGE) as *mut u8).write_volatile(1) };
+        let ranges = [(p, p + 4 * PAGE)];
+        ask_ahead(&ranges);
+        ask_rest(&ranges, false);
+        ask_once_end();
+        let (_, written) = writes(p, p + 4 * PAGE, false).expect("watched");
+        PORT_GUARD_IN_TEST.set(false);
+        let _ = copied;
+        assert!(written.iter().any(|w| w.0 == p / PAGE + 1), "the write is lost: {written:?}");
+        // SAFETY: our allocation.
+        unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
+    }
+
+    #[test]
     fn the_rest_of_the_one_asking_has_a_number_of_its_own() {
         // SAFETY: a fresh write-watched allocation, freed at the end.
         let p = unsafe {
@@ -3985,6 +4016,9 @@ mod tests {
         use windows_sys::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
         for &view in views {
             title_memory_remapped(view, bytes);
+            // As the runtime does before it unmaps (port 6 forgets the
+            // blocks known as views here).
+            title_memory_unmapping(view, bytes);
             // SAFETY: a view of the section mapped by `two_views`.
             unsafe {
                 UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
