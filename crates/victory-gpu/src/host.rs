@@ -8303,6 +8303,11 @@ fn wide_fills() -> bool {
 /// off: a texture written by the title between two submissions reached the card
 /// one submission late that way, T4 scenario 11).
 fn front_textures() -> bool {
+    // In-run A/B (diagnostics builds): `VICTORY_AB=<s>,VICTORY_FRONT_TEXTURES`.
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_FRONT_TEXTURES") {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_FRONT_TEXTURES").is_some_and(|v| v == "1"))
 }
