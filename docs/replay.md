@@ -16,7 +16,7 @@ Off unless `VICTORY_RECORD` is set. Build with
 | `VICTORY_RECORD_AT=<seconds>` or `f<frame>` | when: seconds after the device was made, or a number of presents. Unset: only the trigger file |
 | file `<folder>\go` | when it appears, the capture starts (always watched) |
 | `VICTORY_RECORD_FRAMES=<n>` | frames to capture (1) |
-| `VICTORY_RECORD_ALWAYS=1` | record lists from the start: needed only if notes say lists were not recorded (a title that submits old lists again) |
+| `VICTORY_RECORD_ALWAYS=0` | record lists only once armed (a few frames ahead), not from the start (the default since 11-27: a list kept open across the arming, gs2_intro's streaming upload, came out missing) |
 
 At the time given, lists are recorded for a few frames, until a frame's lists
 were all recorded; the next frame is captured: everything sent to the drawing

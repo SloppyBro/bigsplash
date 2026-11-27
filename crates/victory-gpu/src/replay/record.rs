@@ -5,8 +5,10 @@
 //!
 //! From the device's creation on it keeps what objects were made from and
 //! what each descriptor slot holds, and follows the states of textures.
-//! Lists are recorded only while it is armed: a few frames ahead of the one
-//! captured, since the title records lists before they run.
+//! Direct lists are recorded from their reset on, from the start
+//! (`VICTORY_RECORD_ALWAYS=0`: only once armed, a few frames ahead of the one
+//! captured). A list the title keeps open across the arming (gs2_intro: a
+//! streaming upload into 323 textures) is then whole too.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -39,7 +41,8 @@ pub struct Settings {
     /// Frames to capture.
     pub frames: u32,
     /// Record lists from the start on, not only once a capture is near: for
-    /// a title that submits lists it recorded long before.
+    /// a title that submits lists it recorded long before. On unless
+    /// `VICTORY_RECORD_ALWAYS=0`.
     pub always: bool,
 }
 
@@ -56,7 +59,7 @@ pub enum At {
 
 impl Settings {
     /// From `VICTORY_RECORD`, `VICTORY_RECORD_AT` (seconds, or `f<frame>`),
-    /// `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS=1`.
+    /// `VICTORY_RECORD_FRAMES` and `VICTORY_RECORD_ALWAYS` (`0`: lists only once armed).
     pub fn from_env() -> Option<Settings> {
         let folder = PathBuf::from(std::env::var_os("VICTORY_RECORD").filter(|v| !v.is_empty())?);
         let at = parse_at(&std::env::var("VICTORY_RECORD_AT").unwrap_or_default());
@@ -64,7 +67,7 @@ impl Settings {
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1);
-        let always = std::env::var_os("VICTORY_RECORD_ALWAYS").is_some_and(|v| v == "1");
+        let always = std::env::var_os("VICTORY_RECORD_ALWAYS").is_none_or(|v| v != "0");
         Some(Settings {
             folder,
             at,
