@@ -380,6 +380,14 @@ pub struct HostShader {
     /// descriptor picked at run time keeps the float path (its slot, and so
     /// its format, is known only then).
     pub half_views: Vec<(u8, u32)>,
+    /// Table textures (root parameter, dword offset in the table) the shader
+    /// reads as 2-D arrays (the console's `image_*` instructions with dim 2D
+    /// array), in order. The console reads a cube or cube-array view there as
+    /// its faces, slice by slice (gs2_cell 231:156: a 26-cube probe array,
+    /// 32x32x156, sampled with x, y and a slice); D3D12 has no such reading of
+    /// a cube view, so the host shows a cube or cube-array view at these
+    /// places as a 2-D array view over the same faces.
+    pub array_views: Vec<(u8, u32)>,
 }
 
 impl HostShader {
@@ -1010,6 +1018,7 @@ fn emit_program(
         root_uavs: l.root_uavs,
         root_indexed_views: res.root_indexed_views.clone(),
         half_views: l.half_views,
+        array_views: l.array_views,
     };
     Ok((shader, wave_size))
 }
@@ -1793,6 +1802,7 @@ mod tests {
             root_uavs: Vec::new(),
             root_indexed_views: Vec::new(),
             half_views: Vec::new(),
+            array_views: Vec::new(),
         };
         let file = |var: &str, stage| {
             std::env::var(var).ok().map(|p| super::HostShader {
@@ -1806,6 +1816,7 @@ mod tests {
                 root_uavs: Vec::new(),
                 root_indexed_views: Vec::new(),
                 half_views: Vec::new(),
+                array_views: Vec::new(),
             })
         };
         let ps = file("VICTORY_REF_PS", crate::HwStage::Ps).unwrap_or(ps);
@@ -2416,6 +2427,7 @@ mod tests {
             root_uavs: l.root_uavs,
             root_indexed_views: Vec::new(),
             half_views: l.half_views,
+            array_views: l.array_views,
         };
         let (root, pso) = host.compute_pipeline(&cs).unwrap();
         // Twelve dwords: the loads below run across the view's end.
@@ -2570,6 +2582,7 @@ mod tests {
                 root_uavs: l.root_uavs,
                 root_indexed_views: Vec::new(),
                 half_views: l.half_views,
+                array_views: l.array_views,
             };
             let (root, pso) = host.compute_pipeline(&cs).unwrap();
             let inputs: Vec<u32> = [
@@ -2987,6 +3000,7 @@ mod barycentric_tests {
             root_uavs: Vec::new(),
             root_indexed_views: Vec::new(),
             half_views: Vec::new(),
+            array_views: Vec::new(),
         };
         validate(&vs);
         // One triangle covers an 8x8 target, with attribute values 2, 6, 10.

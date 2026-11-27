@@ -3681,6 +3681,50 @@ pub(crate) fn half_view(view: &View) -> Option<View> {
     }
 }
 
+/// `view` as a shader is shown it where it reads a 2-D array
+/// (`victory_shader::emit::HostShader::array_views`): a cube or cube-array
+/// shader resource view as a 2-D array view over the same faces (a cube's
+/// six, from its first; a cube array's from `First2DArrayFace`, six per
+/// cube), keeping the format, mapping and levels. The console's instruction
+/// with a 2-D array dimension reads a cube view's faces as slices; a D3D12
+/// cube view declared as a 2-D array reads undefined values (gs2_cell
+/// 231:156 and 231:162: a 26-cube probe array, 32x32x156, read as a 2-D
+/// array by pixel programs 55e52a40 and a885ba5d). `None` for every other
+/// view: the title's own serves.
+pub(crate) fn array_view(view: &View) -> Option<View> {
+    let arrayed = |desc: &[u32]| -> Option<[u32; 6]> {
+        // D3D12 shader resource dimensions and their unions (after format,
+        // dimension and mapping): TEXTURECUBE (9) MostDetailedMip, MipLevels,
+        // MinLOD; TEXTURECUBEARRAY (10) MostDetailedMip, MipLevels,
+        // First2DArrayFace, NumCubes, MinLOD. TEXTURE2DARRAY (5):
+        // MostDetailedMip, MipLevels, FirstArraySlice, ArraySize, PlaneSlice,
+        // MinLOD.
+        match desc[1] {
+            9 => Some([desc[3], desc[4], 0, 6, 0, desc[5]]),
+            10 => Some([desc[3], desc[4], desc[5], desc[6].checked_mul(6)?, 0, desc[7]]),
+            _ => None,
+        }
+    };
+    const TEXTURE2DARRAY: u32 = 5;
+    match view {
+        View::Shader(resource, Some(desc)) => {
+            let u = arrayed(desc)?;
+            let mut d = *desc;
+            d[1] = TEXTURE2DARRAY;
+            d[3..9].copy_from_slice(&u);
+            Some(View::Shader(*resource, Some(d)))
+        }
+        View::Placed(false, resource, desc) => {
+            let u = arrayed(desc)?;
+            let mut d = *desc;
+            d[1] = TEXTURE2DARRAY;
+            d[3..9].copy_from_slice(&u);
+            Some(View::Placed(false, *resource, d))
+        }
+        _ => None,
+    }
+}
+
 /// The format of `view`, a buffer view through which a shader moves
 /// 16-bit channels as unsigned integers
 /// (`victory_shader::emit::HostShader::half_views`), if those integers
@@ -5302,6 +5346,47 @@ mod tests {
 
     /// The unsigned twin of a 16-bit float or signed format has its layout,
     /// and only buffer views in such a format are shown as another view.
+    /// A cube or cube-array view where a program reads a 2-D array
+    /// (`HostShader::array_views`) is shown as a 2-D array over the same
+    /// faces; other views are not (gs2_cell 231:156: 26 cubes of BC7, 32x32,
+    /// read as 156 slices).
+    #[test]
+    fn a_cube_array_read_as_a_2d_array_is_shown_its_faces() {
+        // format, dimension, mapping, then the dimension's union.
+        let cube_array = [98, 10, 5768, 0, 1, 0, 26, 0, 0, 0];
+        assert_eq!(
+            array_view(&View::Shader(7, Some(cube_array))),
+            Some(View::Shader(7, Some([98, 5, 5768, 0, 1, 0, 156, 0, 0, 0])))
+        );
+        // A cube array from face 4, two cubes, minimum LOD 1.0: twelve faces from face 4.
+        let from = [98, 10, 5768, 2, 3, 4, 2, 0x3f80_0000, 0, 0];
+        assert_eq!(
+            array_view(&View::Shader(7, Some(from))),
+            Some(View::Shader(7, Some([98, 5, 5768, 2, 3, 4, 12, 0, 0x3f80_0000, 0])))
+        );
+        // A cube: its six faces.
+        let cube = [28, 9, 5768, 1, 2, 0, 0, 0, 0, 0];
+        assert_eq!(
+            array_view(&View::Shader(7, Some(cube))),
+            Some(View::Shader(7, Some([28, 5, 5768, 1, 2, 0, 6, 0, 0, 0])))
+        );
+        // A placed cube array (a texture in memory the title placed) alike.
+        let mut placed = [0u32; 16];
+        placed[..10].copy_from_slice(&cube_array);
+        placed[10] = 0x1234;
+        let Some(View::Placed(false, _, shown)) = array_view(&View::Placed(false, [0; 14], placed)) else {
+            panic!("a placed cube array is shown as a 2-D array");
+        };
+        assert_eq!(shown[..10], [98, 5, 5768, 0, 1, 0, 156, 0, 0, 0]);
+        assert_eq!(shown[10], 0x1234, "the placed view's memory fields are kept");
+        // A 2-D array, a 2-D texture, a buffer, the resource's own view, an unordered view: as they are.
+        for other in [[98, 5, 5768, 0, 1, 0, 156, 0, 0, 0], [98, 4, 5768, 0, 1, 0, 0, 0, 0, 0], [98, 1, 5768, 0, 0, 0, 64, 0, 0, 0]] {
+            assert_eq!(array_view(&View::Shader(7, Some(other))), None);
+        }
+        assert_eq!(array_view(&View::Shader(7, None)), None);
+        assert_eq!(array_view(&View::Unordered(7, 0, Some(cube_array))), None);
+    }
+
     #[test]
     fn only_16_bit_float_and_signed_buffer_views_get_an_unsigned_twin() {
         for (format, unsigned) in [(10, 12), (14, 12), (34, 36), (38, 36), (54, 57), (59, 57)] {
