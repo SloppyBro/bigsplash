@@ -8923,6 +8923,12 @@ struct Presenter {
     hwnd: HWND,
     meter: Meter,
     composer: Option<crate::compose::Composer>,
+    /// With frame generation: the queue our swap chain presents on, apart
+    /// from the work queue (`crate::streamline::present_queue`): DLSS-G
+    /// blocks the presenting queue while it works, and that was our work
+    /// queue (+25 ms a frame, smoke 27 Nov). It waits for the work queue's
+    /// fence before each present.
+    present_queue: Option<ID3D12CommandQueue>,
     #[cfg(feature = "diagnostics")]
     panel: panel::Panel,
 }
@@ -9547,6 +9553,12 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
+            if let Some(queue) = &p.present_queue {
+                // The copy into the back buffer (and all before it) ran on the
+                // work queue: the present waits for it there, on the card.
+                let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = queue.Wait(&self.fence, value);
+            }
             let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
             #[cfg(feature = "nvidia")]
             crate::streamline::after_present(frame);
@@ -9579,6 +9591,10 @@ impl Host {
             // With Streamline its proxy, whose swap chain runs its Present.
             #[cfg(feature = "nvidia")]
             let factory = crate::streamline::proxy_factory(&factory).unwrap_or(factory);
+            #[cfg(feature = "nvidia")]
+            let present_queue = crate::streamline::present_queue();
+            #[cfg(not(feature = "nvidia"))]
+            let present_queue: Option<ID3D12CommandQueue> = None;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -9593,7 +9609,7 @@ impl Host {
                 ..Default::default()
             };
             let swap_chain = factory
-                .CreateSwapChainForHwnd(&self.queue, hwnd, &desc, None, None)?
+                .CreateSwapChainForHwnd(present_queue.as_ref().unwrap_or(&self.queue), hwnd, &desc, None, None)?
                 .cast::<IDXGISwapChain3>()?;
             let copy = self.new_list()?;
             copy.close();
@@ -9609,6 +9625,7 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
                 composer: None,
+                present_queue,
                 #[cfg(feature = "diagnostics")]
                 panel: panel::Panel::new(),
             })

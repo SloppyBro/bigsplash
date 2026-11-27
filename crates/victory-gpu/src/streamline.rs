@@ -1737,7 +1737,6 @@ pub(crate) fn before_present(
     if !active() {
         return;
     }
-    let _ = list;
     if framegen()
         && let (Some(sl), Some(features)) = (sl(), FEATURES.get())
         && let Some(set) = features.dlssg_options
@@ -1790,13 +1789,14 @@ pub(crate) fn before_present(
                     base: Base::new(RESOURCE_TAG, 1),
                     resource: r,
                     kind: *kind,
-                    lifecycle: VALID_UNTIL_PRESENT,
+                    lifecycle: tag_lifecycle(),
                     extent: Extent::of(size[0], size[1]),
                 })
                 .collect();
             // SAFETY: tags of live textures in the states they are in at this
-            // present (the line of submissions sends it after their lists).
-            let code = unsafe { (sl.set_tags)(token, &vp, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
+            // present (the line of submissions sends it after their lists);
+            // copied on our copy list when they are only valid now.
+            let code = unsafe { (sl.set_tags)(token, &vp, tags.as_ptr(), tags.len() as u32, list.as_raw()) };
             tagged = code == 0;
             if code != 0 {
                 once!(warn, code = result_name(code), "frame generation: tagging failed");
@@ -1848,6 +1848,44 @@ pub(crate) fn before_present(
         }
     }
     marker(frame, PRESENT_START);
+}
+
+/// With a present queue of its own ([`present_queue`]) our work queue is no
+/// longer blocked while frame generation reads its inputs, and the next
+/// frame's lists could write them first: Streamline copies them on our copy
+/// list (eOnlyValidNow). Without one, they are read in place.
+fn tag_lifecycle() -> u32 {
+    if PRESENT_QUEUE_MADE.load(Ordering::Relaxed) { ONLY_VALID_NOW } else { VALID_UNTIL_PRESENT }
+}
+
+static PRESENT_QUEUE_MADE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// With frame generation (and `VICTORY_PRESENT_QUEUE` not 0): a direct queue
+/// of its own for our swap chain, made through Streamline's proxy device.
+/// DLSS-G blocks the presenting queue until its work is done; on our work
+/// queue that cost 25 ms a rendered frame (smoke 27 Nov: 64.7 ms/f with frame
+/// generation, 39.8 without).
+pub(crate) fn present_queue() -> Option<windows::Win32::Graphics::Direct3D12::ID3D12CommandQueue> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    if !framegen() || std::env::var_os("VICTORY_PRESENT_QUEUE").is_some_and(|v| v == "0") {
+        return None;
+    }
+    let device = &PROXY_DEVICE.get()?.0;
+    // SAFETY: a plain queue description.
+    let made: windows::core::Result<ID3D12CommandQueue> = unsafe {
+        device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+    };
+    match made {
+        Ok(queue) => {
+            PRESENT_QUEUE_MADE.store(true, Ordering::Relaxed);
+            tracing::info!("frame generation: our swap chain presents on a queue of its own");
+            Some(queue)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "frame generation: no present queue; presenting on the work queue");
+            None
+        }
+    }
 }
 
 /// Frame generation must not run across a swap chain resize.
