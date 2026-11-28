@@ -1610,3 +1610,114 @@ fn coherence_11_a_cpu_write_to_a_texture_in_view_memory_reaches_the_next_read() 
     eprintln!("T4 11: broken mode reads {broken:#x}");
     assert_ne!(broken, 0x2222_2222, "the broken mode (no guarded fallback) passed: the scenario cannot fail");
 }
+
+// ---- Neptune's unified-memory witnesses (ext/neptune_v102_src docs/unified-memory-tests.md) as T4 scenarios
+// (lab 2026-11-28, UMA_PLAN.md). Each is a race-free title program with one required result.
+
+impl Reader {
+    /// A reader of `threads` threads a group (a group of fewer than 64: threads past them do not run).
+    fn with_threads(threads: u16) -> Reader {
+        let null = std::ptr::null();
+        let desc = HeapDesc { kind: 0, count: 16, flags: 1, nodes: 0 };
+        let mut heap = null;
+        let hr = crate::descriptor::create_heap(null, (&raw const desc).cast(), &crate::descriptor::HEAP_IIDS[0], &mut heap);
+        assert_eq!(hr, S_OK);
+        let container = copy_program(threads);
+        let head = ComputeHead { root: null, code: container.as_ptr(), size: container.len() };
+        let mut pipeline = null;
+        let hr = crate::pipeline::create_compute(null, (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline);
+        assert_eq!(hr, S_OK);
+        let started = std::time::Instant::now();
+        while crate::pipeline::host_pipeline(pipeline).is_none() {
+            assert!(started.elapsed().as_secs() < 60, "the copy program got no host pipeline");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Reader { heap, pipeline, container }
+    }
+
+    /// Views in slots `2k` (source) and `2k + 1` (destination): `src_n` dwords of `src` from dword
+    /// `src_first`, `dst_n` dwords of `dst` from dword `dst_first` (raw buffer views).
+    fn views_range(&self, k: u64, src: This, src_first: u32, src_n: u32, dst: This, dst_first: u32, dst_n: u32) {
+        let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+        let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap) + 2 * k * step;
+        // D3D12's SRV (buffer part from dword 4: FirstElement, NumElements, stride, flags) and UAV
+        // (from dword 2: FirstElement, NumElements, stride, counter offset, flags) as dwords.
+        let srv: [u32; 10] = [39, 1, 0x1688, 0, src_first, 0, src_n, 0, 1, 0];
+        let uav: [u32; 10] = [39, 1, dst_first, 0, dst_n, 0, 0, 0, 1, 0];
+        crate::descriptor::create_srv(std::ptr::null(), src, &srv, start);
+        crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
+    }
+
+    /// One group over the views in slots `2k`, `2k + 1`.
+    fn dispatch_one(&self, list: This, k: u64) {
+        self.bind(list, k);
+        slot::<extern "system" fn(This, u32, u32, u32)>(list, 0x70)(list, 1, 1, 1);
+    }
+}
+
+fn words(p: *const u8, n: usize) -> Vec<u32> {
+    bytes(p, 4 * n).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+}
+
+/// W1 and W1b: five words in one protection unit (one buffer, one page). The card stores some of
+/// them (`gpu`: per dispatch (first dword, threads = dwords stored, dwords its destination view
+/// binds from `first`): the bound range may hold words the dispatch does not store); after
+/// submission, before the
+/// fence, the CPU stores the others (`cpu`). After the fence every word holds the side's value
+/// that stored it: a copy-back of the whole stretch (or of the whole bound range) would put the
+/// CPU's words back to what the card's copy held. Returns the five words.
+fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<Vec<u32>> {
+    let mut rig = Rig::new()?;
+    const N: usize = 5;
+    let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        for i in 0..N {
+            s.cast::<u32>().add(i).write(0x100 + i as u32);
+            d.cast::<u32>().add(i).write(0);
+        }
+    }
+    let threads = gpu.iter().map(|&(_, n, _)| n).max().unwrap_or(1) as u16;
+    let reader = Reader::with_threads(threads);
+    for (k, &(first, n, bound)) in gpu.iter().enumerate() {
+        assert_eq!(u32::from(threads), n, "one program: every dispatch stores as many dwords");
+        reader.views_range(k as u64, src, first, n, dst, first, bound);
+        reader.dispatch_one(rig.list, k as u64);
+    }
+    rig.submit();
+    for &w in cpu {
+        // SAFETY: inside the buffer.
+        unsafe { d.cast::<u32>().add(w as usize).write(0xC0 + w) };
+    }
+    rig.wait();
+    // A later submission (the copy-back may land at the next one).
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = words(d, N);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some(got)
+}
+
+/// W1: the card stores words 1 to 4 through a view of all five, the CPU word 5 after submission:
+/// all five hold.
+#[test]
+fn coherence_w1_a_cpu_store_beside_a_dispatchs_stores_in_one_unit_survives() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(got) = witness_1(&[(0, 4, 5)], &[4]) else { return };
+    eprintln!("T4 W1: {got:#x?}");
+    assert_eq!(got, vec![0x100, 0x101, 0x102, 0x103, 0xC4], "W1: a word lost (the CPU's word 5 or a card store)");
+}
+
+/// W1b: the card stores words 1, 2, 4 and 5 (two dispatches of one list; the first one's view binds
+/// all five), the CPU word 3 after submission, between them: all five hold. Catches a write-back of the stretch from the card's
+/// first word to its last.
+#[test]
+fn coherence_w1b_a_cpu_store_between_a_lists_stores_in_one_unit_survives() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(got) = witness_1(&[(0, 2, 5), (3, 2, 2)], &[2]) else { return };
+    eprintln!("T4 W1b: {got:#x?}");
+    assert_eq!(got, vec![0x100, 0x101, 0xC2, 0x103, 0x104], "W1b: a word lost (the CPU's word 3 or a card store)");
+}
