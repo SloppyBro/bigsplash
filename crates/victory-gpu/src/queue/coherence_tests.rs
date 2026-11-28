@@ -1806,3 +1806,66 @@ fn coherence_w1_during_a_cpu_store_inside_the_landing_survives_and_the_control_f
         assert_ne!(broken, want, "the broken mode (whole-stretch landing) passed: the witness cannot fail");
     }
 }
+
+/// W3: x = y = 0. The card: wait(F), y = x, then x = 0, signal(D). The CPU: x = 1, signal(F),
+/// wait(D), loads x and y: (0, 1). Catches an upload of title memory at submission (y = 0: the
+/// card's copy of x taken before the CPU's store, which the gate orders before the card's load)
+/// and a merge against a stale ancestor (x = 1: the card's 0 taken as "unchanged" against a
+/// reference that already held 0). Two lists on one queue, behind one wait. Returns (x, y).
+fn witness_3() -> Option<(u32, u32)> {
+    let (mut a, b) = (Rig::new()?, Rig::new()?);
+    let (x, y, z) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (xp, yp, zp) = (mapped(x), mapped(y), mapped(z));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        xp.write_bytes(0, 256);
+        yp.write_bytes(0, 256);
+        zp.write_bytes(0, 256);
+    }
+    let null = std::ptr::null();
+    let mut gate = null;
+    assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut gate), S_OK);
+    let reader = Reader::with_threads(1);
+    // List 1 (a): y = x. List 2 (b): x = 0 (from z).
+    reader.views_range(0, x, 0, 1, y, 0, 1);
+    reader.dispatch_one(a.list, 0);
+    reader.views_range(1, z, 0, 1, x, 0, 1);
+    reader.dispatch_one(b.list, 1);
+    assert_eq!(slot::<Close>(a.list, 0x48)(a.list), S_OK);
+    assert_eq!(slot::<Close>(b.list, 0x48)(b.list), S_OK);
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *a.queue.cast::<*const *const ()>() };
+    let newer = table == NEWER_FUNCTIONS.0.as_ptr();
+    let (signal_at, wait_at) = if newer { (0x80, 0x88) } else { (0x70, 0x78) };
+    assert_eq!(slot::<extern "system" fn(This, This, u64) -> HRESULT>(a.queue, wait_at)(a.queue, gate, 1), S_OK);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &a.list);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &b.list);
+    a.value += 1;
+    assert_eq!(slot::<Signal>(a.queue, signal_at)(a.queue, a.fence, a.value), S_OK);
+    // The card waits; the CPU stores x = 1 and opens the gate.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // SAFETY: ours.
+    unsafe { xp.cast::<u32>().write(1) };
+    assert_eq!(slot::<extern "system" fn(This, u64) -> HRESULT>(gate, 0x50)(gate, 1), S_OK);
+    a.wait();
+    // A later submission (what the card wrote may land at the next one).
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = (words(xp as usize, 1)[0], words(yp as usize, 1)[0]);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [x, y, z, gate] {
+        release(o);
+    }
+    drop(b);
+    Some(got)
+}
+
+/// W3 (Neptune's unified-memory witness): a gated list loads what the CPU stored before opening
+/// the gate, and its own later store wins: (x, y) = (0, 1).
+#[test]
+fn coherence_w3_a_gated_list_loads_the_cpus_store_before_the_gate_and_its_store_wins() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(got) = witness_3() else { return };
+    eprintln!("T4 W3: (x, y) = {got:?}");
+    assert_eq!(got, (0, 1), "W3: (x, y) after the gated lists");
+}
