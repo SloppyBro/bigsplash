@@ -1733,3 +1733,76 @@ fn coherence_w1b_a_cpu_store_between_a_lists_stores_in_one_unit_survives() {
         assert_eq!(got, vec![0x100, 0x101, 0xC2, 0x103, 0x104], "W1b (landing held {held}): a word lost (the CPU's word 3 or a card store)");
     }
 }
+
+/// W1 and W1b with the CPU's store made inside the landing, between its read of title memory and
+/// its write (`shadow::DURING_LANDING`): the race a write-back of the whole stretch loses. Returns
+/// the five words and whether the store was made (the landing went through `put_changed`).
+fn witness_1_during(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<(Vec<u32>, bool)> {
+    let mut rig = Rig::new()?;
+    const N: usize = 5;
+    let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        for i in 0..N {
+            s.cast::<u32>().add(i).write(0x100 + i as u32);
+            d.cast::<u32>().add(i).write(0);
+        }
+    }
+    let threads = gpu.iter().map(|&(_, n, _)| n).max().unwrap_or(1) as u16;
+    let reader = Reader::with_threads(threads);
+    for (k, &(first, n, bound)) in gpu.iter().enumerate() {
+        reader.views_range(k as u64, src, first, n, dst, first, bound);
+        reader.dispatch_one(rig.list, k as u64);
+    }
+    let stored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (stored, d, cpu) = (stored.clone(), d as usize, cpu.to_vec());
+        *crate::shadow::DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |at, len| {
+            if at <= d && d + 4 * N <= at + len && !stored.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                for &w in &cpu {
+                    // SAFETY: inside the buffer (title memory the landing has read).
+                    unsafe { (d as *mut u32).add(w as usize).write(0xC0 + w) };
+                }
+            }
+        }));
+    }
+    rig.submit_and_wait();
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    *crate::shadow::DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let got = words(d as usize, N);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some((got, stored.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// W1 and W1b inside the landing: the CPU's word (5, or 3 between the card's), stored between the
+/// landing's read and its write, survives. W1b's broken mode: a landing of the whole stretch from
+/// the card's first word to its last (`BREAK_WHOLE_BACK`, as `VICTORY_EXACT_BACK=0`) loses word 3
+/// (W1's word 5 lies outside that stretch: its broken mode, a write-back of the whole bound range,
+/// is not one cgbase has).
+#[test]
+fn coherence_w1_during_a_cpu_store_inside_the_landing_survives_and_the_control_fails() {
+    let _turn = crate::indirect::tests::warp_turn();
+    use std::sync::atomic::Ordering::Relaxed;
+    for (gpu, cpu, want, control) in [
+        (&[(0u32, 4u32, 5u32)][..], &[4u32][..], vec![0x100, 0x101, 0x102, 0x103, 0xC4], false),
+        (&[(0, 2, 5), (3, 2, 2)][..], &[2][..], vec![0x100, 0x101, 0xC2, 0x103, 0x104], true),
+    ] {
+        let Some((got, stored)) = witness_1_during(gpu, cpu) else { return };
+        eprintln!("T4 W1 during (cpu {cpu:?}): {got:x?}, stored inside the landing {stored}");
+        assert!(stored, "no landing through put_changed covered the buffer: the witness did not run its race");
+        assert_eq!(got, want, "W1 during (cpu {cpu:?}): a word lost");
+        if !control {
+            continue;
+        }
+        crate::shadow::BREAK_WHOLE_BACK.store(true, Relaxed);
+        let broken = witness_1_during(gpu, cpu);
+        crate::shadow::BREAK_WHOLE_BACK.store(false, Relaxed);
+        let (broken, _) = broken.expect("the same host");
+        eprintln!("T4 W1 during, broken mode (whole stretch): {broken:x?}");
+        assert_ne!(broken, want, "the broken mode (whole-stretch landing) passed: the witness cannot fail");
+    }
+}
