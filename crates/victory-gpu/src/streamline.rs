@@ -1767,6 +1767,22 @@ pub(crate) fn before_present(
                 ask_estimate(get, back, format, buffers, depth, motion, camera);
             }
             let consts = constants(camera);
+            // How many frames frame generation was told were a camera cut (the title's FidelityFX reset, passed
+            // on): a blended in-between frame at a cutscene's cut means none was (user 11-28: "blurry in the
+            // cutscene"). Logged every 256 frames with the frames since the last line.
+            {
+                static CUTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+                let seen = CUTS[0].fetch_add(1, Ordering::Relaxed) + 1;
+                if camera.reset {
+                    let n = CUTS[1].fetch_add(1, Ordering::Relaxed) + 1;
+                    if n <= 8 {
+                        tracing::info!(frame, cuts = n, "frame generation: a camera cut (reset) passed on");
+                    }
+                }
+                if seen % 256 == 0 {
+                    tracing::info!(frame, frames = seen, cuts = CUTS[1].load(Ordering::Relaxed), "frame generation: camera cuts (reset) passed on so far");
+                }
+            }
             // SAFETY: constants of this frame for our viewport.
             let code = unsafe { (sl.set_constants)(&consts, token, &vp) };
             if code != 0 {
