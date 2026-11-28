@@ -372,7 +372,9 @@ mod tests {
                     Ok(list) => {
                         for i in list {
                             let words: Vec<String> = i.words.iter().map(|x| format!("{x:08x}")).collect();
-                            let _ = writeln!(w, "{name}	{:?}	{}	{:?}	{}	{}	{}", p.stage, i.offset, i.encoding, i.opcode, i.name().unwrap_or("?"), words.join(" "));
+                            let _ = write!(w, "{name}\t{:?}	{}	{:?}	{}	{}	{}", p.stage, i.offset, i.encoding, i.opcode, i.name().unwrap_or("?"), words.join(" "));
+                            // (Then the program's wave size and the operand fields as decoded.)
+                            let _ = writeln!(w, "\t{}\t{:?}", u8::from(p.wave64), i.fields(p.wave64));
                             n += 1;
                         }
                     }
