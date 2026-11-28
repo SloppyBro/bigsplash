@@ -176,13 +176,14 @@ struct Memory {
     heaps: HashMap<usize, (u32, u32)>,
     /// The frame the faults were last read in.
     frame: u64,
-    /// Pages asked for this frame that are not the title's memory.
+    /// Pages asked for this frame that are not the title's memory (or that found no place while
+    /// no arena could be added).
     refused: std::collections::HashSet<u64>,
-    /// The frame a new arena could not be had in: none is asked for again in it (vrt 11-28: once
-    /// the window `crate::upload::reserve` places arenas in was full, every page without a copy
-    /// asked again, a `VirtualAlloc2` searching the window and failing under the mutex: 85-90 % of
-    /// the busy list samples of the first-load burst, burstprof4, at 13 arenas).
-    no_arena: u64,
+    /// When adding an arena last failed (vrt 11-28: once the window `crate::upload::reserve` places
+    /// arenas in was full, every page without a copy asked again, a `VirtualAlloc2` searching the
+    /// window and failing under the mutex: 85-90 % of the busy list samples of the first-load
+    /// burst, burstprof4, at 13 arenas).
+    full: Full,
     stats: Stats,
     #[cfg(feature = "diagnostics")]
     dump: dump::Dump,
@@ -208,6 +209,27 @@ struct Stats {
     /// view, a structure named in upload memory.
     came: [u64; 4],
     micros: u64,
+    /// Arenas that could not be added, and pages left without a place for that.
+    full_tries: u64,
+    full_drops: u64,
+}
+
+/// Whether an arena may be asked for: not again in a frame in which asking failed. (From vrt's
+/// local/cg-memscope-vrt1 b4bf7c66, with its counters and `VICTORY_MEMORY_ARENAS_MOST`.)
+#[derive(Default)]
+struct Full {
+    /// The frame of the last failure.
+    failed: Option<u64>,
+}
+
+impl Full {
+    fn may_try(&self, frame: u64) -> bool {
+        self.failed != Some(frame)
+    }
+
+    fn failed(&mut self, frame: u64) {
+        self.failed = Some(frame);
+    }
 }
 
 // SAFETY: the mappings are of memory the struct owns; all access is under
@@ -258,8 +280,7 @@ impl Memory {
             heaps: HashMap::new(),
             frame: u64::MAX,
             refused: Default::default(),
-            // (no frame is this one)
-            no_arena: u64::MAX - 1,
+            full: Full::default(),
             stats: Stats::default(),
             #[cfg(feature = "diagnostics")]
             dump: Default::default(),
@@ -385,7 +406,23 @@ impl Memory {
             self.hold(page, at, copy);
             return true;
         }
-        if self.no_arena == self.frame || !self.another() {
+        // No arena could be added this frame: not asked again before the next one. The page reads
+        // zeros until then.
+        if !self.full.may_try(self.frame) {
+            self.stats.full_drops += 1;
+            self.refused.insert(page);
+            return false;
+        }
+        if !self.another() {
+            self.full.failed(self.frame);
+            self.stats.full_tries += 1;
+            self.stats.full_drops += 1;
+            self.refused.insert(page);
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            let arenas = self.arenas.len();
+            ONCE.call_once(|| {
+                tracing::warn!(arenas, "title memory by address: no arena could be added; pages without a place read zeros, asked again next frame")
+            });
             return false;
         }
         let Some((copy, at)) = self.free.pop() else {
@@ -397,18 +434,20 @@ impl Memory {
 
     /// Another arena's pages.
     fn another(&mut self) -> bool {
+        // `VICTORY_MEMORY_ARENAS_MOST=<n>`: at most n arenas (a test of the window being full).
+        static MOST_ARENAS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let most = *MOST_ARENAS.get_or_init(|| {
+            std::env::var("VICTORY_MEMORY_ARENAS_MOST").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(usize::MAX)
+        });
+        if self.arenas.len() >= most {
+            return false;
+        }
         let Some(at) = crate::upload::reserve(ARENA as usize) else {
-            self.no_arena = self.frame;
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                tracing::warn!(arenas = self.arenas.len(), "title memory by address: no room for another arena; pages without a copy read zeros until a later frame")
-            });
             return false;
         };
         let Some(n) = crate::shadow::by_address(at as u64, ARENA).and_then(|s| self.number(s)) else {
             // (The reservation goes back: it held nothing yet.)
             crate::upload::give_back(at, ARENA as usize);
-            self.no_arena = self.frame;
             return false;
         };
         self.arenas.push((n, at));
@@ -781,7 +820,8 @@ impl Memory {
             "title memory by address: {} pages ({} MB) in {} arenas, {} copies in all; per frame {:.0} dispatches that read, {:.0} that build, \
              {:.1} pages that had no copy, {:.1} pages turned down, {:.1} results brought back; {:.0} pages looked at, {:.1} KB changed, \
              {:.1} packed structures ({} there), {:.2} ms; {} windows; since the last line {} KB of packed structures came and {} of them went, \
-             and pages for constants {}, views written {}, others {}, upload memory {}, faults in all {}",
+             and pages for constants {}, views written {}, others {}, upload memory {}, faults in all {}; \
+             no arena could be added {:.1} times a frame, pages left without a place for that {:.1}",
             self.pages.len(),
             (self.pages.len() as u64 * PAGE) >> 20,
             self.arenas.len(),
@@ -803,7 +843,9 @@ impl Memory {
             s.came[1],
             s.came[2],
             s.came[3],
-            self.faulted
+            self.faulted,
+            s.full_tries as f64 / frames,
+            s.full_drops as f64 / frames
         );
         self.stats.from = Some((now, self.frame));
     }
@@ -1311,6 +1353,19 @@ mod tests {
         title[41] = 8;
         assert_eq!(merge(&title, &mut ours, false), 1);
         assert_eq!(ours, title);
+    }
+
+    #[test]
+    fn a_failed_arena_is_not_asked_for_again_that_frame() {
+        let mut full = Full::default();
+        // Before any failure, every frame (the first frame number is u64::MAX until faults are read).
+        assert!(full.may_try(u64::MAX) && full.may_try(0) && full.may_try(7));
+        full.failed(7);
+        assert!(!full.may_try(7));
+        assert!(full.may_try(8));
+        full.failed(u64::MAX);
+        assert!(!full.may_try(u64::MAX));
+        assert!(full.may_try(0));
     }
 
     #[test]
