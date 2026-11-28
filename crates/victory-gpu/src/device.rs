@@ -134,6 +134,9 @@ pub extern "system" fn create(
     if parameters.is_null() || iid.is_null() {
         return E_INVALIDARG;
     }
+    // The address room memory by address needs, before the title's mappings fill its window.
+    #[cfg(windows)]
+    crate::upload::reserve_room();
     // SAFETY: checked non-null; the title passes its parameters and an id.
     let (version, iid) = unsafe { (parameters.read(), &*iid) };
     tracing::info!(version = format_args!("{version:#x}"), "D3D12.X device");
@@ -198,6 +201,8 @@ const _: () = assert!(size_of::<VirtualMemory>() == 0x20);
 /// allocation. The inputs size console structures we do not have; the
 /// range out is all of user space, since GPU addresses are CPU addresses.
 pub extern "system" fn configure_virtual_memory(config: *mut VirtualMemory) -> HRESULT {
+    #[cfg(windows)]
+    crate::upload::reserve_room();
     // SAFETY: the title passes its configuration (null is tolerated).
     let Some(config) = (unsafe { config.as_mut() }) else {
         return E_INVALIDARG;

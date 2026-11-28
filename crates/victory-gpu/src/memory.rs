@@ -407,12 +407,12 @@ impl Memory {
         };
         let Some(n) = crate::shadow::by_address(at as u64, ARENA).and_then(|s| self.number(s)) else {
             // (The reservation goes back: it held nothing yet.)
-            // SAFETY: the allocation just made, of ours alone.
-            unsafe { windows_sys::Win32::System::Memory::VirtualFree(at as *mut _, 0, windows_sys::Win32::System::Memory::MEM_RELEASE) };
+            crate::upload::give_back(at, ARENA as usize);
             self.no_arena = self.frame;
             return false;
         };
         self.arenas.push((n, at));
+        tracing::info!(arenas = self.arenas.len(), at = format_args!("{at:#x}"), "title memory by address: another arena");
         // The lowest first.
         self.free.extend((0..(ARENA / PAGE) as usize).rev().map(|i| (n, at + i * PAGE as usize)));
         true
