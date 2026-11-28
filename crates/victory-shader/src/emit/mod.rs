@@ -755,13 +755,16 @@ pub fn emit(
 }
 
 /// `VICTORY_WAVE_PAIRED=0`: no paired form ([`paired`]).
-/// `VICTORY_WAVE_PAIRED_FIRST=1`: wave64 compute programs that no exact form takes are tried
-/// paired (exact, two lanes an invocation) before the approximate local-wave forms. Off by
-/// default: shaders_v1 has 11 programs in approximate forms upstream of the lighting buffer,
-/// 9 of the 11 checked translate paired (the decal resolves need a lane mask from a carry).
+/// Wave64 compute programs that no exact form takes are tried paired (exact, two lanes an
+/// invocation) before the approximate local-wave forms; `VICTORY_WAVE_PAIRED_FIRST=0`: the
+/// approximate forms first, as before. On by default since 11-28: with the structure builder
+/// on, CS_GenerateShaderBinOffsets 8dd8d739's approximate form counted 1,770 hits where the
+/// console counts 3,703 (cgrt1 seq 153, its wave-aggregated allocator at pc 0x224; the paired
+/// form and the interpreter 3,703), handing out overlapping slots in the hit list. (Without
+/// the builder the four configurations had given identical outputs, PASS_LEDGER L10.)
 fn paired_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_none_or(|v| v != "0"))
 }
 
 fn paired_on() -> bool {
