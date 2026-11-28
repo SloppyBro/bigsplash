@@ -178,6 +178,11 @@ struct Memory {
     frame: u64,
     /// Pages asked for this frame that are not the title's memory.
     refused: std::collections::HashSet<u64>,
+    /// The frame a new arena could not be had in: none is asked for again in it (vrt 11-28: once
+    /// the window `crate::upload::reserve` places arenas in was full, every page without a copy
+    /// asked again, a `VirtualAlloc2` searching the window and failing under the mutex: 85-90 % of
+    /// the busy list samples of the first-load burst, burstprof4, at 13 arenas).
+    no_arena: u64,
     stats: Stats,
     #[cfg(feature = "diagnostics")]
     dump: dump::Dump,
@@ -253,6 +258,8 @@ impl Memory {
             heaps: HashMap::new(),
             frame: u64::MAX,
             refused: Default::default(),
+            // (no frame is this one)
+            no_arena: u64::MAX - 1,
             stats: Stats::default(),
             #[cfg(feature = "diagnostics")]
             dump: Default::default(),
@@ -378,7 +385,7 @@ impl Memory {
             self.hold(page, at, copy);
             return true;
         }
-        if !self.another() {
+        if self.no_arena == self.frame || !self.another() {
             return false;
         }
         let Some((copy, at)) = self.free.pop() else {
@@ -391,9 +398,18 @@ impl Memory {
     /// Another arena's pages.
     fn another(&mut self) -> bool {
         let Some(at) = crate::upload::reserve(ARENA as usize) else {
+            self.no_arena = self.frame;
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                tracing::warn!(arenas = self.arenas.len(), "title memory by address: no room for another arena; pages without a copy read zeros until a later frame")
+            });
             return false;
         };
         let Some(n) = crate::shadow::by_address(at as u64, ARENA).and_then(|s| self.number(s)) else {
+            // (The reservation goes back: it held nothing yet.)
+            // SAFETY: the allocation just made, of ours alone.
+            unsafe { windows_sys::Win32::System::Memory::VirtualFree(at as *mut _, 0, windows_sys::Win32::System::Memory::MEM_RELEASE) };
+            self.no_arena = self.frame;
             return false;
         };
         self.arenas.push((n, at));
