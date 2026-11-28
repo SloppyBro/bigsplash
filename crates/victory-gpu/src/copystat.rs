@@ -737,9 +737,29 @@ fn memory_minute() {
     let card = crate::host::host().and_then(|h| h.video_memory()).unwrap_or_default();
     let textures = [0, 1].map(|i| crate::resource::HOST_TEXTURES[i].load(Relaxed));
     let slots = crate::descriptor::with_view_heap(|h| h.pool_line()).unwrap_or_default();
+    // Slot eviction (`VICTORY_SLOT_EVICT=1`): what it let go and what came back since the start.
+    let evict = if std::env::var("VICTORY_SLOT_EVICT").is_ok_and(|v| v.trim() == "1") {
+        let e: Vec<u64> = crate::resource::SLOT_EVICT.iter().map(|k| k.load(Relaxed)).collect();
+        let s: Vec<u64> = crate::resource::SLOT_STATE.iter().map(|k| k.load(Relaxed)).collect();
+        format!(
+            "; slot evict {} textures {} MB, {} slots reset, {} came back ({} within 2 s), {} given up; evicting {}, of {} idle-looking: {} kept as seen by a table, {} blocked by other slots",
+            e[0],
+            mb(e[1]),
+            e[2],
+            e[3],
+            e[4],
+            e[6],
+            s[0],
+            s[3],
+            s[1],
+            s[2]
+        )
+    } else {
+        String::new()
+    };
     tracing::info!(
         frame = crate::queue::presented(),
-        "memory minute: card {} of {} MB, shared {} MB, private {} MB, working set {} MB, host textures {} ({} MB), {}",
+        "memory minute: card {} of {} MB, shared {} MB, private {} MB, working set {} MB, host textures {} ({} MB), {}{}",
         mb(card[1]),
         mb(card[0]),
         mb(card[3]),
@@ -747,7 +767,8 @@ fn memory_minute() {
         mb(working),
         textures[0],
         mb(textures[1]),
-        slots
+        slots,
+        evict
     );
 }
 
