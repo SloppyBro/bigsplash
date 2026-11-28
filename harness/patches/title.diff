@@ -1,0 +1,21 @@
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+index 9c9f7a8..c3683a4 100644
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -7846,10 +7846,15 @@ impl Meter {
+             // SAFETY: a window handle and a buffer of that length.
+             let n = unsafe { InternalGetWindowText(hwnd, &mut buffer) };
+             buffer.truncate(n.max(0) as usize);
++            // VICTORY_TITLE (set by the harness): a plain description of the build, shown instead of the
++            // title's own caption, e.g. "GTA VI | Testing the light cache fix".
++            if let Some(t) = std::env::var("VICTORY_TITLE").ok().filter(|t| !t.trim().is_empty()) {
++                buffer = t.encode_utf16().collect();
++            }
+             self.caption = Some(buffer);
+         }
+         let Some(caption) = &self.caption else { return };
+-        let text = format!(" | VIctory {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
++        let text = format!(" | {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
+         text.push(0);
+         // Setting the text waits for the window's thread (a title thread,

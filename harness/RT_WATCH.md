@@ -1,0 +1,214 @@
+# RT_WATCH: DexNom (all commits/PRs) + ray-tracing commits from every upstream (lead, 2026-11-26)
+- Baseline 11-26: DexNom RayTime (AMD) last commit 64bd58f 11-25 19:12. Real RT via translated BVH build/traverse, ~1.1-1.3 fps warm on RX 7900 XTX (Series X, 1440p+FSR4); NVIDIA untested; --rt-static-bvh partial mode.
+- 11-26 16:12 DexNom PRs updated:
+  - #74 [OPEN] GPU: reject truncated pipeline stream subobjects before reading their contents
+  - #73 [OPEN] GPU: keep drop diagnostics for the full report window
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+- 11-26 16:43 DexNom PRs updated:
+  - #75 [OPEN] GPU: use the normal texture staging budget under commit pressure
+  - #49 [OPEN] GPU: sample deferred character material textures
+- 11-26 17:13 DexNom PRs updated:
+  - #77 [OPEN] PE: validate TLS callback termination and preserve zero-filled slots
+  - #76 [OPEN] DirectStorage: write page destinations where their array points at the end
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+  - #5 [OPEN] docs: low-VRAM test results — RTX 5070 Laptop 8 GB (world loads, movement breakpoint +0x5149aec)
+- 11-26 17:24 vg6:
+  - e4245f3c 11-26 11:18 Card hashing a group of threads a piece (measured: card -10 ms a frame), 4 KiB dirty tracking, gather segments, the black-face texture fixes, shadow and translator fixes from pull requests
+- 11-26 17:25 DexNom PRs updated:
+  - #80 [OPEN] Tests: retry the decommit in the WARP placed-buffer test while the adapter lets go of the pages
+  - #79 [OPEN] Findings: NVIDIA RTX 5080 test of the Experimental NVIDIA mode (+ DualSense rumble)
+  - #78 [OPEN] Findings (not for merge): VICTORY_INPLACE over the page pool on RX 7800 XT / 32 GB
+  - #75 [OPEN] GPU: use the normal texture staging budget under commit pressure
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+- 11-26 17:40 DexNom PRs updated:
+  - #82 [OPEN] Input: mouse look, mouse buttons and key rebinding for keyboard play
+  - #81 [OPEN] Shaders: honor op_sel[3] and modifiers in f16 interpolation
+  - #70 [OPEN] GPU: configurable write-watch range grouping with synthetic benchmarks
+- 11-26 17:55 DexNom PRs updated:
+  - #84 [OPEN] HLE: fit the title window's client area so the frame doesn't squash the picture
+  - #83 [OPEN] Warm-up: progress every 10 s, out of the last warm-up's total
+  - #80 [OPEN] Tests: retry the decommit in the WARP placed-buffer test while the adapter lets go of the pages
+  - #78 [OPEN] Findings (not for merge): VICTORY_INPLACE over the page pool on RX 7800 XT / 32 GB
+  - #5 [OPEN] docs: low-VRAM test results — RTX 5070 Laptop 8 GB (world loads, movement breakpoint +0x5149aec)
+- 11-26 18:26 DexNom PRs updated:
+  - #86 [OPEN] Findings: RTX 4070 run of the Experimental NVIDIA mode
+  - #85 [OPEN] GPU: Preserve texture rechecks when descriptor slots are reused
+- 11-26 18:41 avatarmanz:
+  - 2de9980 11-26 11:26 README: the goal is now the Series X version at 4K with ray tracing, picture first (textures, lighting), then frame rate; measured versions
+- 11-26 18:56 DexNom PRs updated:
+  - #91 [OPEN] Docs: add CONTRIBUTING.md
+  - #90 [OPEN] Docs: document fidelityfx_dir and data_dir
+  - #89 [OPEN] Docs: BCPack and XMA2 are implemented in victory-formats
+  - #88 [OPEN] Add TODO.md as a shared contributor task list
+  - #87 [OPEN] Fix the card_limits doc comment's defaults
+  - #79 [OPEN] Findings: NVIDIA RTX 5080 test of the Experimental NVIDIA mode (+ DualSense rumble)
+- 11-27 13:59 vg6:
+  - 9a9091d1 11-27 00:28 Ray tracing runs: the structure builder no longer stalls the title; rays see the structures
+  - 1320dfd7 11-26 22:28 Structure builder's prefix sums translate (bvh51): a shared-memory read at a uniform address is lane-uniform (PR #36 recut); the first-lane read takes the first lane within the DispatchX count
+  - 1170216f 11-26 22:28 Structure builder's prefix sums translate (bvh51): a shared-memory read at a uniform address is lane-uniform (PR #36 recut); the first-lane read takes the first lane within the DispatchX count
+  - 4966cd67 11-26 21:37 The ray-tracing structure builder runs by default (VICTORY_BVH_BUILDER=0 off); ray node tests answer no hit only while it is off
+  - d154dcb1 11-26 19:36 README: status of 2026-11-27 01:00; the CS_RaytracingResolve hash list for VICTORY_DENY_PIPELINES_FILE
+  - f9e0371a 11-26 19:23 VICTORY_DENY_PIPELINES_FILE: hashes from a file too (a set); for the 1,000 CS_RaytracingResolve programs, built 30-80 ms before card losses in runs 281, 318 and 359, refused by the pipeline library each time
+  - b1d777a8 11-26 19:06 Wide raw loads guarded at a view's end and on by default; ds_bpermute within its half (after Belobug #363), pixel quad reads (after Belobug 03629f3f), helper-lane first-lane reads (after upstream 0601955), NaN tests on the bits, VICTORY_SHADER_FAST_BITS; ray node tests answer no hit by default; pull requests #1397 (paired wave64, off), #1399, #1400 merged by hand; VICTORY_CARD_FILLS and VICTORY_MESH_LAUNCH (off); kept threads for texture checks; README status
+- 11-27 13:59 avatarmanz:
+  - 014d52d 11-26 16:33 Renderer port RT: a test that the switch takes the placed order; the bench without the directory
+  - d13e9e0 11-26 16:06 Renderer port RT: a bench of title-memory reads by address (views per lane against one view), where the walked copies lie (PC memory or the card) in the memory line
+  - 84917c3 11-26 15:53 Renderer port RT (VICTORY_PORT_RT=1, off by default), part 1: the lane's wait for a constant buffer behind a copy at its place
+  - 1e72861 11-26 14:48 Merge avatarmanz/VIctory-7900XTX 126acb35 onto Belobug's rx9070xt: tree/palm and lamp-lit room flicker fixed (VICTORY_PORT_CONSTANTS_ORDER), dark rooms with ray tracing (VICTORY_AMBIENT_RT), diagnostics
+  - 126acb3 11-26 14:29 README: tree and lamp-lit room flicker fixed (VICTORY_PORT_CONSTANTS_ORDER), dark rooms with ray tracing (VICTORY_AMBIENT_RT); what is still open
+  - 77137b9 11-26 11:33 Stand-in for the indirect light with ray tracing too, in a band (VICTORY_AMBIENT_RT=<least>,<most>[,<level>], off by default)
+  - e823263 11-26 11:16 docs: VICTORY_BVH_FAULTS_ALL, and why the bound stays (run rtf-2)
+  - b0ba5fa 11-26 09:35 Title memory by address: the bound on pages taken from faults as a switch (VICTORY_BVH_FAULTS_ALL), and what it leaves out in the log
+- 11-27 13:59 dexnom:
+  - 8114ff7 11-26 17:11 Update README title with community link
+- 11-27 13:59 trustno1:
+  - 3f60eee 11-27 01:45 Merge pull request #29 from Ahyildiz/fix/ambient-probe-garbage
+  - 826ba15 11-27 12:28 Ambient: drop violet probe garbage before the raise (purple blotch on lit paper)
+  - 6395727 11-26 17:56 CGBJ's renderer, DLSS, an F1 settings menu, frame generation, ray tracing switch
+  - 9b91d27 11-27 02:15 Reflections stand-in: the depth is the picture's, twice the rays' image each way
+  - bda6e59 11-27 02:06 Light stand-ins: placed texture views resolved; the stencil check reads the view's plane, not its levels
+  - f89b79d 11-27 01:51 Reflections stand-in: the rays' image and depth found by kind where a miss variant binds them elsewhere
+  - ff18de2 11-27 01:26 Merge agent/reflect: A stand-in for reflections without rays (VICTORY_AMBIENT_SPECULAR=<share>[,<sky>], off by default)
+  - 2db59d4 11-27 01:26 A stand-in for reflections without rays (VICTORY_AMBIENT_SPECULAR=<share>[,<sky>], off by default)
+  - 6a58b96 11-26 17:24 Merge agent/image: VICTORY_FILTER_3D (3D table filtering in shader code), capture probe
+  - db2308a 11-25 14:01 Structure builder: the wait for sizes is off (VICTORY_BVH_SIZES_WAIT=1 turns it on): it mended nothing and costs some 20 ms a frame (light-15)
+  - 90c5925 11-25 13:45 Look-first stubs for moves and vector stores (VICTORY_WRITE_SITES); descriptors copied onto themselves are not written (VICTORY_SAME_RECORDS=0: they are); of tracked pages the parts written are taken (VICTORY_TAKE_PARTS=0: pages); waits for the trackers' locks and the heap sync's parts counted
+  - 78228ea 11-25 12:57 Structure builder: accesses stay near the root views, a size that cannot be one counts as none (VICTORY_BVH_BOUNDS=0: neither)
+  - 8a1058c 11-25 12:19 Ray tracing document: the stand-in, the sizes, what is known
+  - 1316d08 11-25 11:09 A stand-in for the title's traced indirect light (VICTORY_AMBIENT, off): estimated from the light visible surfaces send out
+  - c2d5598 11-25 11:09 Structure builder: submissions that ask for structures' sizes are waited for (VICTORY_BVH_SIZES_WAIT=0: not); a packed structure is one node longer; VICTORY_BVH_TRACE
+  - b223789 11-25 11:09 Structure builder: fences around its buffer atomics (VICTORY_BVH_FENCES=0: none)
+  - bc83b16 11-25 09:39 Structure builder and rays: dispatches counted in threads, empty slots never entered, pages that are not there never hit; vertex signatures as DXC orders them
+  - ca714f1 11-25 05:48 docs: ray tracing, the state after the first runs
+  - 85b6fb5 11-25 01:15 Crash tracing that can stay on: VICTORY_D3D12_DRED=light and =faults; lost texture writes named
+  - 0618f88 11-25 01:23 XGameSave: a stray or unreadable version folder never costs the save
+  - eea3b01 11-24 20:20 gfx10: resolve the opcode name once, at decode time
+  - 7fed695 11-24 16:20 policy: resolve a `..` in the not-yet-existing part of a path
+  - 4e0591f 11-24 18:23 loader(crash): verify unwind against known caller frames when RtlCaptureStackBackTrace returns empty
+  - 394cc9a 11-24 00:37 xtask: count \x escapes and 0x hex arrays as encoded runs in the policy check
+  - 7a2b0b0 11-25 00:00 Addresses of ray-tracing structures: views of a structure have no buffer
+  - a12b78b 11-24 21:58 Skip first-half use tracking when no interpolation is present
+  - af8f4c6 11-24 13:48 Shadow and trace programs translate, lint clean, ray-tracing write-up
+  - 03bf20f 11-24 09:20 Merge pull request #666 from lameloball2813-ui/fix/load-probe-target-dir
+  - 0226b24 11-24 08:59 Merge pull request #276 from Dufftwt/fix/s-ttracedata-imm-opcode
+  - dfec739 11-24 15:42 GPU: unbind vertex buffer slots for null view arrays
+  - 6182227 11-23 23:24 Loader tests: build the probe fixture under CARGO_TARGET_TMPDIR
+  - 2b7748a 11-24 00:25 Test probe: compare direct and joined reads of a shader timestamp
+  - 61e9bb4 11-24 01:09 Shaders: trace descriptors chosen by s_cselect and s_cmov
+  - 02e4504 11-24 02:45 Shaders: s_ttracedata_imm is SOPP opcode 0x28, not 0x26
+- 11-27 13:59 DexNom PRs updated:
+  - #133 [OPEN] Reject zero shader workers in translate and warm
+  - #132 [OPEN] Avoid clearing a fully overwritten GPU directory
+  - #131 [OPEN] Stage only resident mip tails for sparse textures
+  - #130 [OPEN] Coolfox 16gb
+  - #129 [OPEN] Reduce contention between texture upload size classes
+  - #128 [OPEN] Preserve untouched bytes in boxed texture readbacks
+  - #127 [OPEN] Bound capture mappings to readback buffer size
+  - #126 [OPEN] Skip redundant snapshots for dense texture readbacks
+  - #125 [OPEN] Allocate each texture staging buffer once under contention
+  - #124 [OPEN] Decode packed 16-bit BGR formats in diagnostic capture PNGs
+  - #123 [OPEN] Copy XMA frame payloads by packet span
+  - #122 [OPEN] CPU: cache XMA transform rotations and avoid scratch allocations
+  - #121 [OPEN] Structure builder: queue its pipelines at creation and make them in parallel (VICTORY_BVH_BUILDER_EARLY)
+  - #120 [OPEN] GPU: build and test the D3D12 crate off Windows
+  - #119 [OPEN] Findings (not for merge): Experimental NVIDIA mode on an RTX 4060 8 GB, Windows 10
+  - #118 [OPEN] Share immutable texture address tables
+  - #117 [OPEN] Speed up XMA coefficient codebook lookup
+  - #116 [OPEN] Bound discovered and packed shaders to their containers
+  - #115 [OPEN] Merge 7900xtx
+  - #114 [OPEN] Main 16gb v2
+  - #113 [CLOSED] Reuse XMA inverse-transform rotations
+  - #112 [OPEN] Include shader-lowering switches in cache identity
+  - #111 [OPEN] Keep translated shaders when cache publication fails
+  - #110 [CLOSED] Prevent pipeline cache rollback after a deferred save
+  - #109 [OPEN] Speed up render-XOR texture copies
+  - #108 [OPEN] Reuse fetched-range exclusions during capture copy-back
+  - #106 [OPEN] GPU: discard unsubmitted waits when command lists are released
+  - #107 [OPEN] GPU: stop shared UAV counters retaining freed view backlinks
+  - #105 [OPEN] docs: reorganize RayTime documentation
+  - #104 [OPEN] Findings: RTX 5070 Laptop 8 GB — current main crashes in --no-rt with the +0x5149aec pool-exhaustion breakpo
+- 11-27 14:30 DexNom PRs updated:
+  - #134 [OPEN] Add opt-in AMD Frame Generation to the DexNom FSR preset
+- 11-27 16:46 vg6:
+  - 52dfd12e 11-27 10:42 Ray-tracing fixes and a lock stall fix; README says where ray tracing is
+- 11-27 16:47 DexNom PRs updated:
+  - #135 [OPEN] GPU: give buffer-to-texture copies slices of the lists' scratch chunks
+- 11-27 17:02 vg6:
+  - 3e573d25 11-27 11:01 Ray tracing: pages for the ray programs are a recycled budget, not a limit for the run
+  - 91957800 11-27 10:48 Ray tracing on by default
+  - a0767765 11-27 10:43 Ray-tracing branch: the lock stall fix is on by default here (VICTORY_DYNAMIC_WAIT=1)
+  - bfca0bea 11-27 10:42 Merge branch 'public' into raytracing
+  - bd6fbce4 11-27 10:07 Ray-tracing build (work in progress): the title's own ray tracing on by default
+- 11-27 17:02 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+  - #96 [OPEN] Audio: retain XMA frames after continuation-only packets (upstream #96)
+  - #77 [OPEN] PE: validate TLS callback termination and preserve zero-filled slots
+- 11-27 17:17 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 17:32 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 18:18 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 18:33 DexNom PRs updated:
+  - #70 [OPEN] GPU: configurable write-watch range grouping with synthetic benchmarks
+- 11-27 18:48 DexNom PRs updated:
+  - #136 [OPEN] GPU diagnostics: count copy-back waits by fill caller and write declarations by binding
+- 11-27 19:03 vg6:
+  - f299fba1 11-27 12:52 Water light on 32-lane cards, cheaper ray walkers, no dropped draws; README updated
+- 11-27 19:49 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 20:04 DexNom PRs updated:
+  - #64 [OPEN] Run wave64 compute programs in a paired form on 32-lane hosts, and make 0x218 compute pipelines (stacked on #6
+- 11-27 20:19 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 20:50 dexnom:
+  - 4ad8692 11-27 13:44 Revise README header and project description
+- 11-27 20:50 DexNom PRs updated:
+  - #140 [OPEN] Shaders: v_writelane_b32 takes its lane from S1[4:0] (wave32) or S1[5:0] (wave64)
+  - #139 [OPEN] Shaders: s_min/s_max set SCC when S0 is chosen, not when the result is non-zero
+  - #138 [OPEN] GPU: GetDeviceRemovedReason reports the host device's state instead of E_NOTIMPL (restore 13185f5)
+  - #137 [OPEN] Shaders: a loop whose count the code fixes runs to its end
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 21:05 DexNom PRs updated:
+  - #148 [OPEN] XAsync: canceling a call that already completed leaves it alone, as documented (restore 44ce067)
+  - #147 [OPEN] GPU: every object answers for IUnknown (restore 92f2c60)
+  - #146 [OPEN] Shaders: a signed 64-bit operand sign-extends its 32-bit literal (restore 7d04943)
+  - #145 [OPEN] Shaders: lower v_cvt_off_f32_i4 (restore 78c1267)
+  - #144 [OPEN] GPU: interpolate normalized rectangle vertex attributes (restore 6f36cdf)
+  - #143 [OPEN] GPU: fix CreateSamplerX mip-none base level, LOD range, bias clamp, and invalid enum values (restore e6fe8ec)
+  - #142 [OPEN] Shaders: preserve mip point filtering in anisotropic static samplers (restore e45bacd)
+  - #141 [OPEN] GPU: fences answer for ID3D12Fence1 as documented (restore bbdc3ca)
+- 11-27 22:36 DexNom PRs updated:
+  - #64 [OPEN] Run wave64 compute programs in a paired form on 32-lane hosts, and make 0x218 compute pipelines (stacked on #6
+- 11-27 23:52 DexNom PRs updated:
+  - #149 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+- 11-28 00:53 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 01:08 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 02:39 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+  - #2 [CLOSED] gpu: isolate AMD driver compiler crashes (crashed.txt) and skip self-CopyResource
+- 11-28 03:10 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 03:55 trustno1:
+  - 800dada 11-27 21:29 docs: what was learned on an RTX 5080, with and without the title's ray tracing
+- 11-28 04:11 DexNom PRs updated:
+  - #149 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 04:26 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 04:56 vg6:
+  - 6b3ce6ce 11-27 22:53 README: the ray guide's first session left objects out of the rays' scene; its frame rate is not a gain
+  - de57b010 11-27 22:50 Ray guide: the card's ray-tracing hardware finds candidates for the title's walkers (VICTORY_RAY_GUIDE, off unless set)
+- 11-28 05:11 DexNom PRs updated:
+  - #150 [OPEN] Series S menus, watchdog on slow runs, and Steam Deck notes
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 08:13 DexNom PRs updated:
+  - #151 [OPEN] Add 720p scene render options
+- 11-28 11:16 DexNom PRs updated:
+  - #152 [OPEN] Make first-use host copies outside the heap lock; skip failing write-watch asks on view memory
+- 11-28 14:18 DexNom PRs updated:
+  - #153 [OPEN] Write InitHeaders' stores into title memory from a record of them (0.5 → 2.2 fps on RX 7900 XTX)
+- 11-28 14:34 vg6:
+  - 368967f8 11-28 08:25 The run-403 build with the water fixed: VIctory-NVIDIA 959dcaf, ray tracing on by default, the water's own light on

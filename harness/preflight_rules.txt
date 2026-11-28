@@ -1,0 +1,14 @@
+# Known-crash rules for preflight.sh (ARCH_V2 P2). One rule a line, tab-separated:
+#   <env regex the job matches>	<what makes it safe>	<reason shown when refused>
+# "safe" is one of:
+#   code:<text>     the built ref's source (crates/, apps/) contains <text>
+#   env:<regex>     the job's switches also match <regex>
+#   !env:<regex>    the job's switches do NOT match <regex>
+#   Conditions combine: "a && b" (both), "a || b && c" (either a, or b and c). The switches include VICTORY_*/VG6_*
+#   variables inherited from the environment. VICTORY_BVH_BUILDER=rehydrate also turns the builder on (hence [^0 ]).
+#   Thread-limit is default-on where the source reads it with is_none_or (train/6b on); on refs where it is opt-in
+#   (local/lab-rt: is_some_and(... == "1")) the job must set VICTORY_THREAD_LIMIT=1.
+#   cgbase (CGBJ) has native thread dimensions (VICTORY_THREAD_DIMENSIONS, on by default), which cover the B2 crawl (lead 11-26).
+# A job matching the first column is REFUSED unless the second holds. VG6_PREFLIGHT=warn turns refusals into warnings.
+VICTORY_BVH_BUILDER=[^0 ]	code:VICTORY_THREAD_DIMENSIONS || code:"VICTORY_THREAD_LIMIT").is_none_or || code:VICTORY_THREAD_LIMIT && env:VICTORY_THREAD_LIMIT=1 	builder on without thread-limit crashes or crawls (capb1 rc=139 at f1216, irrTL 5-9 s/frame; LEAD_BACKLOG B2)
+VICTORY_BVH_BUILDER=[^0 ]	!env:VICTORY_THREAD_LIMIT=0	builder on with VICTORY_THREAD_LIMIT=0 is the same known crash (LEAD_BACKLOG B2)

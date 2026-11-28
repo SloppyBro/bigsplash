@@ -1,0 +1,44 @@
+- 11-27 xcl: 11 new
+  - 06f90c19 Docs: relicense XCL to GPL-3.0-or-later (#3002)
+  - 623d02e4 Merge pull request #2977 from Prime1997/contrib/uma-driver-small-window
+  - 83b00818 Merge pull request #2976 from Prime1997/contrib/prepare-off-switch
+  - f78e05bc D3D12.X: the driver heap's grooming reserves stretches a smaller window fits in
+  - 8617577b xcl run: XCL_PREPARE=0 starts the title without the shader preparation
+  - c2ee10e4 Merge pull request #2924 from thehollowedone/tests/ttpf-generic-707
+  - fa671a2f Merge pull request #2844 from Kalmarv/pr/uma-driver-window
+  - 34161433 Tests: detile every TTPF archive entry and check mip chains
+  - fd0cc07d Tests: read the TTPF texture table's mip count from both of its fields (#1121)
+  - f2248f06 D3D12.X: coherent UMA windows in a driver heap at the title's address on NVIDIA
+- 11-27 ubiq: 135 new
+  - f5c3ea2e0 Merge pull request #2233 from Tyrannys/claude/rt-async-compile-pool
+  - 8bab5f281 Merge main into claude/rt-async-compile-pool and refresh compile-gate doc note
+  - 690dea519 Merge pull request #2220 from MoonEyes/feat/pipeline-order-recorder
+  - 3d6050b96 Merge pull request #2397 from DadaCap/mesh-prim-index-clamp
+  - f75b2b425 Merge pull request #2412 from OreoFR/fix/compile-gate-bounded
+  - 78a5eab40 d3d12: single-worker owner check written as in #2361
+  - a3bafd05d Merge pull request #2439 from OreoFR/shader-format-decode-one
+  - ebdc99162 compile gate: the held check on every pass of the wait, and presents never use the probe budget
+  - 8f59df0fb Merge remote-tracking branch 'upstream/main' into claude/rt-async-compile-pool
+  - ee81c0e4a compile gate: builds outside MSVC, and the classic gate stays the default
+- 11-27 vitoriabr: 1 new
+  - 15779f8 victory-gpu: treat None adapter as software in is_software_adapter
+- 11-28 xcl: 8 new
+  - 2c717a04 Merge pull request #3043 from gefydev/release-completed-offline-dxil
+  - d8dae08d Shaders: release offline DXIL after each pipeline build
+  - 6089122a Merge pull request #880 from throny/shaders-stats-wave-size-from-header
+  - f9a0cb80 Merge pull request #1871 from bmjask/perf/pso-aot
+  - 062158ea PSO: xcl pso-precompile warms the driver-blob cache before a run
+  - 81693f02 Merge pull request #1824 from gefydev/input-profiles
+  - 6576d75b Shaders: xcl shaders statistics and the dump take the wave size from the header
+  - b8005022 Input: load keyboard and mouse bindings per title
+- 11-28 ubiq: 1527 new
+  - d44285197 Merge remote-tracking branch 'mandy/main' into merge/mandy-main
+  - 00131bb85 main keeps its own runtime, tools and tests; the branch's variants stay on port/d3d12-nvidia
+  - 587bb6f5a Merge pull request #2447 from DadaCap/w64-one-lane-fold
+  - eac96d744 Merge branch 'port/d3d12-nvidia' into merge/mandy-main
+  - b87abdef5 Merge mandy's main into port/d3d12-nvidia
+  - 3e4d890c5 Merge pull request #2435 from quartz-heron-58/mesh-serial-waves
+  - ee215edf9 Merge branch 'port/aki' into port/d3d12-nvidia
+  - 1411b6ca3 Shader translator: pixel colours held to the console's HDR range; LEONIDA_PAIRED_LANES=exact tries the paired form before anything approximate
+  - bbbdf1f38 README: the list of what was taken from aki-runtime
+  - 84e728faf Merge branch 'port/mandy-prs' into port/d3d12-nvidia
