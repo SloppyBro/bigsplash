@@ -1734,9 +1734,10 @@ fn coherence_w1b_a_cpu_store_between_a_lists_stores_in_one_unit_survives() {
     }
 }
 
-/// W1 and W1b with the CPU's store made inside the landing, between its read of title memory and
-/// its write (`shadow::DURING_LANDING`): the race a write-back of the whole stretch loses. Returns
-/// the five words and whether the store was made (the landing went through `put_changed`).
+/// W1 and W1b with the CPU's store made inside the landing, after it started and before its
+/// stores (`shadow::DURING_LANDING`, called by `land::piece` and `shadow::put_changed`): the race
+/// a write-back of whole parts loses. Returns the five words and whether the store was made (a
+/// landing covered the buffer).
 fn witness_1_during(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<(Vec<u32>, bool)> {
     let mut rig = Rig::new()?;
     const N: usize = 5;
@@ -1778,17 +1779,16 @@ fn witness_1_during(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<(Vec<u32>, b
     Some((got, stored.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
-/// W1 and W1b inside the landing: the CPU's word (5, or 3 between the card's), stored between the
-/// landing's read and its write, survives. W1b's broken mode: a landing of the whole stretch from
-/// the card's first word to its last (`BREAK_WHOLE_BACK`, as `VICTORY_EXACT_BACK=0`) loses word 3
-/// (W1's word 5 lies outside that stretch: its broken mode, a write-back of the whole bound range,
-/// is not one cgbase has).
+/// W1 and W1b inside the landing: the CPU's word (5, or 3 between the card's), stored after the
+/// landing started, survives. Broken mode (`BREAK_WHOLE_BACK`): the landing puts what the card's
+/// copy holds over every part whole (the bound range, as an old whole-range read-back did), which
+/// must lose the CPU's word in both.
 #[test]
 fn coherence_w1_during_a_cpu_store_inside_the_landing_survives_and_the_control_fails() {
     let _turn = crate::indirect::tests::warp_turn();
     use std::sync::atomic::Ordering::Relaxed;
     for (gpu, cpu, want, control) in [
-        (&[(0u32, 4u32, 5u32)][..], &[4u32][..], vec![0x100, 0x101, 0x102, 0x103, 0xC4], false),
+        (&[(0u32, 4u32, 5u32)][..], &[4u32][..], vec![0x100, 0x101, 0x102, 0x103, 0xC4], true),
         (&[(0, 2, 5), (3, 2, 2)][..], &[2][..], vec![0x100, 0x101, 0xC2, 0x103, 0x104], true),
     ] {
         let Some((got, stored)) = witness_1_during(gpu, cpu) else { return };
