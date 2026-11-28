@@ -757,9 +757,10 @@ fn memory_minute() {
     } else {
         String::new()
     };
+    let pc = crate::wstrim::pc_memory();
     tracing::info!(
         frame = crate::queue::presented(),
-        "memory minute: card {} of {} MB, shared {} MB, private {} MB, working set {} MB, host textures {} ({} MB), {}{}",
+        "memory minute: card {} of {} MB, shared {} MB, private {} MB, working set {} MB, host textures {} ({} MB), {}, trims {} ({} MB back), PC available {} MB, commit {} of {} MB{}",
         mb(card[1]),
         mb(card[0]),
         mb(card[3]),
@@ -768,6 +769,11 @@ fn memory_minute() {
         textures[0],
         mb(textures[1]),
         slots,
+        crate::wstrim::TRIMS[0].load(Relaxed),
+        crate::wstrim::TRIMS[1].load(Relaxed),
+        mb(pc[0]),
+        mb(pc[1]),
+        mb(pc[2]),
         evict
     );
 }
