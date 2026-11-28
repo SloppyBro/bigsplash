@@ -108,6 +108,27 @@ fn lowered_on(
     lowered_counted(native, p, wide, host_wave, false)
 }
 
+/// The wave size [`lowered`] asks of the host (`None`: any), with the shader.
+fn lowered_with_wave(native: &NativeProgram, p: &ir::Program, wide: &HashSet<usize>) -> (Option<u32>, ()) {
+    let st = structure::structure_wide(p, wide).expect("structure");
+    let res = resource::track(p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+    let io = io::raise(p, native).expect("io::raise");
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let lowered = lower::lower_counted(&lower::Parts {
+        native,
+        p,
+        st: &st,
+        io: &io,
+        res: &res,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        prims: Vec::new(),
+        mesh_stride: 0,
+    }, false);
+    lower::TEST_HOST_WAVE.set(was);
+    (lowered.expect("lower").wave_size, ())
+}
+
 fn lowered_counted(
     native: &NativeProgram,
     p: &ir::Program,
