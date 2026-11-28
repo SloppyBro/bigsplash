@@ -77,7 +77,7 @@ pub fn prepare_input(list: ListRef, resource: *const Object) -> Option<()> {
     let host = crate::list::host_list(list.0)?;
     let texture = crate::resource::host_resource(resource)?;
     let aliased = crate::resource::alias_of(resource)
-        .is_some_and(|source| crate::texture::alias(host, resource, source));
+        .is_some_and(|source| crate::texture::alias(host, resource, source.get()));
     if !aliased && crate::texture::title_written(texture) {
         crate::texture::upload_from(host, resource, 0);
     }
