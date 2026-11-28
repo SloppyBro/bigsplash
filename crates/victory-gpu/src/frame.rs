@@ -84,6 +84,12 @@ pub(crate) fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 
+/// [`current`], for the app's hang watch: a title that stops beginning frames is stuck
+/// somewhere (skornuta/victory-memory-stack 0008).
+pub fn begun() -> u64 {
+    current()
+}
+
 /// For tests of what is done once a frame.
 #[cfg(test)]
 pub(crate) fn test_advance() {
