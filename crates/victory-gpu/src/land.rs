@@ -561,6 +561,23 @@ pub(crate) unsafe fn piece(
     notes: &mut Notes,
     copy: *const crate::shadow::Shadow,
 ) -> u64 {
+    // T4 witnesses W1/W1b (tests only): the hook between the landing's start and its stores, and
+    // the broken mode that puts every part whole (what the card's copy holds, the CPU's newer
+    // bytes in it undone).
+    #[cfg(test)]
+    {
+        let end = parts.last().map_or(0, |p| p.1);
+        if let Some(during) = crate::shadow::DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            during(title, end);
+        }
+        if crate::shadow::BREAK_WHOLE_BACK.load(Ordering::Relaxed) {
+            for &(from, to) in parts {
+                // SAFETY: the caller's: `now` holds the part; title memory there is the test's.
+                unsafe { std::ptr::copy_nonoverlapping(now.add(from), (title + from) as *mut u8, to - from) };
+            }
+            return parts.iter().map(|&(a, e)| (e - a) as u64).sum();
+        }
+    }
     // SAFETY: the caller's.
     unsafe { piece_at(title, now, held, parts, take, notes, beside_on(), copy) }
 }

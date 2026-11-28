@@ -1610,3 +1610,458 @@ fn coherence_11_a_cpu_write_to_a_texture_in_view_memory_reaches_the_next_read() 
     eprintln!("T4 11: broken mode reads {broken:#x}");
     assert_ne!(broken, 0x2222_2222, "the broken mode (no guarded fallback) passed: the scenario cannot fail");
 }
+
+// ---- Neptune's unified-memory witnesses (ext/neptune_v102_src docs/unified-memory-tests.md) as T4 scenarios
+// (lab 2026-11-28, UMA_PLAN.md). Each is a race-free title program with one required result.
+
+impl Reader {
+    /// A reader of `threads` threads a group (a group of fewer than 64: threads past them do not run).
+    fn with_threads(threads: u16) -> Reader {
+        let null = std::ptr::null();
+        let desc = HeapDesc { kind: 0, count: 16, flags: 1, nodes: 0 };
+        let mut heap = null;
+        let hr = crate::descriptor::create_heap(null, (&raw const desc).cast(), &crate::descriptor::HEAP_IIDS[0], &mut heap);
+        assert_eq!(hr, S_OK);
+        let container = copy_program(threads);
+        let head = ComputeHead { root: null, code: container.as_ptr(), size: container.len() };
+        let mut pipeline = null;
+        let hr = crate::pipeline::create_compute(null, (&raw const head).cast(), &crate::pipeline::PIPELINE_IIDS[0], &mut pipeline);
+        assert_eq!(hr, S_OK);
+        let started = std::time::Instant::now();
+        while crate::pipeline::host_pipeline(pipeline).is_none() {
+            assert!(started.elapsed().as_secs() < 60, "the copy program got no host pipeline");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Reader { heap, pipeline, container }
+    }
+
+    /// Views in slots `2k` (source) and `2k + 1` (destination): `src_n` dwords of `src` from dword
+    /// `src_first`, `dst_n` dwords of `dst` from dword `dst_first` (raw buffer views).
+    fn views_range(&self, k: u64, src: This, src_first: u32, src_n: u32, dst: This, dst_first: u32, dst_n: u32) {
+        let step = u64::from(crate::descriptor::increment_size(std::ptr::null(), 0));
+        let start = slot::<extern "system" fn(This) -> u64>(self.heap, 0x48)(self.heap) + 2 * k * step;
+        // D3D12's SRV (buffer part from dword 4: FirstElement, NumElements, stride, flags) and UAV
+        // (from dword 2: FirstElement, NumElements, stride, counter offset, flags) as dwords.
+        let srv: [u32; 10] = [39, 1, 0x1688, 0, src_first, 0, src_n, 0, 1, 0];
+        let uav: [u32; 10] = [39, 1, dst_first, 0, dst_n, 0, 0, 0, 1, 0];
+        crate::descriptor::create_srv(std::ptr::null(), src, &srv, start);
+        crate::descriptor::create_uav(std::ptr::null(), dst, std::ptr::null(), &uav, start + step);
+    }
+
+    /// One group over the views in slots `2k`, `2k + 1`.
+    fn dispatch_one(&self, list: This, k: u64) {
+        self.bind(list, k);
+        slot::<extern "system" fn(This, u32, u32, u32)>(list, 0x70)(list, 1, 1, 1);
+    }
+}
+
+/// W1 and W1b: five words in one protection unit (one buffer, one page). The card stores some of
+/// them (`gpu`: per dispatch (first dword, threads = dwords stored, dwords its destination view
+/// binds from `first`): the bound range may hold words the dispatch does not store); after
+/// submission, before the
+/// fence, the CPU stores the others (`cpu`). After the fence every word holds the side's value
+/// that stored it: a copy-back of the whole stretch (or of the whole bound range) would put the
+/// CPU's words back to what the card's copy held. Returns the five words.
+fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32], held: bool) -> Option<Vec<u32>> {
+    let mut rig = Rig::new()?;
+    const N: usize = 5;
+    let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        for i in 0..N {
+            s.cast::<u32>().add(i).write(0x100 + i as u32);
+            d.cast::<u32>().add(i).write(0);
+        }
+    }
+    let threads = gpu.iter().map(|&(_, n, _)| n).max().unwrap_or(1) as u16;
+    let reader = Reader::with_threads(threads);
+    for (k, &(first, n, bound)) in gpu.iter().enumerate() {
+        assert_eq!(u32::from(threads), n, "one program: every dispatch stores as many dwords");
+        reader.views_range(k as u64, src, first, n, dst, first, bound);
+        reader.dispatch_one(rig.list, k as u64);
+    }
+    // `held`: the landing of what the card wrote waits (`host::HOLD_LANDING`) until the CPU has
+    // stored, so the card has run the list and its copy of the unit is older than the CPU's
+    // store: the order the explorer of Neptune's model finds, made certain here.
+    use std::sync::atomic::Ordering::Relaxed;
+    if held {
+        crate::host::HOLD_LANDING.store(true, Relaxed);
+    }
+    rig.submit();
+    if held {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    for &w in cpu {
+        // SAFETY: inside the buffer.
+        unsafe { d.cast::<u32>().add(w as usize).write(0xC0 + w) };
+    }
+    crate::host::HOLD_LANDING.store(false, Relaxed);
+    // A later submission (the copy-back may land at the next one).
+    let mut later = Rig::new().expect("the same host");
+    later.submit();
+    later.wait();
+    rig.wait();
+    let got = words(d as usize, N);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some(got)
+}
+
+/// W1: the card stores words 1 to 4 through a view of all five, the CPU word 5 after submission:
+/// all five hold.
+#[test]
+fn coherence_w1_a_cpu_store_beside_a_dispatchs_stores_in_one_unit_survives() {
+    let _turn = crate::indirect::tests::warp_turn();
+    for held in [false, true] {
+        let Some(got) = witness_1(&[(0, 4, 5)], &[4], held) else { return };
+        eprintln!("T4 W1 (landing held {held}): {got:x?}");
+        assert_eq!(got, vec![0x100, 0x101, 0x102, 0x103, 0xC4], "W1 (landing held {held}): a word lost (the CPU's word 5 or a card store)");
+    }
+}
+
+/// W1b: the card stores words 1, 2, 4 and 5 (two dispatches of one list; the first one's view binds
+/// all five), the CPU word 3 after submission, between them: all five hold. Catches a write-back of the stretch from the card's
+/// first word to its last.
+#[test]
+fn coherence_w1b_a_cpu_store_between_a_lists_stores_in_one_unit_survives() {
+    let _turn = crate::indirect::tests::warp_turn();
+    for held in [false, true] {
+        let Some(got) = witness_1(&[(0, 2, 5), (3, 2, 2)], &[2], held) else { return };
+        eprintln!("T4 W1b (landing held {held}): {got:x?}");
+        assert_eq!(got, vec![0x100, 0x101, 0xC2, 0x103, 0x104], "W1b (landing held {held}): a word lost (the CPU's word 3 or a card store)");
+    }
+}
+
+/// W1 and W1b with the CPU's store made inside the landing, after it started and before its
+/// stores (`shadow::DURING_LANDING`, called by `land::piece` and `shadow::put_changed`): the race
+/// a write-back of whole parts loses. Returns the five words and whether the store was made (a
+/// landing covered the buffer).
+fn witness_1_during(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<(Vec<u32>, bool)> {
+    let mut rig = Rig::new()?;
+    const N: usize = 5;
+    let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        for i in 0..N {
+            s.cast::<u32>().add(i).write(0x100 + i as u32);
+            d.cast::<u32>().add(i).write(0);
+        }
+    }
+    let threads = gpu.iter().map(|&(_, n, _)| n).max().unwrap_or(1) as u16;
+    let reader = Reader::with_threads(threads);
+    for (k, &(first, n, bound)) in gpu.iter().enumerate() {
+        reader.views_range(k as u64, src, first, n, dst, first, bound);
+        reader.dispatch_one(rig.list, k as u64);
+    }
+    let stored = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (stored, d, cpu) = (stored.clone(), d as usize, cpu.to_vec());
+        *crate::shadow::DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move |at, len| {
+            if at <= d && d + 4 * N <= at + len && !stored.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                for &w in &cpu {
+                    // SAFETY: inside the buffer (title memory the landing has read).
+                    unsafe { (d as *mut u32).add(w as usize).write(0xC0 + w) };
+                }
+            }
+        }));
+    }
+    rig.submit_and_wait();
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    *crate::shadow::DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let got = words(d as usize, N);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    release(src);
+    release(dst);
+    Some((got, stored.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// W1 and W1b inside the landing: the CPU's word (5, or 3 between the card's), stored after the
+/// landing started, survives. Broken mode (`BREAK_WHOLE_BACK`): the landing puts what the card's
+/// copy holds over every part whole (the bound range, as an old whole-range read-back did), which
+/// must lose the CPU's word in both.
+#[test]
+fn coherence_w1_during_a_cpu_store_inside_the_landing_survives_and_the_control_fails() {
+    let _turn = crate::indirect::tests::warp_turn();
+    use std::sync::atomic::Ordering::Relaxed;
+    for (gpu, cpu, want, control) in [
+        (&[(0u32, 4u32, 5u32)][..], &[4u32][..], vec![0x100, 0x101, 0x102, 0x103, 0xC4], true),
+        (&[(0, 2, 5), (3, 2, 2)][..], &[2][..], vec![0x100, 0x101, 0xC2, 0x103, 0x104], true),
+    ] {
+        let Some((got, stored)) = witness_1_during(gpu, cpu) else { return };
+        eprintln!("T4 W1 during (cpu {cpu:?}): {got:x?}, stored inside the landing {stored}");
+        assert!(stored, "no landing through put_changed covered the buffer: the witness did not run its race");
+        assert_eq!(got, want, "W1 during (cpu {cpu:?}): a word lost");
+        if !control {
+            continue;
+        }
+        crate::shadow::BREAK_WHOLE_BACK.store(true, Relaxed);
+        let broken = witness_1_during(gpu, cpu);
+        crate::shadow::BREAK_WHOLE_BACK.store(false, Relaxed);
+        let (broken, _) = broken.expect("the same host");
+        eprintln!("T4 W1 during, broken mode (whole stretch): {broken:x?}");
+        assert_ne!(broken, want, "the broken mode (whole-stretch landing) passed: the witness cannot fail");
+    }
+}
+
+/// W3: x = y = 0. The card: wait(F), y = x, then x = 0, signal(D). The CPU: x = 1, signal(F),
+/// wait(D), loads x and y: (0, 1). Catches an upload of title memory at submission (y = 0: the
+/// card's copy of x taken before the CPU's store, which the gate orders before the card's load)
+/// and a merge against a stale ancestor (x = 1: the card's 0 taken as "unchanged" against a
+/// reference that already held 0). Two lists on one queue, behind one wait. Returns (x, y).
+fn witness_3() -> Option<(u32, u32)> {
+    let (mut a, b) = (Rig::new()?, Rig::new()?);
+    let (x, y, z) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (xp, yp, zp) = (mapped(x), mapped(y), mapped(z));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        xp.write_bytes(0, 256);
+        yp.write_bytes(0, 256);
+        zp.write_bytes(0, 256);
+    }
+    let null = std::ptr::null();
+    let mut gate = null;
+    assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut gate), S_OK);
+    let reader = Reader::with_threads(1);
+    // List 1 (a): y = x. List 2 (b): x = 0 (from z).
+    reader.views_range(0, x, 0, 1, y, 0, 1);
+    reader.dispatch_one(a.list, 0);
+    reader.views_range(1, z, 0, 1, x, 0, 1);
+    reader.dispatch_one(b.list, 1);
+    assert_eq!(slot::<Close>(a.list, 0x48)(a.list), S_OK);
+    assert_eq!(slot::<Close>(b.list, 0x48)(b.list), S_OK);
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *a.queue.cast::<*const *const ()>() };
+    let newer = table == NEWER_FUNCTIONS.0.as_ptr();
+    let (signal_at, wait_at) = if newer { (0x80, 0x88) } else { (0x70, 0x78) };
+    assert_eq!(slot::<extern "system" fn(This, This, u64) -> HRESULT>(a.queue, wait_at)(a.queue, gate, 1), S_OK);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &a.list);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &b.list);
+    a.value += 1;
+    assert_eq!(slot::<Signal>(a.queue, signal_at)(a.queue, a.fence, a.value), S_OK);
+    // The card waits; the CPU stores x = 1 and opens the gate.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    // SAFETY: ours.
+    unsafe { xp.cast::<u32>().write(1) };
+    assert_eq!(slot::<extern "system" fn(This, u64) -> HRESULT>(gate, 0x50)(gate, 1), S_OK);
+    a.wait();
+    // A later submission (what the card wrote may land at the next one).
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = (words(xp as usize, 1)[0], words(yp as usize, 1)[0]);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [x, y, z, gate] {
+        release(o);
+    }
+    drop(b);
+    Some(got)
+}
+
+/// W3 (Neptune's unified-memory witness): a gated list loads what the CPU stored before opening
+/// the gate, and its own later store wins: (x, y) = (0, 1). Its broken mode is a process switch:
+/// with `VICTORY_QUEUE_WAIT=0` (queue waits not kept) it reads (1, 0) (checked 11-28, WARP).
+#[test]
+fn coherence_w3_a_gated_list_loads_the_cpus_store_before_the_gate_and_its_store_wins() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some(got) = witness_3() else { return };
+    eprintln!("T4 W3: (x, y) = {got:?}");
+    assert_eq!(got, (0, 1), "W3: (x, y) after the gated lists");
+}
+
+/// W12: x = 2. The card: x = 0, x = 1, signal(D1); behind it x = 0, x = 1, signal(D2) (four lists
+/// on one queue, two flights). The CPU: wait(D2), load x: 1. Catches a fetch of the first flight
+/// torn by the second (a piece fetched between the second flight's x = 0 and x = 1, kept as the
+/// landing of the first). Returns x.
+fn witness_12() -> Option<u32> {
+    let mut rigs: Vec<Rig> = (0..4).map(|_| Rig::new()).collect::<Option<_>>()?;
+    let (x, zero, one) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (xp, zp, op) = (mapped(x), mapped(zero), mapped(one));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        xp.write_bytes(0, 256);
+        xp.cast::<u32>().write(2);
+        zp.write_bytes(0, 256);
+        op.write_bytes(0, 256);
+        op.cast::<u32>().write(1);
+    }
+    let reader = Reader::with_threads(1);
+    reader.views_range(0, zero, 0, 1, x, 0, 1);
+    reader.views_range(1, one, 0, 1, x, 0, 1);
+    for (i, rig) in rigs.iter().enumerate() {
+        reader.dispatch_one(rig.list, (i % 2) as u64);
+        assert_eq!(slot::<Close>(rig.list, 0x48)(rig.list), S_OK);
+    }
+    let queue = rigs[0].queue;
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *queue.cast::<*const *const ()>() };
+    let signal_at = if table == NEWER_FUNCTIONS.0.as_ptr() { 0x80 } else { 0x70 };
+    let fence = rigs[0].fence;
+    for (i, rig) in rigs.iter().enumerate() {
+        slot::<Execute>(queue, 0x50)(queue, 1, &rig.list);
+        if i % 2 == 1 {
+            assert_eq!(slot::<Signal>(queue, signal_at)(queue, fence, (i / 2 + 1) as u64), S_OK);
+        }
+    }
+    rigs[0].value = 2;
+    rigs[0].wait();
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = words(xp as usize, 1)[0];
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [x, zero, one] {
+        release(o);
+    }
+    Some(got)
+}
+
+/// W12 (Neptune's unified-memory witness): two flights each clear x and fill it again with the same
+/// value, as a counter is: after the second, x = 1.
+#[test]
+fn coherence_w12_two_flights_that_clear_and_fill_a_word_leave_it_filled() {
+    let _turn = crate::indirect::tests::warp_turn();
+    for round in 0..8 {
+        let Some(got) = witness_12() else { return };
+        assert_eq!(got, 1, "W12 (round {round}): x after two flights of clear-and-fill");
+    }
+}
+
+/// W4: the card stores a payload, then a flag (two lists), then its queue waits on K. The CPU polls
+/// the flag in title memory with no fence, loads the payload once the flag is set, signals K; the
+/// card then signals D. Required: it completes, and the payload is seen with the flag. Catches
+/// stores that reach title memory only at an observed fence (the CPU never sees the flag: the
+/// card waits on K for ever) and a flag that arrives without its payload. Returns (flag seen
+/// within the bound, payload when it was seen, completed).
+fn witness_4() -> Option<(bool, u32, bool)> {
+    let (mut a, b) = (Rig::new()?, Rig::new()?);
+    let (payload, flag, src) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (pp, fp, sp) = (mapped(payload), mapped(flag), mapped(src));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        pp.write_bytes(0, 256);
+        fp.write_bytes(0, 256);
+        sp.write_bytes(0, 256);
+        sp.cast::<u32>().write(0x5EED);
+        sp.cast::<u32>().add(1).write(1);
+    }
+    let null = std::ptr::null();
+    let mut k = null;
+    assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut k), S_OK);
+    let reader = Reader::with_threads(1);
+    reader.views_range(0, src, 0, 1, payload, 0, 1);
+    reader.dispatch_one(a.list, 0);
+    reader.views_range(1, src, 1, 1, flag, 0, 1);
+    reader.dispatch_one(b.list, 1);
+    assert_eq!(slot::<Close>(a.list, 0x48)(a.list), S_OK);
+    assert_eq!(slot::<Close>(b.list, 0x48)(b.list), S_OK);
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *a.queue.cast::<*const *const ()>() };
+    let (signal_at, wait_at) = if table == NEWER_FUNCTIONS.0.as_ptr() { (0x80, 0x88) } else { (0x70, 0x78) };
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &a.list);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &b.list);
+    assert_eq!(slot::<extern "system" fn(This, This, u64) -> HRESULT>(a.queue, wait_at)(a.queue, k, 1), S_OK);
+    a.value += 1;
+    assert_eq!(slot::<Signal>(a.queue, signal_at)(a.queue, a.fence, a.value), S_OK);
+    // The CPU polls the flag, a bounded time (the card may never land it).
+    let started = std::time::Instant::now();
+    let mut seen = None;
+    while started.elapsed().as_secs() < 5 {
+        // SAFETY: ours; a load the title would make.
+        if unsafe { std::ptr::read_volatile(fp.cast::<u32>()) } == 1 {
+            // SAFETY: as above.
+            seen = Some(unsafe { std::ptr::read_volatile(pp.cast::<u32>()) });
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(slot::<extern "system" fn(This, u64) -> HRESULT>(k, 0x50)(k, 1), S_OK);
+    let completed = slot::<extern "system" fn(This) -> u64>(a.fence, 0x40);
+    let waited = std::time::Instant::now();
+    while completed(a.fence) < a.value && waited.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let done = completed(a.fence) >= a.value;
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [payload, flag, src, k] {
+        release(o);
+    }
+    drop(b);
+    Some((seen.is_some(), seen.unwrap_or(0), done))
+}
+
+/// W4 (Neptune's unified-memory witness): a flag the card stored before its queue waits on the
+/// CPU reaches the CPU with no fence, with its payload, and the run completes.
+#[test]
+fn coherence_w4_a_flag_the_card_stored_before_a_wait_reaches_the_cpu_with_its_payload() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((seen, payload, done)) = witness_4() else { return };
+    eprintln!("T4 W4: flag seen {seen}, payload {payload:#x}, completed {done}");
+    assert!(seen, "W4: the CPU never saw the flag the card stored before waiting on it (stores land only at an observed fence)");
+    assert_eq!(payload, 0x5EED, "W4: the flag arrived without its payload");
+    assert!(done, "W4: the card did not complete after the CPU's signal");
+}
+
+/// W2: W1, gated. The card: wait(F), stores words 1 to 4 (through a view of all five), signal(D).
+/// The CPU: stores word 5 (while the card's list waits behind F), signal(F), wait(D). Required: it
+/// completes and all five hold. Catches a CPU store whose fault waits for the card's writer
+/// (gated behind F, which only the CPU opens: a deadlock of a race-free title). The CPU's store
+/// runs on a thread of its own, given 5 s. Returns the five words and whether the store returned.
+fn witness_2() -> Option<(Vec<u32>, bool)> {
+    let mut rig = Rig::new()?;
+    const N: usize = 5;
+    let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (s, d) = (mapped(src), mapped(dst));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        for i in 0..N {
+            s.cast::<u32>().add(i).write(0x100 + i as u32);
+            d.cast::<u32>().add(i).write(0);
+        }
+    }
+    let null = std::ptr::null();
+    let mut gate = null;
+    assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut gate), S_OK);
+    let reader = Reader::with_threads(4);
+    reader.views_range(0, src, 0, 4, dst, 0, 5);
+    reader.dispatch_one(rig.list, 0);
+    assert_eq!(slot::<Close>(rig.list, 0x48)(rig.list), S_OK);
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *rig.queue.cast::<*const *const ()>() };
+    let (signal_at, wait_at) = if table == NEWER_FUNCTIONS.0.as_ptr() { (0x80, 0x88) } else { (0x70, 0x78) };
+    assert_eq!(slot::<extern "system" fn(This, This, u64) -> HRESULT>(rig.queue, wait_at)(rig.queue, gate, 1), S_OK);
+    slot::<Execute>(rig.queue, 0x50)(rig.queue, 1, &rig.list);
+    rig.value += 1;
+    assert_eq!(slot::<Signal>(rig.queue, signal_at)(rig.queue, rig.fence, rig.value), S_OK);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let at = d as usize;
+    std::thread::spawn(move || {
+        // SAFETY: inside the buffer.
+        unsafe { (at as *mut u32).add(4).write(0xC4) };
+        let _ = tx.send(());
+    });
+    let stored = rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+    assert_eq!(slot::<extern "system" fn(This, u64) -> HRESULT>(gate, 0x50)(gate, 1), S_OK);
+    rig.wait();
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = words(d as usize, N);
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [src, dst, gate] {
+        release(o);
+    }
+    Some((got, stored))
+}
+
+/// W2 (Neptune's unified-memory witness): a CPU store beside a gated list's stores neither waits
+/// for the gated list nor is lost.
+#[test]
+fn coherence_w2_a_cpu_store_beside_a_gated_lists_stores_does_not_wait_and_survives() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((got, stored)) = witness_2() else { return };
+    eprintln!("T4 W2: {got:x?}, the CPU's store returned {stored}");
+    assert!(stored, "W2: the CPU's store waited for a list gated behind a fence only the CPU opens");
+    assert_eq!(got, vec![0x100, 0x101, 0x102, 0x103, 0xC4], "W2: a word lost");
+}

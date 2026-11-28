@@ -2194,9 +2194,31 @@ fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
     put_changed_now(at, title, merged)
 }
 
+/// T4 witnesses W1/W1b (tests only): called at the start of every landing of what shaders wrote,
+/// between its read of title memory and its write, with the landing's place and length (a CPU
+/// store there is the race W1b catches).
+#[cfg(test)]
+pub(crate) static DURING_LANDING: std::sync::Mutex<Option<Box<dyn Fn(usize, usize) + Send>>> = std::sync::Mutex::new(None);
+/// T4 witnesses' broken mode (tests only): a landing writes its whole stretch, as
+/// `VICTORY_EXACT_BACK=0` does.
+#[cfg(test)]
+pub(crate) static BREAK_WHOLE_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn whole_back() -> bool {
+    #[cfg(test)]
+    if BREAK_WHOLE_BACK.load(Ordering::Relaxed) {
+        return true;
+    }
+    !exact_back()
+}
+
 fn put_changed_now(at: usize, title: &[u8], merged: &[u8]) -> usize {
     crate::watch::landing(at, title.len());
-    if !exact_back() {
+    #[cfg(test)]
+    if let Some(during) = DURING_LANDING.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        during(at, title.len());
+    }
+    if whole_back() {
         crate::host::write_mapped(at as *mut u8, merged.as_ptr(), merged.len());
         return merged.len();
     }
