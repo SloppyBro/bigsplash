@@ -1655,10 +1655,6 @@ impl Reader {
     }
 }
 
-fn words(p: *const u8, n: usize) -> Vec<u32> {
-    bytes(p, 4 * n).chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
-}
-
 /// W1 and W1b: five words in one protection unit (one buffer, one page). The card stores some of
 /// them (`gpu`: per dispatch (first dword, threads = dwords stored, dwords its destination view
 /// binds from `first`): the bound range may hold words the dispatch does not store); after
@@ -1694,7 +1690,7 @@ fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<Vec<u32>> {
     // A later submission (the copy-back may land at the next one).
     let mut later = Rig::new().expect("the same host");
     later.submit_and_wait();
-    let got = words(d, N);
+    let got = words(d as usize, N);
     let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
     release(src);
     release(dst);
