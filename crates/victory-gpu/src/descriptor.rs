@@ -1327,6 +1327,40 @@ pub(crate) extern "system" fn create_uav(
     record(handle, view);
 }
 
+/// A resource description's words with its two padding words (after
+/// `Dimension`, and at the end) zeroed. The title's descriptions are structs
+/// on its stack, and their padding holds whatever was there: run mem-base2
+/// kept 1.9 million shapes of placed views after eight minutes, 5,000 new a
+/// second standing still, and in 300,000 of them word 1 took 12,648 values
+/// (0x7ffe, the top of a host pointer, and -1.0 among them) and word 13
+/// 5,145. Each such view was a new shape, and the same texture another key
+/// of the maps of placed textures and their sizes. (Port of advantyx/VIctyx
+/// 244afe77; on cgbase latchsa11 went from 567 to 630,155 placed views kept in
+/// six minutes.)
+fn unpadded_resource(mut resource: [u32; 14]) -> [u32; 14] {
+    resource[1] = 0;
+    resource[13] = 0;
+    resource
+}
+
+/// A placed view description's words with the padding of its buffer forms
+/// zeroed, as [`unpadded_resource`]: a shader resource view's word 3 (before
+/// its union, which holds a 64-bit field) and, for a buffer view, word 9 (the
+/// union's tail after the flags); an unordered access buffer view's word 9.
+/// Other forms use those words (a texture array view ends at word 9).
+/// (Port of advantyx/VIctyx 244afe77.)
+fn unpadded_view(unordered: bool, mut desc: [u32; 16]) -> [u32; 16] {
+    /// `D3D12_SRV_DIMENSION_BUFFER` and `D3D12_UAV_DIMENSION_BUFFER`.
+    const BUFFER: u32 = 1;
+    if !unordered {
+        desc[3] = 0;
+    }
+    if desc[1] == BUFFER {
+        desc[9] = 0;
+    }
+    desc
+}
+
 /// Device methods 0x230 and 0x238: shader resource and unordered access
 /// views of memory the title placed itself, `(resource desc, view desc,
 /// handle)`.
@@ -1337,7 +1371,7 @@ pub(crate) extern "system" fn create_placed_srv(
     handle: u64,
 ) {
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
-        record(handle, View::Placed(false, resource, desc));
+        record(handle, View::Placed(false, unpadded_resource(resource), unpadded_view(false, desc)));
     }
 }
 
@@ -1348,7 +1382,7 @@ pub(crate) extern "system" fn create_placed_uav(
     handle: u64,
 ) {
     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
-        record(handle, View::Placed(true, resource, desc));
+        record(handle, View::Placed(true, unpadded_resource(resource), unpadded_view(true, desc)));
     }
 }
 
@@ -1800,6 +1834,31 @@ mod tests {
     /// The leak of run 65: a title that writes constant buffer views and
     /// views of placed memory at ever new addresses adds nothing to the
     /// table; one shape stands for all the placed views alike.
+    /// Placed views that differ only in their descriptions' padding are one
+    /// shape; a buffer view's union tail is padding, a texture array's is not.
+    /// (Port of advantyx/VIctyx 244afe77.)
+    #[test]
+    fn padding_makes_no_new_shape() {
+        let resource = |pad: u32| -> [u32; 14] {
+            std::array::from_fn(|k| if k == 1 || k == 13 { pad } else { 0x51a0_0000 + k as u32 })
+        };
+        let buffer = |pad: u32| -> [u32; 16] {
+            std::array::from_fn(|k| match k {
+                1 => 1,
+                3 | 9 => pad,
+                _ => 0x51b0_0000 + k as u32,
+            })
+        };
+        assert_eq!(unpadded_resource(resource(7)), unpadded_resource(resource(0x7ffe)));
+        assert_eq!(unpadded_resource(resource(7)), resource(0));
+        assert_eq!(unpadded_view(false, buffer(7)), unpadded_view(false, buffer(0xbf80_0000)));
+        assert_eq!(unpadded_view(true, buffer(7))[9], 0);
+        assert_eq!(unpadded_view(true, buffer(7))[3], 7, "an unordered view's word 3 is a field");
+        let mut array = buffer(7);
+        array[1] = 5;
+        assert_eq!(unpadded_view(false, array)[9], 7, "a texture array view's word 9 is a field");
+    }
+
     #[test]
     fn views_at_new_addresses_add_no_entries() {
         if !inline() {
@@ -1809,8 +1868,9 @@ mod tests {
         let slots = [0u64; 4];
         let at = slots.as_ptr() as u64;
         // A resource description and a view no other test uses.
-        let resource: [u32; 14] = std::array::from_fn(|k| 0x5ee0_0000 + k as u32);
-        let mut desc: [u32; 16] = std::array::from_fn(|k| 0x7a70_0000 + k as u32);
+        // (Its padding words zero, as they are kept: `unpadded_resource`.)
+        let resource: [u32; 14] = std::array::from_fn(|k| if k == 1 || k == 13 { 0 } else { 0x5ee0_0000 + k as u32 });
+        let mut desc: [u32; 16] = std::array::from_fn(|k| if k == 3 { 0 } else { 0x7a70_0000 + k as u32 });
         let mine = |v: &View| match v {
             View::Constant(address, _) => (0x6_0000_0000..0x6_1000_0000).contains(address),
             View::Placed(_, r, _) => *r == resource,
