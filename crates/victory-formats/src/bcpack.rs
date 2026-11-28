@@ -210,7 +210,7 @@ impl Tables {
             })
             .collect();
         let bc7 = (0..DICTIONARY)
-            .map(|_| {
+            .map(|k| {
                 let mut ep = Bc7Ep {
                     ctrl: r.u16(),
                     ..Default::default()
@@ -222,11 +222,17 @@ impl Tables {
                     bits: [r.u8(), r.u8()],
                     ..Default::default()
                 };
-                // Unused: the widths again in all entries but the first.
-                r.u16();
-                // Only 15 slots for set 1, which no entry uses (0 bits).
-                for v in &mut ix.ix.as_flattened_mut()[..31] {
-                    *v = r.u16() as i16;
+                if k == 0 {
+                    for v in ix.ix.as_flattened_mut() {
+                        *v = r.u16() as i16;
+                    }
+                } else {
+                    // Unused: the widths again in all entries but the first.
+                    r.u16();
+                    // Only 15 slots for set 1, which no entry uses (0 bits).
+                    for v in &mut ix.ix.as_flattened_mut()[..31] {
+                        *v = r.u16() as i16;
+                    }
                 }
                 (ep, ix)
             })
@@ -1174,7 +1180,11 @@ fn bc6<'a>(
 mod tests {
     #[test]
     fn the_shipped_tables_parse() {
-        assert!(super::Tables::builtin().is_ok());
+        let t = super::Tables::builtin().unwrap();
+        assert_eq!(
+            t.bc7[0].1.ix[0],
+            [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
     }
 
     use super::*;
@@ -1274,6 +1284,25 @@ mod tests {
         } else {
             (-2 * v - 1) as u8
         }
+    }
+
+    #[test]
+    fn bc1_endpoint_prediction_and_quadrant_order() {
+        let t = Tables::parse(&tables()).unwrap();
+        // Block 1 predicts its endpoints from block 0. Both use fresh indices.
+        let records = [
+            vec![0, 0, 2, 1, 4, 3, 6, 2, 0x13, 0x27, 0x54, 0x71],
+            vec![2, 0, 3, 2, 1, 4, 1, 3, 0x71, 0x54, 0x27, 0x13],
+        ];
+        let widths = [7, 7, 4, 5, 4, 4, 5, 4, 7, 7, 7, 7];
+        let src = stream(&t, &widths, 1, &records);
+        let mut dst = [0u8; 16];
+        decode(1, &src, &mut dst, &t).unwrap();
+
+        // bcpack-rs gives these RGB565 endpoints and index words with fresh indices
+        // and the fixture's ranks mapped to BC1 wire codes.
+        assert_eq!(dst[..8], 0x9a28_3291_f061_0fe2u64.to_le_bytes());
+        assert_eq!(dst[8..], 0x2319_a982_005f_f801u64.to_le_bytes());
     }
 
     #[test]
@@ -1444,6 +1473,17 @@ mod tests {
             }
             assert_eq!(dst, w.v.to_le_bytes(), "mode {mode} rot 1");
         }
+
+        let ctrl = (1 << 6) | (1 << 5) | 4;
+        let t = tables_for(ctrl);
+        let mut s = vec![0u8; 32];
+        s[12] = zigzag(1);
+        s[22] = zigzag(1);
+        let src = stream(&t, &BC7_WIDTHS, 2, &[s]);
+        let mut dst = [0u8; 16];
+        decode(7, &src, &mut dst, &t).unwrap();
+
+        assert_eq!(dst, [144, 0, 0, 0, 0, 0, 4, 0, 0, 0, 6, 0, 0, 0, 0, 0]);
     }
 
     #[test]
