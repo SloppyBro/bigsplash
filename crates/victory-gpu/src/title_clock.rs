@@ -45,7 +45,13 @@ impl Clock {
     /// The title's clock when the system's reads `real`.
     fn at(&self, real: i64) -> i64 {
         if self.open > 0 {
-            self.base + self.presents * self.step + (real - self.at_present).clamp(0, self.step - 1)
+            // Within a frame: real time up to a 30th of a second, then a 64th of real time. A title
+            // thread that waits for more than a 30th of a second of its clock within one frame (a
+            // timed wait in a loop on QueryPerformanceCounter) saw its clock stand and never ended
+            // the frame: cgrt4 and cgrt6 hung with every title thread on this lock (hang watch).
+            let inside = (real - self.at_present).max(0);
+            let shown = inside.min(self.step - 1) + (inside - (self.step - 1)).max(0) / 64;
+            self.base + self.presents * self.step + shown
         } else {
             real - self.hidden
         }
@@ -80,6 +86,9 @@ impl Clock {
     /// A present: the delta the title's clock moved since the last one.
     fn presented(&mut self, real: i64) -> i64 {
         if self.open > 0 {
+            // (What the frame showed past its 30th stays: readings never go backwards.)
+            let inside = (real - self.at_present).max(0);
+            self.base += (inside - (self.step - 1)).max(0) / 64;
             self.presents += 1;
             self.at_present = real;
         }
@@ -225,13 +234,16 @@ mod tests {
         // Outside: the system's clock.
         assert_eq!(read(&c, 1000), 1000);
         c.begin(1000, freq);
-        // Inside: a frame follows real time up to one step, then holds.
+        // Inside: a frame follows real time up to one step, then a 64th of real time (a title
+        // thread waiting longer than a step within one frame still sees its clock move).
+        let extra = |inside: i64| (inside - (step - 1)).max(0) / 64;
         assert_eq!(read(&c, 1050), 1050);
-        assert_eq!(read(&c, 9000), 1000 + step - 1);
-        // A present after a long stall moves exactly one step.
+        assert_eq!(read(&c, 9000), 1000 + step - 1 + extra(8000));
+        // A present after a long stall moves one step past what the frame showed.
         let d = c.presented(50_000);
-        assert_eq!(read(&c, 50_000), 1000 + step);
-        assert_eq!(read(&c, 50_030), 1000 + step + 30);
+        let base = 1000 + extra(49_000);
+        assert_eq!(read(&c, 50_000), base + step);
+        assert_eq!(read(&c, 50_030), base + step + 30);
         // Overlapping windows: the inner end changes nothing.
         c.begin(50_040, freq);
         assert_eq!(c.end(50_041), None);
@@ -247,8 +259,10 @@ mod tests {
         let mut c2 = Clock { step: 1, ..Default::default() };
         c2.begin(0, freq);
         c2.presented(10); // first: from 0
+        let mut at = 10;
         for (i, real) in [5_000, 90_000, 91_000].into_iter().enumerate() {
-            assert_eq!(c2.presented(real), step, "present {i}");
+            assert_eq!(c2.presented(real), step + extra(real - at), "present {i}");
+            at = real;
         }
     }
 }
