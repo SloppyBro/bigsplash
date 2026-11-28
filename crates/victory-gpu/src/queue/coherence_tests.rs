@@ -1927,3 +1927,78 @@ fn coherence_w12_two_flights_that_clear_and_fill_a_word_leave_it_filled() {
         assert_eq!(got, 1, "W12 (round {round}): x after two flights of clear-and-fill");
     }
 }
+
+/// W4: the card stores a payload, then a flag (two lists), then its queue waits on K. The CPU polls
+/// the flag in title memory with no fence, loads the payload once the flag is set, signals K; the
+/// card then signals D. Required: it completes, and the payload is seen with the flag. Catches
+/// stores that reach title memory only at an observed fence (the CPU never sees the flag: the
+/// card waits on K for ever) and a flag that arrives without its payload. Returns (flag seen
+/// within the bound, payload when it was seen, completed).
+fn witness_4() -> Option<(bool, u32, bool)> {
+    let (mut a, b) = (Rig::new()?, Rig::new()?);
+    let (payload, flag, src) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (pp, fp, sp) = (mapped(payload), mapped(flag), mapped(src));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        pp.write_bytes(0, 256);
+        fp.write_bytes(0, 256);
+        sp.write_bytes(0, 256);
+        sp.cast::<u32>().write(0x5EED);
+        sp.cast::<u32>().add(1).write(1);
+    }
+    let null = std::ptr::null();
+    let mut k = null;
+    assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut k), S_OK);
+    let reader = Reader::with_threads(1);
+    reader.views_range(0, src, 0, 1, payload, 0, 1);
+    reader.dispatch_one(a.list, 0);
+    reader.views_range(1, src, 1, 1, flag, 0, 1);
+    reader.dispatch_one(b.list, 1);
+    assert_eq!(slot::<Close>(a.list, 0x48)(a.list), S_OK);
+    assert_eq!(slot::<Close>(b.list, 0x48)(b.list), S_OK);
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *a.queue.cast::<*const *const ()>() };
+    let (signal_at, wait_at) = if table == NEWER_FUNCTIONS.0.as_ptr() { (0x80, 0x88) } else { (0x70, 0x78) };
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &a.list);
+    slot::<Execute>(a.queue, 0x50)(a.queue, 1, &b.list);
+    assert_eq!(slot::<extern "system" fn(This, This, u64) -> HRESULT>(a.queue, wait_at)(a.queue, k, 1), S_OK);
+    a.value += 1;
+    assert_eq!(slot::<Signal>(a.queue, signal_at)(a.queue, a.fence, a.value), S_OK);
+    // The CPU polls the flag, a bounded time (the card may never land it).
+    let started = std::time::Instant::now();
+    let mut seen = None;
+    while started.elapsed().as_secs() < 5 {
+        // SAFETY: ours; a load the title would make.
+        if unsafe { std::ptr::read_volatile(fp.cast::<u32>()) } == 1 {
+            // SAFETY: as above.
+            seen = Some(unsafe { std::ptr::read_volatile(pp.cast::<u32>()) });
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(slot::<extern "system" fn(This, u64) -> HRESULT>(k, 0x50)(k, 1), S_OK);
+    let completed = slot::<extern "system" fn(This) -> u64>(a.fence, 0x40);
+    let waited = std::time::Instant::now();
+    while completed(a.fence) < a.value && waited.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let done = completed(a.fence) >= a.value;
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [payload, flag, src, k] {
+        release(o);
+    }
+    drop(b);
+    Some((seen.is_some(), seen.unwrap_or(0), done))
+}
+
+/// W4 (Neptune's unified-memory witness): a flag the card stored before its queue waits on the
+/// CPU reaches the CPU with no fence, with its payload, and the run completes.
+#[test]
+fn coherence_w4_a_flag_the_card_stored_before_a_wait_reaches_the_cpu_with_its_payload() {
+    let _turn = crate::indirect::tests::warp_turn();
+    let Some((seen, payload, done)) = witness_4() else { return };
+    eprintln!("T4 W4: flag seen {seen}, payload {payload:#x}, completed {done}");
+    assert!(seen, "W4: the CPU never saw the flag the card stored before waiting on it (stores land only at an observed fence)");
+    assert_eq!(payload, 0x5EED, "W4: the flag arrived without its payload");
+    assert!(done, "W4: the card did not complete after the CPU's signal");
+}
