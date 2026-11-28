@@ -179,38 +179,6 @@ pub(crate) fn reserve(len: usize) -> Option<usize> {
     window(len, true)
 }
 
-/// [`reserve`] without the room (the window as it was).
-#[cfg_attr(not(test), allow(dead_code))]
-fn reserve_window_only(len: usize) -> Option<usize> {
-    use windows_sys::Win32::System::Memory::{
-        MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RESERVE, MemExtendedParameterAddressRequirements,
-        PAGE_READWRITE, VirtualAlloc2,
-    };
-    const MEM_WRITE_WATCH: u32 = 0x20_0000;
-    let mut requirements = MEM_ADDRESS_REQUIREMENTS {
-        LowestStartingAddress: (1usize << 32) as *mut _,
-        HighestEndingAddress: ((1usize << 37) - 1) as *mut _,
-        Alignment: 0,
-    };
-    let mut parameter = MEM_EXTENDED_PARAMETER::default();
-    parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
-    parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
-    // SAFETY: a fresh allocation; the parameter points at `requirements`,
-    // which outlives the call.
-    let at = unsafe {
-        VirtualAlloc2(
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            len,
-            MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
-            PAGE_READWRITE,
-            &mut parameter,
-            1,
-        )
-    } as usize;
-    (at != 0).then_some(at)
-}
-
 impl Upload {
     pub(crate) fn new(len: usize) -> Option<Upload> {
         if !low() {
@@ -293,23 +261,17 @@ mod tests {
         drop(b);
     }
 
-    /// T4 (lab 11-28): with the window [4 GiB, 2^37) full of other reservations (as the title's
-    /// mappings fill it), a room reserved before still hands out 64 MiB arenas, committed, zeroed
-    /// and writable; the window alone has none. (A room of its own, not the process's.)
+    /// T4 (lab 11-28): a room reserved in [4 GiB, 2^37) hands out its 64 MiB arenas, committed,
+    /// zeroed and writable, no more than it holds, and takes a place given back again. (Filling
+    /// the whole window to show the room still has places when it is full held the test's
+    /// address space for minutes and hung every process listing on the PC: not done.)
     #[test]
-    fn coherence_arena_room_holds_arenas_when_the_window_is_full() {
+    fn coherence_arena_room_hands_out_its_arenas_and_takes_them_back() {
         use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
         const ARENA_BYTES: usize = 64 << 20;
         let at = window(4 * ARENA_BYTES, false).expect("room for the test");
+        assert!(at >= 1 << 32 && at + 4 * ARENA_BYTES <= 1 << 37, "the room lies in the window");
         let mut room = Room { at, len: 4 * ARENA_BYTES, next: at, free: Vec::new() };
-        // Fill the window: reservations of 1 GiB, then smaller, until none is had.
-        let mut fill = Vec::new();
-        for size in [1usize << 30, 64 << 20, 1 << 20, 64 << 10] {
-            while let Some(p) = window(size, false) {
-                fill.push(p);
-            }
-        }
-        let none = reserve_window_only(ARENA_BYTES);
         let got: Vec<usize> = (0..4).filter_map(|_| room.take(ARENA_BYTES)).collect();
         let fifth = room.take(ARENA_BYTES);
         for &a in &got {
@@ -319,25 +281,17 @@ mod tests {
                 (a as *mut u8).add(ARENA_BYTES - 1).write(7);
             }
         }
-        // One given back is taken again.
         let given = got.first().is_some_and(|&g| room.give(g, ARENA_BYTES));
         let again = room.take(ARENA_BYTES);
-        for p in fill {
-            // SAFETY: our reservations.
-            unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
-        }
-        // SAFETY: the room's reservation and, if any, the window's.
-        unsafe {
-            VirtualFree(at as *mut _, 0, MEM_RELEASE);
-            if let Some(n) = none {
-                VirtualFree(n as *mut _, 0, MEM_RELEASE);
-            }
-        }
-        assert!(none.is_none(), "the window still had room: the test did not fill it");
+        // SAFETY: a place taken again, committed anew: zero.
+        let zero = again.is_some_and(|a| unsafe { (a as *const u8).add(ARENA_BYTES - 1).read() } == 0);
+        // SAFETY: the room's reservation, ours.
+        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
         assert_eq!(got.len(), 4, "the room did not hand out its four arenas");
         assert!(fifth.is_none(), "the room handed out more than it holds");
         assert!(given, "an arena of the room was not taken back");
         assert_eq!(again, got.first().copied(), "a place given back was not taken again");
+        assert!(zero, "a place taken again was not zero");
     }
 
     #[test]
