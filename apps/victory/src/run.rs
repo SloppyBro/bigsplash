@@ -219,7 +219,7 @@ fn hang_watch() {
         let (mut last, mut since, mut dumps) = (0u64, std::time::Instant::now(), 0u32);
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
-            let frame = victory_gpu::frame::begun();
+            let frame = victory_hle::frames_begun();
             if frame != last {
                 (last, since, dumps) = (frame, std::time::Instant::now(), 0);
                 continue;

@@ -23,6 +23,8 @@ pub mod runtime;
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::console;
+/// The title's frame count (the app's hang watch, `VICTORY_HANG_WATCH_S`).
+pub use victory_gpu::frame::begun as frames_begun;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::replay;
 
