@@ -1861,11 +1861,69 @@ fn witness_3() -> Option<(u32, u32)> {
 }
 
 /// W3 (Neptune's unified-memory witness): a gated list loads what the CPU stored before opening
-/// the gate, and its own later store wins: (x, y) = (0, 1).
+/// the gate, and its own later store wins: (x, y) = (0, 1). Its broken mode is a process switch:
+/// with `VICTORY_QUEUE_WAIT=0` (queue waits not kept) it reads (1, 0) (checked 11-28, WARP).
 #[test]
 fn coherence_w3_a_gated_list_loads_the_cpus_store_before_the_gate_and_its_store_wins() {
     let _turn = crate::indirect::tests::warp_turn();
     let Some(got) = witness_3() else { return };
     eprintln!("T4 W3: (x, y) = {got:?}");
     assert_eq!(got, (0, 1), "W3: (x, y) after the gated lists");
+}
+
+/// W12: x = 2. The card: x = 0, x = 1, signal(D1); behind it x = 0, x = 1, signal(D2) (four lists
+/// on one queue, two flights). The CPU: wait(D2), load x: 1. Catches a fetch of the first flight
+/// torn by the second (a piece fetched between the second flight's x = 0 and x = 1, kept as the
+/// landing of the first). Returns x.
+fn witness_12() -> Option<u32> {
+    let mut rigs: Vec<Rig> = (0..4).map(|_| Rig::new()).collect::<Option<_>>()?;
+    let (x, zero, one) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256), crate::resource::test_buffer(256));
+    let (xp, zp, op) = (mapped(x), mapped(zero), mapped(one));
+    // SAFETY: 256 bytes each, ours.
+    unsafe {
+        xp.write_bytes(0, 256);
+        xp.cast::<u32>().write(2);
+        zp.write_bytes(0, 256);
+        op.write_bytes(0, 256);
+        op.cast::<u32>().write(1);
+    }
+    let reader = Reader::with_threads(1);
+    reader.views_range(0, zero, 0, 1, x, 0, 1);
+    reader.views_range(1, one, 0, 1, x, 0, 1);
+    for (i, rig) in rigs.iter().enumerate() {
+        reader.dispatch_one(rig.list, (i % 2) as u64);
+        assert_eq!(slot::<Close>(rig.list, 0x48)(rig.list), S_OK);
+    }
+    let queue = rigs[0].queue;
+    // SAFETY: one of our queues; its first field is the table.
+    let table = unsafe { *queue.cast::<*const *const ()>() };
+    let signal_at = if table == NEWER_FUNCTIONS.0.as_ptr() { 0x80 } else { 0x70 };
+    let fence = rigs[0].fence;
+    for (i, rig) in rigs.iter().enumerate() {
+        slot::<Execute>(queue, 0x50)(queue, 1, &rig.list);
+        if i % 2 == 1 {
+            assert_eq!(slot::<Signal>(queue, signal_at)(queue, fence, (i / 2 + 1) as u64), S_OK);
+        }
+    }
+    rigs[0].value = 2;
+    rigs[0].wait();
+    let mut later = Rig::new().expect("the same host");
+    later.submit_and_wait();
+    let got = words(xp as usize, 1)[0];
+    let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
+    for o in [x, zero, one] {
+        release(o);
+    }
+    Some(got)
+}
+
+/// W12 (Neptune's unified-memory witness): two flights each clear x and fill it again with the same
+/// value, as a counter is: after the second, x = 1.
+#[test]
+fn coherence_w12_two_flights_that_clear_and_fill_a_word_leave_it_filled() {
+    let _turn = crate::indirect::tests::warp_turn();
+    for round in 0..8 {
+        let Some(got) = witness_12() else { return };
+        assert_eq!(got, 1, "W12 (round {round}): x after two flights of clear-and-fill");
+    }
 }
