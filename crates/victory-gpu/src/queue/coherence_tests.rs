@@ -1662,7 +1662,7 @@ impl Reader {
 /// fence, the CPU stores the others (`cpu`). After the fence every word holds the side's value
 /// that stored it: a copy-back of the whole stretch (or of the whole bound range) would put the
 /// CPU's words back to what the card's copy held. Returns the five words.
-fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<Vec<u32>> {
+fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32], held: bool) -> Option<Vec<u32>> {
     let mut rig = Rig::new()?;
     const N: usize = 5;
     let (src, dst) = (crate::resource::test_buffer(256), crate::resource::test_buffer(256));
@@ -1681,15 +1681,27 @@ fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<Vec<u32>> {
         reader.views_range(k as u64, src, first, n, dst, first, bound);
         reader.dispatch_one(rig.list, k as u64);
     }
+    // `held`: the landing of what the card wrote waits (`host::HOLD_LANDING`) until the CPU has
+    // stored, so the card has run the list and its copy of the unit is older than the CPU's
+    // store: the order the explorer of Neptune's model finds, made certain here.
+    use std::sync::atomic::Ordering::Relaxed;
+    if held {
+        crate::host::HOLD_LANDING.store(true, Relaxed);
+    }
     rig.submit();
+    if held {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
     for &w in cpu {
         // SAFETY: inside the buffer.
         unsafe { d.cast::<u32>().add(w as usize).write(0xC0 + w) };
     }
-    rig.wait();
+    crate::host::HOLD_LANDING.store(false, Relaxed);
     // A later submission (the copy-back may land at the next one).
     let mut later = Rig::new().expect("the same host");
-    later.submit_and_wait();
+    later.submit();
+    later.wait();
+    rig.wait();
     let got = words(d as usize, N);
     let release = |o: This| slot::<extern "system" fn(This) -> u32>(o, 0x10)(o);
     release(src);
@@ -1702,9 +1714,11 @@ fn witness_1(gpu: &[(u32, u32, u32)], cpu: &[u32]) -> Option<Vec<u32>> {
 #[test]
 fn coherence_w1_a_cpu_store_beside_a_dispatchs_stores_in_one_unit_survives() {
     let _turn = crate::indirect::tests::warp_turn();
-    let Some(got) = witness_1(&[(0, 4, 5)], &[4]) else { return };
-    eprintln!("T4 W1: {got:#x?}");
-    assert_eq!(got, vec![0x100, 0x101, 0x102, 0x103, 0xC4], "W1: a word lost (the CPU's word 5 or a card store)");
+    for held in [false, true] {
+        let Some(got) = witness_1(&[(0, 4, 5)], &[4], held) else { return };
+        eprintln!("T4 W1 (landing held {held}): {got:x?}");
+        assert_eq!(got, vec![0x100, 0x101, 0x102, 0x103, 0xC4], "W1 (landing held {held}): a word lost (the CPU's word 5 or a card store)");
+    }
 }
 
 /// W1b: the card stores words 1, 2, 4 and 5 (two dispatches of one list; the first one's view binds
@@ -1713,7 +1727,9 @@ fn coherence_w1_a_cpu_store_beside_a_dispatchs_stores_in_one_unit_survives() {
 #[test]
 fn coherence_w1b_a_cpu_store_between_a_lists_stores_in_one_unit_survives() {
     let _turn = crate::indirect::tests::warp_turn();
-    let Some(got) = witness_1(&[(0, 2, 5), (3, 2, 2)], &[2]) else { return };
-    eprintln!("T4 W1b: {got:#x?}");
-    assert_eq!(got, vec![0x100, 0x101, 0xC2, 0x103, 0x104], "W1b: a word lost (the CPU's word 3 or a card store)");
+    for held in [false, true] {
+        let Some(got) = witness_1(&[(0, 2, 5), (3, 2, 2)], &[2], held) else { return };
+        eprintln!("T4 W1b (landing held {held}): {got:x?}");
+        assert_eq!(got, vec![0x100, 0x101, 0xC2, 0x103, 0x104], "W1b (landing held {held}): a word lost (the CPU's word 3 or a card store)");
+    }
 }
