@@ -3513,6 +3513,21 @@ impl HostHeap {
         }
     }
 
+    /// The dynamic slots' and the show-after flips' counters (diagnostics: the memory minute line,
+    /// `VICTORY_SLOT_WATCH`).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn pool_line(&self) -> String {
+        use std::sync::atomic::Ordering::Relaxed;
+        format!(
+            "pool: title slots {} dynamic {} free {} too_long {} pending flips {}",
+            self.count,
+            self.dynamic,
+            self.free.load(Relaxed),
+            self.too_long.load(Relaxed),
+            PENDING_LIST_COUNT.load(Relaxed),
+        )
+    }
+
     /// The view host slot `index` was made from, in a few words, with the
     /// title and host addresses of a buffer view (diagnostics). "null" for
     /// a slot never made or left null.

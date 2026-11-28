@@ -719,8 +719,41 @@ fn log_memory_map() {
 
 /// Logs where the memory is: the process and the PC, then what this crate
 /// holds by kind (alive now), then the host buffers made since the start.
+/// One compact line a minute for the whole session (the user's question 11-28: does memory grow over a long
+/// play?): the card's budget and use, the shared group's use, the process's private and working set, host
+/// textures alive and their bytes, and the view heap's dynamic slots free. Grep "memory minute".
+fn memory_minute() {
+    use std::sync::atomic::Ordering::Relaxed;
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let mb = |v: u64| v >> 20;
+    let (working, private) = process_memory();
+    let card = crate::host::host().and_then(|h| h.video_memory()).unwrap_or_default();
+    let textures = [0, 1].map(|i| crate::resource::HOST_TEXTURES[i].load(Relaxed));
+    let slots = crate::descriptor::with_view_heap(|h| h.pool_line()).unwrap_or_default();
+    tracing::info!(
+        frame = crate::queue::presented(),
+        "memory minute: card {} of {} MB, shared {} MB, private {} MB, working set {} MB, host textures {} ({} MB), {}",
+        mb(card[1]),
+        mb(card[0]),
+        mb(card[3]),
+        mb(private),
+        mb(working),
+        textures[0],
+        mb(textures[1]),
+        slots
+    );
+}
+
 fn log_memory() {
     use std::sync::atomic::Ordering::Relaxed;
+    memory_minute();
     let mb = |v: u64| v as f64 / (1 << 20) as f64;
     let (working, private) = process_memory();
     let (free, left) = system_memory();
