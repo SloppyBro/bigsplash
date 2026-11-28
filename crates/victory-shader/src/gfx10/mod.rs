@@ -345,6 +345,47 @@ fn isa(offset: usize, reason: &'static str) -> ShaderError {
 mod tests {
     use super::*;
 
+    /// `VICTORY_DECODE_DIR=<dir of .cdxil>` `VICTORY_DECODE_OUT=<file>`: every instruction
+    /// decode() reaches in each container's native programs, one line each (container, stage,
+    /// byte offset, encoding, opcode, our name, the instruction's words in hex), for an
+    /// independent decoder to check (harness/isa_oracle.py with AMD's machine-readable ISA).
+    /// `cargo test -p victory-shader --lib -- --ignored dump_reachable_instructions --nocapture`
+    #[test]
+    #[ignore]
+    fn dump_reachable_instructions() {
+        use std::io::Write as _;
+        let (Some(dir), Some(out)) = (std::env::var_os("VICTORY_DECODE_DIR"), std::env::var_os("VICTORY_DECODE_OUT")) else {
+            return;
+        };
+        let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("out"));
+        let mut files: Vec<_> = std::fs::read_dir(dir).expect("dir").flatten().map(|e| e.path()).collect();
+        files.sort();
+        let (mut n, mut failed) = (0usize, 0usize);
+        for f in files.iter().filter(|f| f.extension().is_some_and(|e| e == "cdxil")) {
+            let Ok(bytes) = std::fs::read(f) else { continue };
+            let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let Ok(c) = crate::Container::parse(&bytes) else { continue };
+            let Some(part) = c.part(crate::FourCC::DXIL).or(c.part(crate::FourCC::ACCC)) else { continue };
+            let Ok(programs) = crate::native_programs(part.data) else { continue };
+            for p in &programs {
+                match decode(&p.code) {
+                    Ok(list) => {
+                        for i in list {
+                            let words: Vec<String> = i.words.iter().map(|x| format!("{x:08x}")).collect();
+                            let _ = writeln!(w, "{name}	{:?}	{}	{:?}	{}	{}	{}", p.stage, i.offset, i.encoding, i.opcode, i.name().unwrap_or("?"), words.join(" "));
+                            n += 1;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = writeln!(w, "{name}	{:?}	DECODE-ERROR	{e}", p.stage);
+                        failed += 1;
+                    }
+                }
+            }
+        }
+        println!("instructions {n}, programs not decoded {failed}");
+    }
+
     const S_ENDPGM: u32 = 0xBF81_0000;
     /// s_branch / s_cbranch_scc0 with a dword offset relative to the next instruction.
     const fn sopp(op: u32, simm16: i16) -> u32 {
