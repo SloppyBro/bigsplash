@@ -109,6 +109,15 @@ impl Made {
         self.locks[index as usize % Self::LOCKS].lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// [`Made::lock`] if no other thread holds it now; `None` if one does.
+    fn try_lock(&self, index: u32) -> Option<std::sync::MutexGuard<'_, ()>> {
+        match self.locks[index as usize % Self::LOCKS].try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
     fn get(&self, index: u32) -> Option<u64> {
         Some(self.keys.get(index as usize)?.load(std::sync::atomic::Ordering::Acquire))
     }
@@ -2336,16 +2345,24 @@ impl HostHeap {
 
     /// For `crate::resource::slot_evict`: host slot `index` becomes null again at once (no
     /// [`HostHeap::texture_slot_gone`] grace: the texture is not away, its host copy is let go
-    /// under pressure), so that the slot no longer keeps the host copy. True if it was made.
-    pub(crate) fn texture_slot_evict(&self, index: u32) -> bool {
-        let _made = self.made.lock(index);
+    /// under pressure), so that the slot no longer keeps the host copy. True if it was made;
+    /// `None` if another thread holds the slot's lock, and nothing was done.
+    ///
+    /// Not waited for (trustno1-coder/VIctory-NVIDIA #1557): the caller holds the table of
+    /// textures (`crate::resource::textures`), and a thread making a slot takes that table under
+    /// the slot's lock (`mirror_inner` -> `begun_before` -> `texture_at` ->
+    /// `hand_out_resource`). Waiting here, the two waited for each other for ever (an RTX 5070
+    /// Ti froze twice; the title's hang watchdog ended the process). A slot being made is in
+    /// use, so it is not one to let go.
+    pub(crate) fn texture_slot_evict(&self, index: u32) -> Option<bool> {
+        let _made = self.made.try_lock(index)?;
         if self.made.get(index).is_none_or(|key| key == 0) {
-            return false;
+            return Some(false);
         }
         self.away.lock().unwrap_or_else(|e| e.into_inner()).remove(&index);
         self.unmake(index);
         STALE[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        true
+        Some(true)
     }
 
     /// For `crate::resource::slot_evict`: every slot (title or dynamic) showing one of the host
