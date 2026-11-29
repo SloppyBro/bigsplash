@@ -1076,11 +1076,14 @@ fn meeting_mode() -> u32 {
     if super::group_sync() == 0 { 8 } else { 1 | 8 }
 }
 
-/// Whether accesses outside a program's own shared memory are done as the console does them
-/// (reads give 0, writes are dropped; `VICTORY_LDS_BOUNDS=0`: taken as inside, as before).
+/// `VICTORY_LDS_BOUNDS=1`: accesses outside a program's own shared memory are done as the
+/// console does them (reads give 0, writes are dropped); off by default: taken as inside, as
+/// before. Off because its compare and select on every LDS access cost the golden replays time
+/// (T3 of 76a41e3d, both parts on: gs2_intro 41.67 ms vs 40.78 on cgbase ffbb7d79, gs2_cell 55.24
+/// vs 53.32), and the cloud squares are the looped atomics' ([`lds_looped`]), not this.
 fn lds_bounds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("VICTORY_LDS_BOUNDS").is_ok_and(|v| v.trim() == "0"))
+    *ON.get_or_init(|| std::env::var("VICTORY_LDS_BOUNDS").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Whether LDS atomics in loops go without a meeting of the host waves ([`lds_looped`];
@@ -5926,7 +5929,7 @@ impl<'a> Lower<'a> {
         // Outside the program's shared memory the console reads 0 and drops writes; group-shared
         // memory of the host is undefined there (and behind the program's dwords lie ours). So:
         // the dword's place, and whether it is inside (`None`: not asked, taken as inside as
-        // before, `VICTORY_LDS_BOUNDS=0`). A place outside is given as the last dword inside
+        // before, the default; `VICTORY_LDS_BOUNDS=1` asks). A place outside is given as the last dword inside
         // (paired: the scratch dword, so no branch is needed): reads of it are replaced by 0,
         // writes left out. Seen in `CS_SortRayTiles`: a counting sort over 256 bins in LDS, the
         // bin a thread clears and reads addressed by its number in the whole dispatch; of the
