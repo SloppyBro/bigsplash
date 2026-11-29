@@ -668,6 +668,10 @@ impl Memory {
             return;
         }
         let Some((len, header)) = self.packed_at(address) else {
+            // (No texture's texels go over what the builder reads and writes here.)
+            if crate::texaddr::armed() {
+                crate::texaddr::unmark(page, (address + VIEW - 1) / PAGE + 1);
+            }
             // Anything else: what came since its page was first taken.
             for page in page..=(address + VIEW - 1) / PAGE {
                 if self.pages.get(&page).is_some_and(|h| h.born + YOUNG >= self.frame) {
@@ -687,6 +691,12 @@ impl Memory {
             }
         }
         let last = (address + len - 1) / PAGE;
+        // A texture's pass writing its texels over a structure the builder
+        // unpacks there would spoil it for good (rtc lane: rainbow faces that
+        // stay once they come).
+        if crate::texaddr::armed() {
+            crate::texaddr::unmark(page, last + 1);
+        }
         if !self.packed.contains_key(&address) {
             self.packed.insert(address, Packed { frame: self.frame, len, header });
             self.packed_order.push(address);

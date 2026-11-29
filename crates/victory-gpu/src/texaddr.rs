@@ -558,8 +558,9 @@ pub(crate) fn unmark(first: u64, end: u64) {
         }
     }
     static SAID: AtomicU32 = AtomicU32::new(0);
-    if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
-        tracing::info!(first = format_args!("{:#x}", first * PAGE), "texels by address: pages the builder names are left to it");
+    let n = SAID.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= 8 || n.is_power_of_two() {
+        tracing::info!(n, first = format_args!("{:#x}", first * PAGE), frame = crate::frame::current(), "texels by address: pages the builder names are left to it");
     }
 }
 
