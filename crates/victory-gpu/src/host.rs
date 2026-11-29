@@ -9194,6 +9194,105 @@ fn buffer_count() -> u32 {
     BUFFERS
 }
 
+/// With frame generation, `VICTORY_FG_PRESENT_THREAD=1`: our swap chain's
+/// Present on a thread of its own. Streamline's pacer holds the presenting
+/// thread in Present for about half a frame (fgrs01, 29 Nov: present_ms 4.7
+/// -> 31.0 a frame with Reflex's sleep off), and that thread was the line of
+/// submissions, which translates the next frame: a rendered frame took about
+/// twice the line's own time (72.5 ms/f against 33 without frame
+/// generation). The line thread hands the present over (the present queue's
+/// wait for the copy into the back buffer, Present, the present-end marker
+/// and the frames-shown count) and waits for it to have returned only when
+/// it presents again or resizes ([`wait_idle`]), so the swap chain is used by
+/// one thread at a time. (trustno1-coder/VIctory-NVIDIA PR #1988 found a
+/// Present-only thread no help without frame generation, where the driver
+/// sleeps holding its lock; here the wait is Streamline's.)
+#[cfg(feature = "nvidia")]
+mod fg_present {
+    use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+    use windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Fence};
+    use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT, IDXGISwapChain3};
+
+    pub(super) struct Job {
+        pub swap_chain: IDXGISwapChain3,
+        pub queue: ID3D12CommandQueue,
+        pub fence: ID3D12Fence,
+        pub value: u64,
+        pub frame: u64,
+    }
+    // SAFETY: D3D12 and DXGI objects are free-threaded; the swap chain is
+    // used by one thread at a time (`wait_idle`).
+    unsafe impl Send for Job {}
+
+    /// Presents handed over and presents returned.
+    static COUNTS: Mutex<(u64, u64)> = Mutex::new((0, 0));
+    static RETURNED: Condvar = Condvar::new();
+    static SENDER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+
+    pub(super) fn wanted() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            let on = std::env::var_os("VICTORY_FG_PRESENT_THREAD").is_some_and(|v| v == "1");
+            tracing::info!(on, "frame generation: our Present on a thread of its own (VICTORY_FG_PRESENT_THREAD)");
+            on
+        })
+    }
+
+    fn sender() -> &'static Mutex<mpsc::Sender<Job>> {
+        SENDER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("victory-fg-present".into())
+                .spawn(move || {
+                    for job in rx {
+                        // SAFETY: the present queue waits on the card for the
+                        // work queue's copy into the back buffer; then our
+                        // swap chain presents (nobody else uses it meanwhile).
+                        unsafe {
+                            let _ = job.queue.Wait(&job.fence, job.value);
+                            let presenting = std::time::Instant::now();
+                            let _ = job.swap_chain.Present(0, DXGI_PRESENT(0));
+                            crate::streamline::presented_in(presenting.elapsed().as_micros() as u64);
+                        }
+                        crate::streamline::after_present(job.frame);
+                        drop(job);
+                        let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+                        counts.1 += 1;
+                        RETURNED.notify_all();
+                    }
+                })
+                .expect("the present thread");
+            Mutex::new(tx)
+        })
+    }
+
+    /// Hands a present to the present thread.
+    pub(super) fn hand(job: Job) {
+        COUNTS.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+        let tx = sender().lock().unwrap_or_else(|e| e.into_inner());
+        if tx.send(job).is_err() {
+            // The thread is gone: count it as returned (nothing waits forever).
+            let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+            counts.1 = counts.0;
+            RETURNED.notify_all();
+        }
+    }
+
+    /// Waits for every present handed over to have returned.
+    pub(super) fn wait_idle() {
+        let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        if counts.0 == counts.1 {
+            return;
+        }
+        let began = std::time::Instant::now();
+        while counts.0 != counts.1 {
+            counts = RETURNED.wait(counts).unwrap_or_else(|e| e.into_inner());
+        }
+        drop(counts);
+        crate::streamline::present_waited(began.elapsed().as_micros() as u64);
+    }
+}
+
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     width: u32,
@@ -9602,6 +9701,10 @@ impl Host {
         }
         let state_u32 = state;
         let p = presenter.as_mut()?;
+        // The present handed to the present thread last has returned: the
+        // swap chain (its back buffer index, a resize) is ours again.
+        #[cfg(feature = "nvidia")]
+        fg_present::wait_idle();
         if planes.is_some() && p.composer.is_none() {
             match crate::compose::Composer::new(self, format) {
                 Ok(c) => p.composer = Some(c),
@@ -9847,19 +9950,40 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
-            if let Some(queue) = &p.present_queue {
-                // The copy into the back buffer (and all before it) ran on the
-                // work queue: the present waits for it there, on the card.
-                let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
-                let _ = queue.Wait(&self.fence, value);
+            #[cfg(feature = "nvidia")]
+            let handed = match &p.present_queue {
+                // With frame generation and its own present queue: the present
+                // on the present thread (`VICTORY_FG_PRESENT_THREAD=1`).
+                Some(queue) if fg_present::wanted() => {
+                    let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                    fg_present::hand(fg_present::Job {
+                        swap_chain: p.swap_chain.clone(),
+                        queue: queue.clone(),
+                        fence: self.fence.clone(),
+                        value,
+                        frame,
+                    });
+                    true
+                }
+                _ => false,
+            };
+            #[cfg(not(feature = "nvidia"))]
+            let handed = false;
+            if !handed {
+                if let Some(queue) = &p.present_queue {
+                    // The copy into the back buffer (and all before it) ran on the
+                    // work queue: the present waits for it there, on the card.
+                    let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = queue.Wait(&self.fence, value);
+                }
+                #[cfg(feature = "nvidia")]
+                let presenting = std::time::Instant::now();
+                let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+                #[cfg(feature = "nvidia")]
+                crate::streamline::presented_in(presenting.elapsed().as_micros() as u64);
+                #[cfg(feature = "nvidia")]
+                crate::streamline::after_present(frame);
             }
-            #[cfg(feature = "nvidia")]
-            let presenting = std::time::Instant::now();
-            let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
-            #[cfg(feature = "nvidia")]
-            crate::streamline::presented_in(presenting.elapsed().as_micros() as u64);
-            #[cfg(feature = "nvidia")]
-            crate::streamline::after_present(frame);
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
             p.panel.frame(p.meter.line_due());

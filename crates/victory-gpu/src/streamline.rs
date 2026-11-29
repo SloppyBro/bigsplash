@@ -2129,6 +2129,14 @@ pub(crate) fn presented_in(us: u64) {
     PRESENT_US.fetch_add(us, Ordering::Relaxed);
 }
 
+/// With the present on a thread of its own: microseconds the line thread
+/// waited for the previous present to return before presenting again.
+static PRESENT_WAIT_US: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn present_waited(us: u64) {
+    PRESENT_WAIT_US.fetch_add(us, Ordering::Relaxed);
+}
+
 /// Frames shown and rendered while frame generation is on, since the last
 /// line about them (`numFramesActuallyPresented` is per rendered frame:
 /// asked after every present, as NVIDIA's guide does for the real rate).
@@ -2265,6 +2273,7 @@ fn count_shown(frame: u64) {
             status = format_args!("{:#x}", state.status),
             reflex_sleep_ms = format_args!("{:.1}", per_frame(&SLEPT_US)),
             present_ms = format_args!("{:.1}", per_frame(&PRESENT_US)),
+            present_wait_ms = format_args!("{:.1}", per_frame(&PRESENT_WAIT_US)),
             display = display_name(DISPLAY.load(Ordering::Relaxed)),
             in_front = front,
             visible = VISIBLE.swap(0, Ordering::Relaxed),
