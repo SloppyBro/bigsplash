@@ -212,3 +212,143 @@
   - #153 [OPEN] Write InitHeaders' stores into title memory from a record of them (0.5 → 2.2 fps on RX 7900 XTX)
 - 11-28 14:34 vg6:
   - 368967f8 11-28 08:25 The run-403 build with the water fixed: VIctory-NVIDIA 959dcaf, ray tracing on by default, the water's own light on
+- 11-28 15:20 DexNom PRs updated:
+  - #154 [OPEN] Keep the early pipeline list under Proton; document Linux and Proton
+- 11-28 15:35 DexNom PRs updated:
+  - #155 [OPEN] Findings (not for merge): wave64 on 32-lane hosts, DexNom 4ad8692 and Marvisak/VIctory#2633
+- 11-28 16:36 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+  - #172 [OPEN] XStore: wire offline *Result slots and fix OOB XStoreShowProductPageUIResult slot (restore 2c22e2b)
+  - #171 [OPEN] HLE: require two hex digits in percent escapes (restore 75fe6c0)
+  - #170 [OPEN] XAsync: end the call that finished, not whatever call the block holds now (restore d01b170)
+  - #169 [OPEN] XTaskQueue: terminating a queue cancels its delayed callbacks too (restore b9ff219)
+  - #168 [OPEN] Kernel: a title image's file name that fits clears the last error (restore 3c7d845)
+  - #167 [OPEN] Audio: an XMA loop's skip is of its first frame, not of its last (restore 985d8d4)
+  - #166 [OPEN] Media: a share is refused however it is spelled (restore 11ca3ce)
+  - #165 [OPEN] XAsync: a new block where a result was left behind begins a call (restore 5cff000)
+  - #164 [OPEN] Audio: an XMA read block past the ring's end wraps instead of filling forever (restore 1054fe8)
+  - #163 [OPEN] HLE: a '>' in a quoted manifest attribute does not end its tag (restore d549b63)
+  - #162 [OPEN] fix(pe): validate section raw data bounds (restore e57e76a)
+  - #161 [OPEN] fix(pe): keep every name for a shared export ordinal (restore d0dd9fc)
+  - #160 [OPEN] fix(hle): read manifest fields past inline XML comments (restore ca362a4)
+  - #159 [OPEN] fix(hle): honor the requested executable on relaunch (restore 71e8866)
+  - #158 [OPEN] policy: resolve a `..` in the not-yet-existing part of a path (restore 52f0a09)
+  - #157 [OPEN] HLE: guard dialog commands before initialization (restore 9ccb83c)
+  - #156 [OPEN] HLE clears the result of blocked address lookups (restore 2b13ae4)
+- 11-28 16:51 DexNom PRs updated:
+  - #181 [OPEN] XStore: a store id without an installed package is an invalid argument (restore e3bef08)
+  - #180 [OPEN] fix(pipeline): retry collisions when creating cache staging files (restore a32eacd)
+  - #179 [OPEN] Shaders: do not parse VS inputs when reading mesh shader stage I/O (restore 4e155a3)
+  - #178 [OPEN] Loader: clzero loops in one exception; rdpru (restore 0de9efc)
+  - #177 [OPEN] Formats: reject multisampled linear texture layouts (restore 350f91c)
+  - #176 [OPEN] GPU: guard zero/overflowing stride in expand_rects and add primitive.rs unit tests (restore e3c9dd0)
+  - #175 [OPEN] GPU: speed up hot PSO prebuild by hashing small descriptions in one frame
+  - #174 [OPEN] Files: a title run by its file name alone gets its own folder as G: (restore 01ae55a)
+- 11-28 19:27 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 19:42 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 19:57 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 20:12 trustno1:
+  - e29d2c0 11-27 18:48 fix(scripts): resolve -Exe and DLSS folders before the launcher changes folder
+  - 0721b91 11-27 20:16 Rays miss every node while the structure builder is off (purple plants on NVIDIA)
+  - ac24e23 11-27 07:38 perf(rt): add opt-in VICTORY_BVH_NO_HIT and dead-RT compute pass skipping
+- 11-28 20:12 dgcoolfox:
+  - 2077612 11-28 19:51 Merge PR #113: scripts/play.ps1: -SkipRayWork leaves out the passes that only prepare for ray tracing (128 to 67 ms of card time on an RTX 3050 4 GB)
+  - cd45ea2 11-28 19:49 Merge PR #130: Shaders: LDS atomic subtracts as an add of x * WaveReadLaneFirst(-1) — NVIDIA refuses group-shared atomic subtracts (fixes #129)
+  - 5b8e20c 11-28 16:21 Shaders: LDS atomic subtracts as an add of x * WaveReadLaneFirst(-1) (NVIDIA refuses them; fixes #129)
+  - 92dee80 11-27 20:11 scripts/play.ps1: -SkipRayWork leaves out the passes that only prepare for ray tracing
+  - 3ba9541 11-28 01:10 gpu: bind depth only in ambient resolve passes
+- 11-28 20:12 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 20:43 trustno1:
+  - a30a228 11-27 22:42 Shaders: calculateLOD leaves an array's slice coordinate undef
+  - afa1343 11-27 23:36 Add optional scene-only gray shadow lift before interface composition
+  - 89c56d3 11-27 23:36 Add opt-in neutral diffuse probe light for false colored flashes
+  - d8b247d 11-27 20:05 Merge remote-tracking branch 'origin/main' into port/open-world-slot
+  - e1681b6 11-28 00:54 fix(ambient,play): scrub NaN/Inf probes in raise and reserve VRAM headroom for multi-FG
+  - e2d7854 11-27 23:17 Reflections: no sky for opaque and transparent rays that found nothing (white grain on floors)
+  - a60f2cc 11-27 22:54 Merge remote-tracking branch 'origin/main' into perf/host-texture-reclaim
+  - e409856 11-27 22:31 perf(gpu): stack-allocate RTV descriptor handle array in set_targets
+- 11-28 20:43 DexNom PRs updated:
+  - #202 [OPEN] Preserve legacy saves when migration cannot read every blob
+- 11-28 21:28 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 21:43 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 21:58 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:14 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:44 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:59 DexNom PRs updated:
+  - #203 [OPEN] Add standalone data-gathering tools for the low-end work
+- 11-28 23:14 DexNom PRs updated:
+  - #105 [CLOSED] docs: reorganize RayTime documentation
+- 11-28 23:29 DexNom PRs updated:
+  - #203 [CLOSED] Add standalone data-gathering tools for the low-end work
+- 11-28 23:45 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 00:15 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 00:31 DexNom PRs updated:
+  - #206 [OPEN] Shaders: float inline constants in 64-bit operands are doubles
+  - #205 [OPEN] Shaders: the v_mad_u64_u32 carry on its dwords (AMD answers the i64 compare wrong when the addend shares a reg
+  - #204 [OPEN] Shaders: 64-bit integer compares on their dwords (AMD orders a shared-dword i64 compare wrong)
+- 11-29 01:16 DexNom PRs updated:
+  - #207 [OPEN] Shaders: pixel programs the console depth-tests before they run declare early depth
+- 11-29 01:31 trustno1:
+  - a642251 11-28 12:35 F1 menu: the ray tracing item is called RAY TRACING
+  - 76a0bb3 11-28 12:03 F3 panel: FPS first, then console, build, picture sizes, DLSS, frame gen, ray tracing
+  - 9790ba0 11-28 16:33 Shaders: preserve SCC on signed scalar add and subtract
+  - 3cf71f5 11-28 16:21 BVH trace: a summary every 600 frames of copies made from stale sizes and copies landing on others
+  - 1788f11 11-28 05:30 fix(gpu): builder compacted sizes reach the title's copies (VICTORY_BVH_SIZE_COPY=1, off by default)
+  - 6ba7fa8 11-28 16:12 gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and unmapped RT reclamation
+  - bc34ae7 11-28 11:19 victory-gpu: ray-tracing arenas on the card count against their own most, not the windows' 1024 MB
+  - a6991d1 11-28 07:12 Merge remote-tracking branch 'origin/main' into fix/arc-mesh-pso-rest
+  - 0925efd 11-28 10:05 Keep ray-tracing scans inside their upload allocation
+  - a265798 11-27 22:48 shader, gpu: port 32-lane BVH builder lowering, structure views, and GPURT node answer
+  - f7de45e 11-27 22:04 perf(shader): reuse 64 KiB page directory lookups in ray walkers (VICTORY_MEMORY_NEAR)
+- 11-29 01:31 DexNom PRs updated:
+  - #208 [OPEN] Shaders: a first interpolation half no second half completes is P0 + i P10 (it drew zero or was refused)
+- 11-29 01:46 DexNom PRs updated:
+  - #207 [CLOSED] Shaders: pixel programs the console depth-tests before they run declare early depth
+- 11-29 02:17 DexNom PRs updated:
+  - #209 [OPEN] Shaders: dword 0 of root constants is an offset, not an address base (port of upstream #2154)
+- 11-29 02:32 trustno1:
+  - 3ff0a46 11-28 17:19 Merge remote-tracking branch 'mine/main' into batchW
+- 11-29 03:17 dgcoolfox:
+  - 0cf771c 11-29 02:41 Merge PR #158: GPU: skip impossible small-resource alignment probes
+  - 0289d1f 11-29 09:09 GPU: skip impossible small-resource alignment probes
+- 11-29 03:33 DexNom PRs updated:
+  - #210 [OPEN] Make every shader first on a new version's first start, and go by whether MFG Unlocker loaded
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 03:48 DexNom PRs updated:
+  - #212 [OPEN] A mods folder: load every DLL in %LOCALAPPDATA%\victory\mods before the title runs
+  - #211 [OPEN] Shaders: lanes that skip a compare's region read 0 of its lane mask (port of upstream 4a3166e)
+- 11-29 04:03 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 04:18 DexNom PRs updated:
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+  - #8 [OPEN] docs: RDNA4 (RX 9070 XT) results — setup holds 30 fps, world load crashes in amdxc64
+- 11-29 04:33 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 04:48 DexNom PRs updated:
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+- 11-29 05:03 DexNom PRs updated:
+  - #215 [OPEN] Shaders: key immediate sampler slots by descriptor words and comparison mode (restores upstream 2286e03)
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+- 11-29 06:04 DexNom PRs updated:
+  - #216 [OPEN] Shaders: v_cndmask_b32 takes uniform and constant lane masks (restores upstream 67c4f53, narrowed)
+- 11-29 06:19 DexNom PRs updated:
+  - #217 [OPEN] Shaders: lower v_cvt_off_f32_i4 (restores upstream 78c1267)
+  - #216 [OPEN] Shaders: v_cndmask_b32 takes uniform and constant lane masks (restores upstream 67c4f53, narrowed)
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+  - #211 [OPEN] Shaders: lanes that skip a compare's region read 0 of its lane mask (port of upstream 4a3166e)
+  - #208 [OPEN] Shaders: a first interpolation half no second half completes is P0 + i P10 (it drew zero or was refused)
+- 11-29 07:20 DexNom PRs updated:
+  - #218 [OPEN] Shaders: normalized buffer codes load as the float nearest their quotient (port of upstream da82e44, restores 

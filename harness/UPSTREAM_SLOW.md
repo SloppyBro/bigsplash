@@ -42,3 +42,25 @@
   - 1411b6ca3 Shader translator: pixel colours held to the console's HDR range; LEONIDA_PAIRED_LANES=exact tries the paired form before anything approximate
   - bbbdf1f38 README: the list of what was taken from aki-runtime
   - 84e728faf Merge branch 'port/mandy-prs' into port/d3d12-nvidia
+- 11-29 xcl: 921 new
+  - 7db2f391 Scripts: set git identity inside testing-feed work repo
+  - 47ccaf40 Merge pull request #3218 from raylitebull/docs/triage-testing-automation
+  - 954cd698 Scripts: add deterministic PR auto-triage and testing-feed workflows
+  - d0390bbf Docs: add TESTING.md playbook and link #1833, #1607, #3041
+  - beeb81be Merge pull request #3213 from bmjask/tests/worker-whole-form-output
+  - c5980984 Tests: verify worker whole-form cache artifacts
+  - 765b2c5b Merge pull request #3203 from Kalmarv/merge/nvidia-dev-into-main
+  - daae0330 Recompiler: 2-D and 3-D compute groups take the direct DXIL route again
+  - 5eb48388 Merge main (5b711248) into the nvidia-dev merge
+  - 5b711248 Merge pull request #3198 from bmjask/startup/history-preparation-telemetry
+- 11-29 ubiq: 1248 new
+  - adfb3821a Merge pull request #625 from hamdog0203/fix/dash-harden-cli
+  - 75df7d319 Merge pull request #1256 from IlyassRS3/fix/dash-ctest-incomplete-nested
+  - c7753ed98 Merge pull request #1205 from IlyassRS3/feat/x64-recomp-bitops
+  - ea90aabfc Merge pull request #1022 from klikso/carry/old-10040-bink-index-validate
+  - e4933c33d Merge pull request #1001 from 5headsmartbtw/fix/dash-ci-actionable-states
+  - 58b7a4ee1 Merge pull request #272 from kotekompotek/work/build-1533-bvh-index
+  - 7ef2a485e Merge pull request #1126 from MalexAson/fix/check-unsupported-skips
+  - f84e071dc Merge pull request #822 from hugo0024/check-f16-fallback
+  - a8465211f Merge branch 'fg/reflex-markers' into next
+  - bd06eb904 Presents held to 0.9 of the recent mean interval since the last one, so a quick frame after a slow one is not shown at once (LEONIDA_PRESENT_SMOOTH=<fraction>, on by default; 0: off)

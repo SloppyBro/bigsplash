@@ -36,3 +36,6 @@
 - P-ram: Claude Code reaps background helpers under memory pressure; the user may restart it with
   CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 (their call).
 - P-updates: Windows Update restarts are the remaining overnight risk (user: pause updates).
+- T-exelock (11-29 03:40): a build outside the queue replaced the exe mid-job (rt3off2 ran ffe25aaa, died 0x80000003). vg6_build must refuse to replace the running job's exe (copy per-job exe, or lock while .runq/running non-empty).
+- FG no-op (11-29 04:20): shown/rendered 1.00 in prt3 x3 and prt2us/prt22 (only psmoke_94f076c reached 1.99): frame generation is on (eOk) but presents no generated frames. Speed item, high value.
+- VRAM 11-29 07:xx (mem lane): cg-sampled (VICTORY_SAMPLED_MARKS/EVICT, off) frees ~3.2 GB textures but card stays ~14 GB (texture queue refills host side to 6-6.7 GB) and marks cost +20-25 ms GPU: not for play. Real bug found: 12a5b703 (slot evict never freed: retire-queue refs) -> merge candidate. Next: cap texture queue; cheaper marks. play-rt3 off-side card 13.7-14.6 GB (menu), 13.7-13.8 (user save).

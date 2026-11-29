@@ -1,5 +1,20 @@
 # port lane (picture correctness, play build, upstream) — updated 2026-11-28 00:30
 
+## 11-28 15:40
+- cg-viewpad (lab, VIctyx 244afe77 placed-view padding) fast-forwarded into cgbase: local/cgbase = bc94e6da. The merged
+  build IS the smoked one (psmoke_bc94e6d PASS 37.5 ms/f, devlost 0), so no second smoke needed.
+- U28 (DoubleGhosty 1440p + library store-later) on local/cg-u28 a137adc6 (from 68721d75; rebase onto bc94e6da before
+  merge): T1 running. CGBASE_PLAN U28 row.
+- latchcs1-3 (6e52e57b, samplers killed): SMOOTH x3 (14.4/14.4/14.3 colours/100px, 37.5/39.7/51.5 ms/f). Latch now
+  0/22 since ~12:30. Option (1) running: cold rebuild of 6e52e57b in ext/coldtgt_6e52 (worktree ext/vg6-cold); first
+  compare its exe hash with the 12:47 cache exe (9af2fa4e), then 3 runs on it.
+- User save (0xc18d1a read 0x159c): rt1 crash 10 s after f1440 had 2,946 "no copy" pages (2,843 build dispatches);
+  best1 crash ~20 s after frames with up to 3,132 no-copy pages (sum 17,339 over 40 warns); rtwd1 survived, max 164.
+  Arenas 14/14/12: no difference. usersave_nobvh1/2 (play-best, BVH_BUILDER unset) queued p1.
+- U28: T1 PASS (a137adc6). Rebased onto cgbase bc94e6da = fe863e48. psmoke_u28_1440 PARKED (lead: until the arena fix lands; job in .runq/parked).
+- Cold build of 6e52e57b: 95 crates, exe ec6b9b93 (12:47 exe 9af2fa4e, same size; saved as ext/victory_6e52_1247.exe).
+  Swapped into the exe cache for latchcold1-3 (p1); ext/latchcold.sh restores the 12:47 exe after. Then stop (lead 15:50).
+
 ## Pending (11-28 09:00)
 - latchE1-4 (E5 stand-in r11g11b10, local/cg-e5 11a7e133) + its smoke; then latchlut1-3 (LUT capsules) unless E5 fixes it.
 - cg-u27 (local/cg-u27 34b8afc8): T1 PASS; smoke queued. U27 row in CGBASE_PLAN.

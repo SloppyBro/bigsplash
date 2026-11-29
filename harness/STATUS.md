@@ -34,6 +34,7 @@ laptop (gate, farm, sweeps), dlss (FG cost, low priority). Stopped: yolo, arch3,
 4. FG cost: our card work slows ~23 ms with FG on (not VRAM): Reflex / queue contention suspects (dlssfgt parked).
 
 ## Rules (all lanes)
+- PROCESS from 11-28 17:00 (user: fewer tokens, more focus): ONE focus at a time, ONE worker lane on it (others not running until needed); worker messages = verdicts/blockers only, <=5 lines; lead heartbeat hourly and silent; stallwatch check-in every 3 h (problems still wake the lead at once); non-focus jobs parked in .runq/parked, not queued. Current focus: memory.rs arena ceiling (RT first-load burst + user-save crash), worker `mem`.
 - GPU time is the bottleneck (11-28). p1 only for a smoke of a build headed to the user or a run that unblocks a lane today; everything else p2/p3. No T3 for test/docs-only or translation-identical commits. Runs stop when their verdict is known (STOP_AT, port). One report per result: a message OR an idle summary, not both.
 - Commits local only; never push/PR/comment. Trailer lines as in the session. Provenance line for every ported commit.
 - Only the firewalled ext/VIctory/target/release/victory.exe runs the game, via the harness. Never online.

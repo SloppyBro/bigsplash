@@ -1,0 +1,41 @@
+# HARVEST (lead triage 2026-11-28 late; CPU only, read-only). Fixes cgbase/play-rt3 lacks, correctness first.
+Base checked: local/cgbase c83208a2 (B1), play-rt3 76f245a6, cg-b2/cg-u28/cg-viewpad (#1041). "Has?" = git grep of the
+PR's own identifier on local/cgbase (NO = absent). The user's play profile is Series S, 720p render -> 1080p DLSS (rt3on2 log).
+Rejected items (cg-deser #3586, dgcf #66/#80 trio, 776b73e6, fused MAD, E5, ambient/gamma hacks) are not re-proposed.
+
+## Ranked: what the player sees
+| # | Item (source) | Has? | Size | Fixes / evidence | Risk |
+|---|---|---|---|---|---|
+| 1 | Static samplers made in one kept order (fxceless #1461 + 9e907466; foxhound 9f8838b pipeline/samplers.rs 287 L; trustno1 #1131 composer sampler; VIctory #3674 is the same idea) | NO: no samplers.rs; compose.rs makes its own static-sampler root signature at the first two-plane present; pipelines load from ID3D12PipelineLibrary; ext/cgbj_cache is shared by every build/config | ~300 L, 3-4 files | fxceless issue #1459: on NVIDIA the picture depends on which launches filled the library: "shadows and hair wrong in the prologue cell, the wall beside lit in blocks", 20/20 runs wrong. Matches V-blackwall / V-glow. **FELL THROUGH** (never in any backlog) | med; OWN TEST |
+| 2 | Indirect >65,535 groups on NVIDIA (trustno1 #1273, which supersedes #1005) | NO: indirect.rs:279 `widest(amd)`, NVIDIA clamped | +32/-10, 1 file | GI tile lists (2dc364df/940c2635, 8x4 tiles): 1440p loses its lowest 1,905 tiles; a 4K scene runs at most 131,070 of 259,200 tiles (streaks, blocks on faces). Not hit at 720p today, but **a hard prerequisite of batch 3 (1440p) and Series X** | low |
+| 3 | A dispatch waits for its compute pipeline (dgcf 2a1965f2 PIPELINE_COMPUTE_WAIT) + f308ac60 (no frame waits >1 s for one pipeline) + 744c09ba/5e7faabe (a panicked or dead worker ends its entry, so no wait forever) | NO | 23+20+34+177 L; conflicts on rt3 (hand port) | In the prison corridor a first-time compute took 4.4 s, its one dispatch was dropped and old windows stayed blended over the picture for minutes. Ours: usersave_rt1 "dropped 1 without a host pipeline (7 being made)". Matters on a cold cache and in new scenes | low |
+| 4 | Slot-eviction deadlock (trustno1 #1557) | NO: texture_slot_evict takes made.lock(index) like the freeze path (skornuta 0007 covers only the other self-wait) | +39/-12, 3 files | A freeze, then the watchdog kill, whenever eviction runs while a slot is made. **Needed before VICTORY_SLOT_EVICT=1 (the night VRAM test)** | low |
+| 5 | Depth-plane twins published inside the list (trustno1 #1541) | NO: twins_to_depth only at list close | +95/-112, 3 files | A later draw in the same list depth-tests or reads stale depth; the lighting draw's depth classes. Candidate for black/wrong lighting patches | med; OWN TEST (depth twin tests) |
+| 6 | Depth-plane SRV ring laps (trustno1 #1111) | NO: PLANE_VIEWS=256 ring, host.rs:1434 | +112/-87 | A depth array of >256 layers per list samples the wrong layer (shadow cascades / class masks) | med |
+| 7 | Views start at the first mip that has memory (VIctory #3647 PARTIAL_MIP_CLAMP, opt-in) | NO | +224 | Streamed textures "sample black up close, right further away": a black-spot mechanism | med; OWN A/B |
+| 8 | LDS loop atomics need no meeting + LDS out-of-bounds reads 0 (foxhound 9f8838b lower.rs, LDS_LOOP_ATOMICS / LDS_BOUNDS) | NO | ~140 L translator | CS_SortRayTiles (clouds): 8x4 squares of clear sky after cuts; host-wave meeting race in the paired form we now default to | med; T1+T3 |
+| 9 | Sampler LOD bounds as RDNA2 (VIctory #3715) | NO: static sampler keeps inverted ranges; MIP_NONE clamps to min_lod | +133/-9 | Wrong mip (blurry or sharp) on inverted LOD ranges and on no-mip runtime samplers | low; translator key |
+| 10 | Translator small fixes: #3716 unnormalized gradients (VIctory), #1516 tbuffer missing channels read 0 (check: our fill not found), #1421 SCC on s_add_i32 (trustno1), #1285 / VIctory #3008 CBV byte/short loads (cgbase lists ubyte as 8-bit: check the CBV path) | NO / check | 70-470 L each | Wrong mips, wrong 4th channel, refusals, wrong small constants | low-med; T1 |
+| 11 | LOD crossfade sample mask, slot 142 / 0x470 (trustno1 #1407) | NO: list.rs:2401 ignores 0x470 | +424, 10 files | Both LOD levels draw every pixel during fades | med; OWN TEST |
+| 12 | Placed 3D texture UAVs mirrored, aliases kept (dgcf e11479ae, applies clean); sparse mips refreshed before tile mapping (dgcf 6ad1eff1) | NO | +366 / +100 | 3-D volumes (froxels/volumetrics) and streamed sparse mips | med; OWN TEST |
+| 13 | Stability, small: #1591 relay_wait with nothing left to land (same endless loop at host.rs:3645; check the caller's fallback first); #1124 HELD_FRAME_MS (off); #1121 STACKS_AT_KILL (diag); VIctory #3150/#3173 (empty DSV clears, non-UAV clears); #882 ResourceDesc1 64-byte stride (latent: the title passes 1 description) | NO | 3-70 L each | Hangs, watchdog kills, debug-layer errors | low |
+
+## Speed / VRAM (after correctness)
+- trustno1 #1062 (arena writes told to the journal): cg-arenas has bring_up + ask_once, no owner_wrote. GetWriteWatch was 27% of the submit thread with the builder on (7-11 ms/f). Part of the builder's +19 ms/f. +144/-7. With cg-arenas.
+- trustno1 #1014 (read-only GPU pages clipped from UAV writes, +16% claimed): +701, 9 files. Own A/B.
+- skornuta remaining: 0003 GPU detile (PRIORITIES 6), 0009-0012 bindless eviction (VRAM).
+
+## Checked, not to take (has it / N/A)
+#1571 tree culling: N/A (55679a05 translates and binds on rt3). #1504/#1575 wave64: N/A (0 "no wave32 lowering" in the last 5 logs).
+#2885/#2464 structured raw: has the equivalent (descriptor/host.rs raw_window). #3540 raw 16 B: has it (host.rs:1340 own-bytes copy).
+#2573 water copy-back: has texback.rs VICTORY_TEXTURE_BACK. #3102/#3118: N/A (U20). #2312: #1273 covers indirect; a direct Dispatch >65,535 is unverified (low).
+#2729/#3646 rectangles: need the rectangle completion (V-gather chain). #1440 BVH_MISS: N/A with the builder on. #1459 presenter: N/A (no Presentation struct).
+fxceless #1518: NVIDIA Linux 595 compiler only; we have 621.24. VIctory #2404 XG tiling: contradicts our comment on console behaviour, skip.
+kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
+
+## Merge batches (one gate set each)
+- **H1 host, low risk** (T4 + 1 smoke + 1 RT smoke + the existing card_runs_wide_indirect_dispatches test on the 4080): #1273, #1557, dgcf 2a1965f2 + f308ac60 + 744c09ba, #882, #3150, #3173, #1124/#1121 (off). Do before the night VRAM test (#1557) and before batch 3 (#1273).
+- **H2 sampler order, alone**: (1). Zero-code pre-test first: one run with an empty pipeline library vs the shared filled one, same build and save (user-save cell view). If the wall or hair differs, port fxceless #1461 + #1131. OWN TEST.
+- **H3 translator** (T1 + T3 diffs reviewed + card tests): #3715, #3716, #1516, #1421, #1285/#3008, foxhound LDS (8). One cold cache after.
+- **H4 depth + streaming, each its own A/B**: #1541, #1111, #3647 (opt-in), dgcf e11479ae, 6ad1eff1, #1407.
+- Later, with RT: #1062; then #1014.

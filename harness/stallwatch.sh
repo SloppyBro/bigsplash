@@ -9,7 +9,7 @@
 # REVIEW_CODE2 #6/#20 (look lane, 2026-11-26): liveness by pid AND start time (lib_live.sh); the hold rule is checked; a
 # cold build inside a job is not a stall.
 { # whole body parsed before it runs
-H=$HOME/gta/harness; G=${STALL_GAME_MIN:-12}; HM=${STALL_HOLD_MIN:-10}; R=${STALL_REPORT_MIN:-30}
+H=$HOME/gta/harness; G=${STALL_GAME_MIN:-12}; HM=${STALL_HOLD_MIN:-10}; R=${STALL_REPORT_MIN:-180}
 . $H/lib_live.sh
 start=$(date +%s); lastgame=$(date +%s); heldsince=
 declare -A orph
