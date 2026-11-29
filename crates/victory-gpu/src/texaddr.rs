@@ -1675,10 +1675,21 @@ mod tests {
             (49, 1280, 720, 1, Swizzle(2)),
             (24, 480, 272, 1, Swizzle(2)),
             (11, 256, 256, 1, Swizzle(2)),
+            (41, 256, 256, 1, Swizzle(0)),
+            (16, 256, 256, 1, Swizzle(0)),
+            (57, 4096, 64, 1, Swizzle(0)),
+            (62, 2048, 128, 1, Swizzle(0)),
+            (61, 256, 256, 1, Swizzle(0)),
+            (61, 32, 32, 1, Swizzle(0)),
+            (2, 1, 1, 1, Swizzle(0)),
+            (34, 256, 256, 1, Swizzle(2)),
+            (41, 480, 272, 1, Swizzle(2)),
+            (24, 1280, 720, 1, Swizzle(2)),
         ] {
             // (All cases run; the failures are listed at the end.)
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&mut rig, &pipes, dxgi, w, h, mips, swizzle))).is_err() {
                 failed.push(format!("{dxgi} {w}x{h} mips {mips} {swizzle:?}"));
+                eprintln!("FAILED {dxgi} {w}x{h} mips {mips} {swizzle:?}");
             }
         }
         assert!(failed.is_empty(), "wrong bytes for: {failed:?}");
