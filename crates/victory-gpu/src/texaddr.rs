@@ -460,6 +460,11 @@ static MARKED_SET: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
 /// Marked pages: the texture.
 static OWNERS: Mutex<Option<HashMap<u64, usize>>> = Mutex::new(None);
 static PAGES: AtomicUsize = AtomicUsize::new(0);
+/// Textures marked since a pass last ran: their texels go to their pages
+/// with the next list's pass, whether a write is noted or not (rtcq1: two
+/// textures written before they were marked, or by nothing noted, held title
+/// memory's bytes at their pages all run).
+static FRESH: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 /// Whether shaders read `resource`'s memory by address.
 pub(crate) fn marked(resource: usize) -> bool {
@@ -515,6 +520,7 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64, mark: bool) -> Ve
             spans.push((at, l.size));
             diag::marked(r, at, r != resource);
             map.insert(r, Marked { start: at, format, layout: l, pages: BTreeMap::new(), built: None, elements: None });
+            FRESH.lock().unwrap_or_else(|e| e.into_inner()).push(r);
             MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(r);
             static SAID: AtomicU32 = AtomicU32::new(0);
             if SAID.fetch_add(1, Ordering::Relaxed) < 64 {
@@ -679,8 +685,16 @@ pub(crate) fn flush(list: &HostList) -> bool {
     if !armed() {
         return false;
     }
-    let textures = list.take_tile_outs();
-    if textures.is_empty() || !on() {
+    let mut textures = list.take_tile_outs();
+    if !on() {
+        return false;
+    }
+    for r in std::mem::take(&mut *FRESH.lock().unwrap_or_else(|e| e.into_inner())) {
+        if !textures.contains(&r) {
+            textures.push(r);
+        }
+    }
+    if textures.is_empty() {
         return false;
     }
     let Some(host) = crate::host::host() else { return false };
@@ -869,6 +883,13 @@ pub(crate) mod diag {
         }
     }
 
+    /// A clear of title texture `resource` as a target.
+    pub(crate) fn cleared(list: &HostList, resource: usize) {
+        if order() && window() && super::marked(resource) {
+            list.rtc_note(b'K', 0, start_of(resource));
+        }
+    }
+
     /// A copy or resolve into title texture `resource`.
     pub(crate) fn copied(list: &HostList, resource: usize) {
         if order() && window() && super::marked(resource) {
@@ -917,6 +938,7 @@ pub(crate) mod diag {
             let _ = match kind {
                 b'W' => write!(text, " W:{program:08x}>{texture:x}"),
                 b'C' => write!(text, " C>{texture:x}"),
+                b'K' => write!(text, " K>{texture:x}"),
                 b'F' => write!(text, " F:{texture:x}/{program}"),
                 b'R' => write!(text, " R:{program:08x}"),
                 b'P' => write!(text, " P>{texture:x}"),

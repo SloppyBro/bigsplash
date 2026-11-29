@@ -1418,6 +1418,9 @@ extern "system" fn clear_rtv(
         });
         const RENDER_TARGET: u32 = 0x4;
         let rtv = host.rtv(Some(texture), record.desc().as_ref());
+        // A clear writes the texture too (`crate::texaddr`: texels by address).
+        list.texture_out(record.resource as usize);
+        crate::texaddr::diag::cleared(list, record.resource as usize);
         // SAFETY: an open list, a fresh view of a live texture.
         unsafe {
             if let Some((_, before)) = list.transition(record.resource, RENDER_TARGET) {
