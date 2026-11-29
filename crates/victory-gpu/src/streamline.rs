@@ -1768,6 +1768,16 @@ const INTERFACE_COMPOSITE: [&str; 2] = ["0602c2384acbb3b2", "a78d088fa55aa495"];
 
 static HUDLESS_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether our composite draws the interface plane alone for frame
+/// generation (two planes, frame generation ready, `VICTORY_FRAMEGEN_UI` not
+/// 0). Without it the interface plane (3840x2160 on Series S) is not the swap
+/// chain's size and is not tagged: frame generation then warps the interface
+/// with the scene (it is in the presented image), which ghosts text.
+pub(crate) fn ui_plane_wanted() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    framegen() && *ON.get_or_init(|| std::env::var_os("VICTORY_FRAMEGEN_UI").is_none_or(|v| v != "0"))
+}
+
 /// Whether draws are looked at for the colour without the interface:
 /// frame generation is ready, the title presents one plane and
 /// `VICTORY_FRAMEGEN_HUDLESS` is not 0.

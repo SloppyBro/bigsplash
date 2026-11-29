@@ -9314,6 +9314,11 @@ struct Presenter {
     hwnd: HWND,
     meter: Meter,
     composer: Option<crate::compose::Composer>,
+    /// With frame generation and two planes: the interface plane drawn alone
+    /// at the swap chain's size, frame generation's interface input (the
+    /// title's plane is 3840x2160, the swap chain 1920x1080 on Series S, and
+    /// Streamline takes the interface only at the back buffer's size).
+    ui_plane: Option<ID3D12Resource>,
     /// With frame generation: the queue our swap chain presents on, apart
     /// from the work queue (`crate::streamline::present_queue`): DLSS-G
     /// blocks the presenting queue while it works, and that was our work
@@ -9738,6 +9743,7 @@ impl Host {
                     if p.format != format {
                         p.composer = None;
                     }
+                    p.ui_plane = None;
                     (p.width, p.height, p.format) = (width, height, format);
                     tracing::info!(
                         width,
@@ -9834,6 +9840,27 @@ impl Host {
                             "display output: compositing two planes (overlay active)"
                         );
                     }
+                    // Frame generation: the interface plane alone at the swap
+                    // chain's size (tagged as its interface at the present).
+                    #[cfg(feature = "nvidia")]
+                    if crate::streamline::ui_plane_wanted() {
+                        if p.ui_plane.is_none() {
+                            p.ui_plane = self.ui_plane_texture(width, height);
+                        }
+                        let drawn = match (&p.ui_plane, p.composer.as_ref()) {
+                            (Some(ui), Some(composer)) => {
+                                copy.keep(ui);
+                                list.ResourceBarrier(&[transition(ui, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                                let drawn = composer.record_ui(self, list, ui);
+                                list.ResourceBarrier(&[transition(ui, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)]);
+                                drawn
+                            }
+                            _ => false,
+                        };
+                        if !drawn {
+                            p.ui_plane = None;
+                        }
+                    }
                     let mut post = Vec::with_capacity(3);
                     if state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
                         post.push(transition(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, state));
@@ -9928,7 +9955,10 @@ impl Host {
                 list,
                 frame,
                 (texture, state_u32),
-                planes.filter(|_| composed).map(|(over, over_state, _, _)| (over, over_state.0 as u32)),
+                match &p.ui_plane {
+                    Some(ui) if composed => Some((ui, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 as u32)),
+                    _ => planes.filter(|_| composed).map(|(over, over_state, _, _)| (over, over_state.0 as u32)),
+                },
                 [width, height],
                 format.0,
                 buffer_count(),
@@ -10004,6 +10034,44 @@ impl Host {
         }
     }
 
+    /// The texture the interface plane is drawn into alone for frame
+    /// generation ([`Presenter::ui_plane`]), in the pixel-shader-resource state.
+    #[cfg(feature = "nvidia")]
+    fn ui_plane_texture(&self, width: u32, height: u32) -> Option<ID3D12Resource> {
+        let mut made: Option<ID3D12Resource> = None;
+        // SAFETY: a plain committed render target.
+        let result = unsafe {
+            self.device.CreateCommittedResource(
+                &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                D3D12_HEAP_FLAG_NONE,
+                &D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    Width: u64::from(width),
+                    Height: height,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: crate::compose::UI_FORMAT,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                    ..Default::default()
+                },
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                None,
+                &mut made,
+            )
+        };
+        match result {
+            Ok(()) => {
+                tracing::info!(width, height, "frame generation: the interface plane is drawn alone at the swap chain's size (its interface input)");
+                made
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "frame generation: no texture for the interface plane alone; the interface is not tagged");
+                None
+            }
+        }
+    }
+
     fn presenter(
         &self,
         width: u32,
@@ -10055,6 +10123,7 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
                 composer: None,
+                ui_plane: None,
                 present_queue,
                 #[cfg(feature = "diagnostics")]
                 panel: panel::Panel::new(),

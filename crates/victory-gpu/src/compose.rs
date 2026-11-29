@@ -29,11 +29,18 @@ float4 ps(V v) : SV_Target {
     float4 o = over.SampleLevel(smooth_, v.uv, 0);
     return float4(saturate(o.rgb + s.rgb * (1 - saturate(o.a))), 1);
 }
+[RootSignature(RS)]
+float4 ps_ui(V v) : SV_Target {
+    return saturate(over.SampleLevel(smooth_, v.uv, 0));
+}
 "#;
 
 pub(crate) struct Composer {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
+    /// The interface plane alone at the composite's size (premultiplied
+    /// colour and alpha, RGBA8): frame generation's interface input.
+    ui_pso: Option<ID3D12PipelineState>,
     views: Vec<ID3D12DescriptorHeap>,
     step: u32,
 }
@@ -106,9 +113,16 @@ impl Composer {
             desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
                 D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
             let pso = device.CreateGraphicsPipelineState(&desc)?;
+            // The interface alone (frame generation only; no failure if not made).
+            let ui_pso = compile(s!("ps_ui"), s!("ps_5_1")).ok().and_then(|ps_ui| {
+                desc.PS = code(&ps_ui);
+                desc.RTVFormats[0] = UI_FORMAT;
+                device.CreateGraphicsPipelineState(&desc).ok()
+            });
             Ok(Composer {
                 root,
                 pso,
+                ui_pso,
                 views: Vec::new(),
                 step: device
                     .GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
@@ -191,7 +205,27 @@ impl Composer {
         }
         Ok(())
     }
+
+    /// After [`Composer::record`] in the same `slot` and list (its views, root
+    /// and viewport stay): the interface plane alone into `ui` (render target
+    /// state, [`UI_FORMAT`], the composite's size). False if there is no
+    /// pipeline for it.
+    pub(crate) fn record_ui(&self, host: &Host, list: &ID3D12GraphicsCommandList, ui: &ID3D12Resource) -> bool {
+        let Some(pso) = &self.ui_pso else { return false };
+        // SAFETY: an open list in which `record` set the views, root signature,
+        // topology, viewport and scissor; a live render target.
+        unsafe {
+            let rtv = host.rtv(Some(ui), None);
+            list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.SetPipelineState(pso);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
+        true
+    }
 }
+
+/// The format of the interface plane drawn alone ([`Composer::record_ui`]).
+pub(crate) const UI_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 /// Select a legal float-sampled view of a display plane, preserving a typed
 /// resource's format. Typeless resources use the corresponding display type.
