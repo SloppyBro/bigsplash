@@ -225,7 +225,10 @@ unsafe impl Send for Pipes {}
 unsafe impl Sync for Pipes {}
 
 fn compile(device: &ID3D12Device, uint: bool) -> windows::core::Result<(ID3D12RootSignature, ID3D12PipelineState)> {
-    let source = format!("{}{SOURCE}", if uint { "#define UINT 1\n" } else { "" });
+    compile_source(device, &format!("{}{SOURCE}", if uint { "#define UINT 1\n" } else { "" }))
+}
+
+fn compile_source(device: &ID3D12Device, source: &str) -> windows::core::Result<(ID3D12RootSignature, ID3D12PipelineState)> {
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     // SAFETY: the source and names live through the call; out pointers ours.
@@ -495,6 +498,7 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64, mark: bool) -> Ve
                 continue;
             }
             spans.push((at, l.size));
+            diag::marked(r, at, r != resource);
             map.insert(r, Marked { start: at, format, layout: l, pages: BTreeMap::new(), built: None, elements: None });
             MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(r);
             static SAID: AtomicU32 = AtomicU32::new(0);
@@ -615,6 +619,42 @@ fn build(m: &mut Marked) -> Option<Arc<Built>> {
     Some(built)
 }
 
+/// `resource`'s host texture and its levels, made readable in `list`, if it
+/// is a plain 2D texture shaders may read (not depth, not multisampled, no
+/// array), viewed in the title's format: its own, or of its typeless family.
+fn host_texture(list: &HostList, resource: usize, m: &Marked) -> Option<(ID3D12Resource, u16)> {
+    let texture = crate::resource::host_resource(resource as crate::object::This)?;
+    // SAFETY: a live texture.
+    let desc = unsafe { texture.GetDesc() };
+    const DEPTH_STENCIL: i32 = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0;
+    const NO_READS: i32 = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0;
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || desc.DepthOrArraySize != 1
+        || desc.SampleDesc.Count != 1
+        || desc.Flags.0 & (DEPTH_STENCIL | NO_READS) != 0
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| tracing::info!(flags = desc.Flags.0, "texels by address: a host texture that is not a plain 2D shader-readable one is left out (first one)"));
+        return None;
+    }
+    if desc.Format != m.format.view && Some(desc.Format.0 as u32) != typeless(m.format.view.0 as u32) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| tracing::info!(host = desc.Format.0, title = m.format.view.0, "texels by address: a host texture in another format is left out (first one)"));
+        return None;
+    }
+    const NON_PIXEL_SHADER_RESOURCE: u32 = 0x40;
+    crate::list::ensure_state(list, resource as crate::object::This, NON_PIXEL_SHADER_RESOURCE);
+    Some((texture.clone(), desc.MipLevels))
+}
+
+/// The pass's programs, made once.
+fn pipes(device: &ID3D12Device) -> Option<&'static Pipes> {
+    static PIPES: OnceLock<Option<Pipes>> = OnceLock::new();
+    PIPES
+        .get_or_init(|| Pipes::new(device).inspect_err(|e| tracing::warn!(error = %e, "texels by address: the pass did not compile")).ok())
+        .as_ref()
+}
+
 /// Before `list`'s next program that reads by address, and when it closes:
 /// the marked textures it wrote get their texels into their pages. Whether
 /// anything was recorded (the list's view heap, compute root signature and
@@ -627,12 +667,8 @@ pub(crate) fn flush(list: &HostList) -> bool {
     if textures.is_empty() || !on() {
         return false;
     }
-    static PIPES: OnceLock<Option<Pipes>> = OnceLock::new();
     let Some(host) = crate::host::host() else { return false };
-    let Some(pipes) = PIPES
-        .get_or_init(|| Pipes::new(&host.device).inspect_err(|e| tracing::warn!(error = %e, "texels by address: the pass did not compile")).ok())
-        .as_ref()
-    else {
+    let Some(pipes) = pipes(&host.device) else {
         return false;
     };
     let mut recorded = false;
@@ -644,36 +680,14 @@ pub(crate) fn flush(list: &HostList) -> bool {
             continue;
         }
         let Some(built) = build(m) else { continue };
-        let Some(texture) = crate::resource::host_resource(resource as crate::object::This) else { continue };
-        // SAFETY: a live texture.
-        let desc = unsafe { texture.GetDesc() };
-        // A plain 2D texture shaders may read (not depth, not multisampled, no
-        // array), viewed in the title's format: its own, or of its typeless family.
-        const DEPTH_STENCIL: i32 = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0;
-        const NO_READS: i32 = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0;
-        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            || desc.DepthOrArraySize != 1
-            || desc.SampleDesc.Count != 1
-            || desc.Flags.0 & (DEPTH_STENCIL | NO_READS) != 0
-        {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::info!(flags = desc.Flags.0, "texels by address: a host texture that is not a plain 2D shader-readable one is left out (first one)"));
-            continue;
-        }
-        if desc.Format != m.format.view && Some(desc.Format.0 as u32) != typeless(m.format.view.0 as u32) {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::info!(host = desc.Format.0, title = m.format.view.0, "texels by address: a host texture in another format is left out (first one)"));
-            continue;
-        }
-        let levels = desc.MipLevels;
-        const NON_PIXEL_SHADER_RESOURCE: u32 = 0x40;
-        crate::list::ensure_state(list, resource as crate::object::This, NON_PIXEL_SHADER_RESOURCE);
+        let Some((texture, levels)) = host_texture(list, resource, m) else { continue };
         for (arena, dst, pairs, count) in &built.groups {
-            pipes.record(&host.device, &list.list, texture, levels, m.format, built.tables, *pairs, *count, *dst);
+            pipes.record(&host.device, &list.list, &texture, levels, m.format, built.tables, *pairs, *count, *dst);
             list.keep(arena);
         }
         list.keep(&built.buffer);
         recorded = true;
+        diag::flushed(list, resource, m.start, m.pages.len());
         static DONE: AtomicU32 = AtomicU32::new(0);
         let n = DONE.fetch_add(1, Ordering::Relaxed);
         if n < 8 || n.is_power_of_two() {
@@ -684,6 +698,480 @@ pub(crate) fn flush(list: &HostList) -> bool {
         list.keep(&pipes.heap);
     }
     recorded
+}
+
+/// Diagnostics of the pass (rtc lane, 11-29; off unless asked, with
+/// `VICTORY_TEX_BY_ADDRESS` set):
+///
+/// - `VICTORY_RTC_ORDER=1`: per list that did anything with marked textures
+///   or walkers, at its close, what in order (`rtc_order`): `W:<program>><texture>`
+///   a draw or dispatch wrote it, `C><texture>` a copy or resolve did,
+///   `F:<texture>/<pages>` its texels went to its pages, `R:<program>` a walker
+///   was bound, `P` the probe below; and per submission its lists' numbers
+///   (`rtc_submit`).
+/// - `VICTORY_RTC_PROBE=1`: right before the first walker of each frame, one
+///   page of the first two marked textures of a kind (`VICTORY_RTC_PROBE_KIND`,
+///   default 1280x2560x26: the irradiance cache pair), at the same place in
+///   both, is copied as the card holds it, with the pass's bytes of both
+///   textures as they are then; 8 frames later each page is classed
+///   (`rtc_probe`): `this` (its texture's texels now), `last` (its texels at
+///   the probe before), `twin` (the other texture's now), `zero`, `cpu` (what
+///   the arena's CPU side held), `other`.
+/// - `VICTORY_RTC_FRAMES=<from>-<to>`: frames logged (default all).
+pub(crate) mod diag {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    fn flag(name: &str) -> bool {
+        std::env::var(name).is_ok_and(|v| v == "1")
+    }
+
+    fn order() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| armed() && flag("VICTORY_RTC_ORDER"))
+    }
+
+    fn probing() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| armed() && flag("VICTORY_RTC_PROBE"))
+    }
+
+    fn window() -> bool {
+        static W: OnceLock<(u64, u64)> = OnceLock::new();
+        let w = *W.get_or_init(|| {
+            std::env::var("VICTORY_RTC_FRAMES")
+                .ok()
+                .and_then(|v| {
+                    let (a, b) = v.split_once('-')?;
+                    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+                })
+                .unwrap_or((0, u64::MAX))
+        });
+        let f = crate::frame::current();
+        f >= w.0 && f <= w.1
+    }
+
+    thread_local! {
+        /// The program of the draw or dispatch being bound (first 8 digits of its last shader's hash).
+        static PROGRAM: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// A draw or dispatch of host pipeline `name` is being bound.
+    pub(crate) fn program(name: &str) {
+        if order() {
+            let hash = name
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .filter(|w| w.len() == 16)
+                .last()
+                .and_then(|w| u32::from_str_radix(&w[..8], 16).ok())
+                .unwrap_or(0);
+            PROGRAM.set(hash);
+        }
+    }
+
+    /// Marked textures: where their memory starts.
+    static STARTS: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+
+    pub(super) fn marked(resource: usize, start: u64, _twin: bool) {
+        if order() || probing() {
+            STARTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(resource, start);
+        }
+    }
+
+    fn start_of(resource: usize) -> u64 {
+        STARTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.get(&resource).copied()).unwrap_or(0)
+    }
+
+    /// A draw or dispatch being prepared writes marked texture `resource`.
+    pub(crate) fn wrote(list: &HostList, resource: usize) {
+        if order() && window() {
+            list.rtc_note(b'W', PROGRAM.get(), start_of(resource));
+        }
+    }
+
+    /// A copy or resolve into title texture `resource`.
+    pub(crate) fn copied(list: &HostList, resource: usize) {
+        if order() && window() && super::marked(resource) {
+            list.rtc_note(b'C', 0, start_of(resource));
+        }
+    }
+
+    /// Per texture, its last pass: the frame and how many in that frame.
+    static FLUSHES: Mutex<Option<HashMap<usize, (u64, u32)>>> = Mutex::new(None);
+
+    pub(super) fn flushed(list: &HostList, resource: usize, start: u64, pages: usize) {
+        if order() && window() {
+            list.rtc_note(b'F', pages as u32, start);
+        }
+        if probing() {
+            let f = crate::frame::current();
+            let mut g = FLUSHES.lock().unwrap_or_else(|e| e.into_inner());
+            let e = g.get_or_insert_with(HashMap::new).entry(resource).or_insert((f, 0));
+            if e.0 != f {
+                *e = (f, 0);
+            }
+            e.1 += 1;
+        }
+    }
+
+    fn last_flush(resource: usize) -> (u64, u32) {
+        FLUSHES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|g| g.get(&resource).copied()).unwrap_or((0, 0))
+    }
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// `list` closes.
+    pub(crate) fn closed(list: &HostList) {
+        if !order() {
+            return;
+        }
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+        let events = list.rtc_close(seq);
+        if events.is_empty() {
+            list.rtc_seq();
+            return;
+        }
+        let mut text = String::new();
+        for (kind, program, texture, n) in events {
+            use std::fmt::Write;
+            let _ = match kind {
+                b'W' => write!(text, " W:{program:08x}>{texture:x}"),
+                b'C' => write!(text, " C>{texture:x}"),
+                b'F' => write!(text, " F:{texture:x}/{program}"),
+                b'R' => write!(text, " R:{program:08x}"),
+                b'P' => write!(text, " P>{texture:x}"),
+                _ => write!(text, " ?"),
+            };
+            if n > 1 {
+                let _ = write!(text, "*{n}");
+            }
+        }
+        tracing::info!("rtc_order f={} seq={} list={:#x}{}", crate::frame::current(), seq, std::ptr::from_ref(list) as usize, text);
+    }
+
+    /// `runs` are submitted, in order.
+    pub(crate) fn submitted(runs: &[&HostList], late: bool) {
+        if !order() {
+            return;
+        }
+        let seqs: Vec<String> = runs.iter().enumerate().filter_map(|(i, l)| Some((i, l.rtc_seq())).filter(|s| s.1 != 0)).map(|(i, s)| format!("{i}:{s}")).collect();
+        if seqs.is_empty() {
+            return;
+        }
+        tracing::info!("rtc_submit f={} late={} lists={} seqs={}", crate::frame::current(), late, runs.len(), seqs.join(","));
+    }
+
+    /// A walker is being bound in `list`: noted, and the probe recorded
+    /// before the frame's first. Whether the probe replaced the list's
+    /// compute bindings and view heap.
+    pub(crate) fn walker(list: &HostList) -> bool {
+        if order() && window() {
+            list.rtc_note(b'R', PROGRAM.get(), 0);
+        }
+        probing() && window() && probe(list)
+    }
+
+    const RING: usize = 16;
+    /// A probe is read so many frames after it was recorded.
+    const AGE: u64 = 8;
+    const P: usize = PAGE as usize;
+
+    const COPY: &str = r#"
+#define RS "RootConstants(num32BitConstants=4,b0), UAV(u0), UAV(u1)"
+cbuffer C : register(b0) { uint to; uint cookie; uint at; uint mode; };
+RWByteAddressBuffer src : register(u0);
+RWByteAddressBuffer dst : register(u1);
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
+    uint b = (g.x * 64 + t.x) * 4;
+    if (mode == 1) {
+        if (b == 0) { dst.Store2(at, uint2(cookie, 0xC0FFEE)); }
+        return;
+    }
+    dst.Store(to + b, src.Load(b));
+}
+"#;
+
+    struct Slot {
+        /// Pages: A as the card held it, B so, A's pass, B's pass; then the cookie.
+        buffer: ID3D12Resource,
+        data: *mut u8,
+        pairs: ID3D12Resource,
+        pairs_data: *mut u8,
+        frame: u64,
+        pending: bool,
+        k: u64,
+        starts: [u64; 2],
+        /// Whether B's page was copied, and B's pass made.
+        b_page: bool,
+        b_pass: bool,
+        cpu: [Vec<u8>; 2],
+        flushes: [(u64, u32); 2],
+    }
+
+    struct Probe {
+        slots: Vec<Slot>,
+        next: usize,
+        k: Option<u64>,
+        /// The last probe read: its frame, A's pass, B's pass.
+        prev: Option<(u64, Vec<u8>, Vec<u8>)>,
+        copy: (ID3D12RootSignature, ID3D12PipelineState),
+    }
+
+    // SAFETY: D3D12 objects are free-threaded; the mappings are ours, under the mutex.
+    unsafe impl Send for Probe {}
+
+    static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
+
+    fn kind() -> (u64, u32, u32) {
+        static K: OnceLock<(u64, u32, u32)> = OnceLock::new();
+        *K.get_or_init(|| {
+            std::env::var("VICTORY_RTC_PROBE_KIND")
+                .ok()
+                .and_then(|v| {
+                    let mut it = v.split('x').map(|p| p.trim().parse::<u64>().ok());
+                    Some((it.next()??, it.next()?? as u32, it.next()?? as u32))
+                })
+                .unwrap_or((1280, 2560, 26))
+        })
+    }
+
+    fn make(host: &crate::host::Host) -> Option<Probe> {
+        let copy = compile_source(&host.device, COPY).inspect_err(|e| tracing::warn!(error = %e, "rtc_probe: the copy did not compile")).ok()?;
+        let mut slots = Vec::new();
+        for _ in 0..RING {
+            let (buffer, data) = host.shared_buffer(4 * PAGE + 256)?;
+            let (pairs, pairs_data) = host.shared_buffer(256)?;
+            slots.push(Slot {
+                buffer,
+                data,
+                pairs,
+                pairs_data,
+                frame: 0,
+                pending: false,
+                k: 0,
+                starts: [0; 2],
+                b_page: false,
+                b_pass: false,
+                cpu: [Vec::new(), Vec::new()],
+                flushes: [(0, 0); 2],
+            });
+        }
+        Some(Probe { slots, next: 0, k: None, prev: None, copy })
+    }
+
+    fn dispatch_copy(list: &HostList, copy: &(ID3D12RootSignature, ID3D12PipelineState), src: u64, dst: u64, constants: [u32; 4], groups: u32) {
+        // SAFETY: an open list; live buffers.
+        unsafe {
+            list.list.SetComputeRootSignature(&copy.0);
+            list.list.SetPipelineState(&copy.1);
+            list.list.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+            list.list.SetComputeRootUnorderedAccessView(1, src);
+            list.list.SetComputeRootUnorderedAccessView(2, dst);
+            list.list.Dispatch(groups, 1, 1);
+            let barrier = D3D12_RESOURCE_BARRIER {
+                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                Anonymous: D3D12_RESOURCE_BARRIER_0 { UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::ManuallyDrop::new(None) }) },
+            };
+            list.list.ResourceBarrier(&[barrier]);
+        }
+    }
+
+    fn same(a: &[u8], b: &[u8]) -> u32 {
+        if a.len() != b.len() || a.is_empty() {
+            return 0;
+        }
+        let eq = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x == y).count();
+        (eq * 1000 / (a.len() / 4)) as u32
+    }
+
+    fn zeros(a: &[u8]) -> u32 {
+        let z = a.chunks_exact(4).filter(|x| *x == [0u8; 4]).count();
+        (z * 1000 / (a.len() / 4).max(1)) as u32
+    }
+
+    fn classify(page: &[u8], now: &[u8], prev: Option<&[u8]>, twin: Option<&[u8]>, cpu: &[u8]) -> String {
+        let n = same(page, now);
+        let pv = prev.map_or(0, |p| same(page, p));
+        let tw = twin.map_or(0, |t| same(page, t));
+        let z = zeros(page);
+        let c = same(page, cpu);
+        let class = if n == 1000 {
+            "this"
+        } else if pv == 1000 {
+            "last"
+        } else if tw == 1000 {
+            "twin"
+        } else if z == 1000 {
+            "zero"
+        } else if c == 1000 {
+            "cpu"
+        } else {
+            "other"
+        };
+        format!("{class}[now {n} prev {pv} twin {tw} zero {z} cpu {c}]")
+    }
+
+    /// Probes old enough are read and classed, oldest first.
+    fn harvest(p: &mut Probe, now: u64) {
+        let Probe { slots, prev, .. } = p;
+        let mut ready: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].pending && slots[i].frame + AGE <= now).collect();
+        ready.sort_by_key(|&i| slots[i].frame);
+        for i in ready {
+            let s = &mut slots[i];
+            s.pending = false;
+            // SAFETY: our mapping of 4 pages and more; the card is done with it (cookie).
+            let bytes = unsafe { std::slice::from_raw_parts(s.data.cast_const(), 4 * P + 16) };
+            let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or([0; 4]));
+            if word(4 * P) != s.frame as u32 || word(4 * P + 4) != 0xC0FFEE {
+                tracing::info!("rtc_probe f={} notdone", s.frame);
+                continue;
+            }
+            let (pa, pb, an, bn) = (&bytes[..P], &bytes[P..2 * P], &bytes[2 * P..3 * P], &bytes[3 * P..4 * P]);
+            let before = prev.as_ref();
+            let a = classify(pa, an, before.map(|b| &b.1[..]), s.b_pass.then_some(bn), &s.cpu[0]);
+            let b = if s.b_page && s.b_pass {
+                classify(pb, bn, before.map(|b| &b.2[..]), Some(an), &s.cpu[1])
+            } else {
+                format!("none(page {} pass {})", s.b_page, s.b_pass)
+            };
+            let moved = |now: &[u8], was: Option<&Vec<u8>>| was.map_or(-1, |w| 1000 - same(now, w) as i64);
+            tracing::info!(
+                "rtc_probe f={} k={} A={:#x} B={:#x} a={} b={} a_moved={} b_moved={} prev_f={} flushA={}/{} flushB={}/{}",
+                s.frame,
+                s.k,
+                s.starts[0],
+                s.starts[1],
+                a,
+                b,
+                moved(an, before.map(|b| &b.1)),
+                moved(bn, before.map(|b| &b.2)),
+                before.map_or(0, |b| b.0),
+                s.flushes[0].0,
+                s.flushes[0].1,
+                s.flushes[1].0,
+                s.flushes[1].1
+            );
+            *prev = Some((s.frame, an.to_vec(), bn.to_vec()));
+        }
+    }
+
+    fn probe(list: &HostList) -> bool {
+        let frame = crate::frame::current();
+        if LAST.swap(frame, Ordering::Relaxed) == frame || FAILED.load(Ordering::Relaxed) {
+            return false;
+        }
+        let Some(host) = crate::host::host() else { return false };
+        let Some(pipes) = pipes(&host.device) else { return false };
+        let mut g = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+        if g.is_none() {
+            match make(host) {
+                Some(p) => *g = Some(p),
+                None => {
+                    FAILED.store(true, Ordering::Relaxed);
+                    tracing::warn!("rtc_probe: no buffers");
+                    return false;
+                }
+            }
+        }
+        let Some(p) = g.as_mut() else { return false };
+        harvest(p, frame);
+        let at = p.next % RING;
+        if p.slots[at].pending {
+            return false;
+        }
+        let kind = kind();
+        let mut mg = MARKED.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(map) = mg.as_mut() else { return false };
+        let mut pair: Vec<(u64, usize)> = map
+            .iter()
+            .filter(|(r, m)| !m.pages.is_empty() && crate::resource::texture_kind(**r as crate::object::This) == Some(kind))
+            .map(|(r, m)| (m.start, *r))
+            .collect();
+        pair.sort_unstable();
+        let Some(&(a_start, ra)) = pair.first() else { return false };
+        let b = pair.get(1).copied();
+        let first = |start: u64| start / PAGE;
+        let holds = |m: &Marked, k: u64| m.pages.contains_key(&(first(m.start) + k));
+        let k = {
+            let ma = &map[&ra];
+            match p.k {
+                Some(k) if holds(ma, k) => k,
+                _ => {
+                    let common = ma.pages.keys().map(|pg| pg - first(a_start)).find(|&k| b.is_some_and(|(_, rb)| holds(&map[&rb], k)));
+                    let Some(k) = common.or_else(|| ma.pages.keys().next().map(|pg| pg - first(a_start))) else { return false };
+                    tracing::info!(k, a = format_args!("{a_start:#x}"), b = ?b.map(|b| format!("{:#x}", b.0)), common = common.is_some(), "rtc_probe: the page probed");
+                    p.k = Some(k);
+                    k
+                }
+            }
+        };
+        let pa = first(a_start) + k;
+        let Some(built) = map.get_mut(&ra).and_then(build) else { return false };
+        let ma = &map[&ra];
+        let Some(i) = ma.pages.keys().position(|&pg| pg == pa) else { return false };
+        let entries = PAGE / u64::from(ma.format.bytes);
+        let table = built.tables + i as u64 * entries * 4;
+        let (a_copy, a_off) = ma.pages[&pa].clone();
+        let alike = |mb: &Marked| mb.start % PAGE == ma.start % PAGE && mb.layout.size == ma.layout.size && mb.format == ma.format;
+        let b_side = b.filter(|(_, rb)| alike(&map[rb])).map(|(bs, rb)| (rb, bs, map[&rb].pages.get(&(first(bs) + k)).cloned()));
+        let Some((tex_a, levels_a)) = host_texture(list, ra, ma) else { return false };
+        let tex_b = b_side.as_ref().and_then(|(rb, ..)| host_texture(list, *rb, &map[rb]));
+        let format = ma.format;
+        drop(mg);
+        let s = &mut p.slots[at];
+        let cpu_of = |copy: &Arc<Shadow>, off: u64| -> Vec<u8> {
+            // SAFETY: a page of an arena of ours (its title side is memory of ours).
+            unsafe { std::slice::from_raw_parts((copy.span().0 + off) as *const u8, P).to_vec() }
+        };
+        s.cpu[0] = cpu_of(&a_copy, a_off);
+        let b_page = b_side.as_ref().and_then(|b| b.2.clone());
+        s.cpu[1] = b_page.as_ref().map_or_else(Vec::new, |(c, o)| cpu_of(c, *o));
+        // SAFETY: our mappings; the card is done with this slot (read back already).
+        unsafe {
+            let w = s.pairs_data.cast::<u32>();
+            for (j, v) in [0u32, 2 * PAGE as u32, 0, 3 * PAGE as u32].into_iter().enumerate() {
+                w.add(j).write(v);
+            }
+            std::ptr::write_bytes(s.data.add(4 * P), 0, 16);
+        }
+        // SAFETY: live buffers.
+        let (dst, pairs) = unsafe { (s.buffer.GetGPUVirtualAddress(), s.pairs.GetGPUVirtualAddress()) };
+        dispatch_copy(list, &p.copy, a_copy.gpu(a_copy.span().0) + a_off, dst, [0, 0, 0, 0], (PAGE / 4 / 64) as u32);
+        list.keep(&a_copy.buffer);
+        if let Some((c, o)) = &b_page {
+            dispatch_copy(list, &p.copy, c.gpu(c.span().0) + o, dst, [PAGE as u32, 0, 0, 0], (PAGE / 4 / 64) as u32);
+            list.keep(&c.buffer);
+        }
+        pipes.record(&host.device, &list.list, &tex_a, levels_a, format, table, pairs, 1, dst);
+        if let Some((tb, lb)) = &tex_b {
+            pipes.record(&host.device, &list.list, tb, *lb, format, table, pairs + 8, 1, dst);
+        }
+        dispatch_copy(list, &p.copy, dst, dst, [0, frame as u32, 4 * PAGE as u32, 1], 1);
+        list.keep(&s.buffer);
+        list.keep(&s.pairs);
+        list.keep(&pipes.heap);
+        list.keep(&built.buffer);
+        list.keep(&p.copy.0);
+        list.keep(&p.copy.1);
+        s.frame = frame;
+        s.pending = true;
+        s.k = k;
+        s.starts = [a_start, b_side.as_ref().map_or(0, |b| b.1)];
+        s.b_page = b_page.is_some();
+        s.b_pass = tex_b.is_some();
+        s.flushes = [last_flush(ra), b_side.as_ref().map_or((0, 0), |b| last_flush(b.0))];
+        p.next += 1;
+        if order() {
+            list.rtc_note(b'P', 0, a_start);
+        }
+        true
+    }
 }
 
 #[cfg(test)]

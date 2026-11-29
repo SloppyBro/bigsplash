@@ -1571,8 +1571,18 @@ impl State {
         // that reads title memory by address go there first; their pass
         // replaces the list's compute bindings and view heap.
         if crate::texaddr::armed() {
-            if p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY))
-                && crate::texaddr::flush(list)
+            crate::texaddr::diag::program(&p.name);
+            let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
+            if by_address && crate::texaddr::flush(list) {
+                self.host_pipeline = 0;
+                self.host_roots = [0; 2];
+                self.host_heaps_set = false;
+            }
+            // (Diagnostics: a walker, not the builder.)
+            if by_address
+                && !crate::pipeline::is_builder(self.pipeline as This)
+                && !p.stages.iter().any(|s| s.translated().stores_by_address)
+                && crate::texaddr::diag::walker(list)
             {
                 self.host_pipeline = 0;
                 self.host_roots = [0; 2];
