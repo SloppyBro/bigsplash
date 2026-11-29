@@ -1064,6 +1064,9 @@ fn root_signature(
         let blob = blob.ok_or_else(windows::core::Error::empty)?;
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+        // Its static samplers have their places in the driver's table in the
+        // kept order (`super::samplers`): the same in every run.
+        super::samplers::before(device, samplers);
         Ok((device.CreateRootSignature(0, bytes)?, bytes.to_vec()))
     }
 }
