@@ -1630,7 +1630,18 @@ static FG_EVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// budget until there is one (trustno1's play.rs holds back a fifth). Once it
 /// has run, its memory is in the use the system reports: nothing more.
 pub(crate) fn vram_reserve(budget: u64) -> u64 {
-    if !framegen() || FG_EVER_ON.load(Ordering::Relaxed) {
+    // `VICTORY_FG_VRAM_RESERVE=0` (a test): nothing held back. With frame
+    // generation, runs had ~1 GB less of our memory on the card and ~210 MB
+    // a frame of shader-written memory compared back (0 without it).
+    static OFF: OnceLock<bool> = OnceLock::new();
+    let off = *OFF.get_or_init(|| {
+        let off = std::env::var_os("VICTORY_FG_VRAM_RESERVE").is_some_and(|v| v == "0");
+        if off {
+            tracing::info!("frame generation: no video memory held back for it (VICTORY_FG_VRAM_RESERVE=0)");
+        }
+        off
+    });
+    if off || !framegen() || FG_EVER_ON.load(Ordering::Relaxed) {
         return 0;
     }
     reserve_for(budget, ESTIMATE.load(Ordering::Relaxed))
