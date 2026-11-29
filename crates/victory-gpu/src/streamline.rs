@@ -918,8 +918,14 @@ pub fn framegen() -> bool {
 }
 
 /// Swap chain buffers wanted: 3 with frame generation.
+/// `VICTORY_FG_BUFFERS=<n>` (a test, 2..8): that many instead.
 pub(crate) fn buffers(ours: u32) -> u32 {
-    if framegen() { ours.max(3) } else { ours }
+    if !framegen() {
+        return ours;
+    }
+    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| std::env::var("VICTORY_FG_BUFFERS").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (2..=8).contains(n)));
+    asked.unwrap_or(ours.max(3))
 }
 
 fn token(sl: &Sl, frame: u64) -> Option<Token> {
