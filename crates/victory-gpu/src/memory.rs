@@ -511,6 +511,10 @@ impl Memory {
             let Some(held) = self.pages.get_mut(&page) else { continue };
             held.owners = held.owners.saturating_sub(1);
             if held.owners == 0 && held.theirs {
+                // (Its place goes to other pages: no texture's texels go there.)
+                if crate::texaddr::armed() {
+                    crate::texaddr::unmark(page, page + 1);
+                }
                 self.free.push((held.copy, held.at));
                 self.pages.remove(&page);
                 // SAFETY: an entry of the directory, under the mutex.
@@ -812,10 +816,21 @@ impl Memory {
                 {
                     let shadow = &self.copies[held.copy];
                     let spans = crate::texaddr::held(page, shadow, held.at as u64 - shadow.span().0, true);
-                    // The pages of the textures marked now that are held already.
+                    // The pages of the textures marked now that are held already,
+                    // but not those a packed structure of the builder's holds: the
+                    // pass would write texels over it, and it is not taken again
+                    // while it stays the same (`land`).
                     for (start, len) in spans {
                         for p in start / PAGE..(start + len).div_ceil(PAGE) {
                             if let Some(h) = self.pages.get(&p) {
+                                if h.owners > 0 {
+                                    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                                    let n = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                                    if n <= 8 || n.is_power_of_two() {
+                                        tracing::info!(n, page = format_args!("{:#x}", p * PAGE), frame = self.frame, "texels by address: a page of a texture marked now holds a structure of the builder's; left out");
+                                    }
+                                    continue;
+                                }
                                 let shadow = &self.copies[h.copy];
                                 crate::texaddr::held(p, shadow, h.at as u64 - shadow.span().0, false);
                             }
