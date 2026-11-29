@@ -200,8 +200,12 @@ fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
 /// constants lies in the heap the skinning passes declare written whole:
 /// 0.78 waits and 7.5 ms a frame with ray tracing), and card steps refuse it
 /// (`BEHIND_PLACED`: the copy and its reader are in one list, so no cut
-/// separates them).
+/// separates them). Changes while the title runs with `VICTORY_LIVE_AT` /
+/// `VICTORY_LIVE_FILE` (`crate::live`).
 pub(crate) fn placed_fills() -> bool {
+    if let Some(on) = crate::live::on(crate::live::Live::PlacedFills) {
+        return on;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_FILLS").is_some_and(|v| v == "1"))
 }

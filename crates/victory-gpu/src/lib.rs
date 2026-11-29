@@ -100,6 +100,7 @@ mod shadow;
 mod tiles;
 pub mod signature;
 mod switch;
+mod live;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod ab;
 #[cfg(windows)]

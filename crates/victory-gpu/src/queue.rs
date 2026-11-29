@@ -934,6 +934,7 @@ extern "system" fn present(
         release_held(forces());
     }
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    crate::live::presented(frame);
     #[cfg(all(windows, feature = "nvidia"))]
     crate::streamline::title_present_begins(frame);
     if frame.is_power_of_two() {
