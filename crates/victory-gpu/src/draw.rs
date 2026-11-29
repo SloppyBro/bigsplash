@@ -4073,6 +4073,14 @@ impl State {
                 let used = group.entry(k);
                 match crate::descriptor::view(table + u64::from(k) * 32) {
                     Some(View::Constant(address, size)) => {
+                        // Bytes a copy at its place earlier in this list wrote:
+                        // copied on the card here (`host/place.rs`, VICTORY_PLACED_FILLS).
+                        if let Some(buffer) = list.constants_placed(address as usize, size as usize) {
+                            // SAFETY: a live buffer.
+                            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+                            host.constant_at(index, &buffer, gpu, size);
+                            continue;
+                        }
                         let Some((buffer, gpu, to)) = list.scratch_held(u64::from(size)) else {
                             host.make_null(index);
                             continue;

@@ -192,6 +192,24 @@ fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
     crate::shadow::peek(src as u64, len as u64).filter(|s| s.written() && !s.in_place())
 }
 
+/// `VICTORY_PLACED_FILLS=1` (rtperf; off by default): constants a list reads
+/// out of bytes that a copy at its place earlier in the same list wrote are
+/// copied on the card at their place ([`HostList::constants_placed`]) instead
+/// of being filled from title memory at submission. That CPU fill had to wait
+/// for every flight declaring writes over the source (the title's ring of
+/// constants lies in the heap the skinning passes declare written whole:
+/// 0.78 waits and 7.5 ms a frame with ray tracing), and card steps refuse it
+/// (`BEHIND_PLACED`: the copy and its reader are in one list, so no cut
+/// separates them).
+pub(crate) fn placed_fills() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_FILLS").is_some_and(|v| v == "1"))
+}
+
+/// Since the last frame-rate line: constants copied on the card behind a copy
+/// at its place ([`HostList::constants_placed`]), and their bytes.
+pub(crate) static PLACED_FILLS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
 impl HostList {
     /// Copies `len` bytes of title memory at `src` to `dst`, at this place of
     /// the list (see the file). `false` if it is to be done at submission.
@@ -280,6 +298,50 @@ impl HostList {
             self.list.ResourceBarrier(&[transition(&between, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
             wait_for_all(host, &self.list);
         }
+        Some(between)
+    }
+
+    /// For constants at `[src, src + len)` when a copy at its place earlier in
+    /// this list wrote some of those bytes ([`placed_fills`]): a buffer on the
+    /// card holding them as the list has them at this place (the bytes' host
+    /// copy, which the copy wrote and the submission's refreshes brought the
+    /// title CPU's bytes into before the list runs), readable as constants.
+    /// `None` otherwise: the constants are filled at submission, as before.
+    /// Every flight that writes the host copy runs ahead of this list on the
+    /// queue, so the bytes are those the CPU fill would have read after
+    /// waiting for them.
+    pub(crate) fn constants_placed(&self, src: usize, len: usize) -> Option<ID3D12Resource> {
+        if !on() || !placed_fills() || len == 0 {
+            return None;
+        }
+        let behind = self
+            .deferred()
+            .copies
+            .iter()
+            .any(|s| matches!(s, Step::Placed(p) if p.dst < src + len && src < p.dst + p.len));
+        if !behind {
+            return None;
+        }
+        let host = host()?;
+        let from = crate::shadow::peek(src as u64, len as u64).filter(|s| !s.in_place())?;
+        let between = self.between(host, len as u64)?;
+        from.refresh(self, src as u64, len as u64);
+        // SAFETY: an open list; live buffers (the list holds both), ranges
+        // inside them.
+        unsafe {
+            wait_for_all(host, &self.list);
+            self.list.CopyBufferRegion(&between, 0, &from.buffer, from.offset(src as u64), len as u64);
+            self.list.ResourceBarrier(&[transition(
+                &between,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+            )]);
+        }
+        let n = PLACED_FILLS[0].fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_power_of_two() && n >= 1 << 6 || n == 1 {
+            tracing::info!(n, bytes = len, "constants behind a copy at its place, copied on the card at theirs (VICTORY_PLACED_FILLS)");
+        }
+        PLACED_FILLS[1].fetch_add(len as u64, Ordering::Relaxed);
         Some(between)
     }
 
