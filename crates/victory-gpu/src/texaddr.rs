@@ -1217,10 +1217,51 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         }
     }
 
+    /// `VICTORY_RTC_PROBE_PARTS`: which part of the probe runs (rtc lane bisect, 11-29:
+    /// rainbow face in 0 of 7 user-save runs with the probe, 4 of 7 without):
+    /// `all` (default), `reset` (only the list's bindings set again after the first
+    /// walker's bind, nothing recorded), `states` (only every marked texture made a
+    /// shader resource in that list, nothing else), `nocheck` (the probed pair's copies,
+    /// passes and read-back, without the check of every marked texture).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Parts {
+        All,
+        Reset,
+        States,
+        NoCheck,
+    }
+
+    fn parts() -> Parts {
+        static P: OnceLock<Parts> = OnceLock::new();
+        *P.get_or_init(|| {
+            let p = match std::env::var("VICTORY_RTC_PROBE_PARTS").as_deref() {
+                Ok("reset") => Parts::Reset,
+                Ok("states") => Parts::States,
+                Ok("nocheck") => Parts::NoCheck,
+                _ => Parts::All,
+            };
+            tracing::info!(parts = ?p, "rtc_probe: parts (VICTORY_RTC_PROBE_PARTS)");
+            p
+        })
+    }
+
     fn probe(list: &HostList) -> bool {
         let frame = crate::frame::current();
         if LAST.swap(frame, Ordering::Relaxed) == frame || FAILED.load(Ordering::Relaxed) {
             return false;
+        }
+        match parts() {
+            Parts::Reset => return true,
+            Parts::States => {
+                let mg = MARKED.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(map) = mg.as_ref() {
+                    for (r, m) in map.iter().filter(|(_, m)| !m.pages.is_empty()) {
+                        let _ = host_texture(list, *r, m);
+                    }
+                }
+                return false;
+            }
+            Parts::All | Parts::NoCheck => {}
         }
         let Some(host) = crate::host::host() else { return false };
         let Some(pipes) = pipes(&host.device) else { return false };
@@ -1316,7 +1357,7 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         let mut idx = 0u64;
         {
             let mut mg = MARKED.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(map) = mg.as_mut() {
+            if let Some(map) = mg.as_mut().filter(|_| parts() == Parts::All) {
                 let mut all: Vec<usize> = map.iter().filter(|(_, m)| !m.pages.is_empty()).map(|(r, _)| *r).collect();
                 all.sort_by_key(|r| map[r].start);
                 for r in all {
