@@ -932,12 +932,47 @@ fn marker(frame: u64, which: u32) {
 // The title's frame: latency markers and Reflex's sleep. Frame N is the
 // title's Nth present.
 
+/// Where the frame's latency markers are set and whether Reflex sleeps
+/// (`VICTORY_FG_PACE`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pace {
+    /// `title` (the default): simulation and render-submit markers on the
+    /// title's thread, Reflex's sleep when the title's present returns, the
+    /// present markers at our present (1-2 frames later, on the line thread).
+    Title,
+    /// `present`: every marker of a frame at our present, on the presenting
+    /// thread (simulation start at the previous present's end, simulation end,
+    /// render submit start and end, present start, present end), and no Reflex
+    /// sleep, as trustno1-coder/VIctory-NVIDIA 829188e9 and ICONIC-GDK-NVIDIA do.
+    /// Our submissions reach the card from the line thread after the title's
+    /// present, so a sleep of the title's thread drained no queue: it put the
+    /// title behind the card (prt41: 76 ms/f with frame generation, 50 without).
+    Present,
+}
+
+fn parse_pace(value: Option<&str>) -> Pace {
+    match value.map(str::trim) {
+        Some("present") => Pace::Present,
+        _ => Pace::Title,
+    }
+}
+
+fn pace() -> Pace {
+    static PACE: OnceLock<Pace> = OnceLock::new();
+    *PACE.get_or_init(|| {
+        let raw = std::env::var("VICTORY_FG_PACE").ok();
+        let pace = parse_pace(raw.as_deref());
+        tracing::info!(?pace, asked = raw.as_deref().unwrap_or(""), "Streamline: where latency markers are set (VICTORY_FG_PACE=title|present)");
+        pace
+    })
+}
+
 /// The last frame whose submissions began.
 static SUBMITTING: AtomicU64 = AtomicU64::new(0);
 
 /// The title submits work of `frame` (the frame it will present next).
 pub(crate) fn title_submits(frame: u64) {
-    if !active() {
+    if !active() || pace() == Pace::Present {
         return;
     }
     if SUBMITTING.swap(frame, Ordering::Relaxed) != frame {
@@ -948,7 +983,11 @@ pub(crate) fn title_submits(frame: u64) {
 
 /// The title presents `frame`.
 pub(crate) fn title_present_begins(frame: u64) {
-    if active() {
+    if !active() {
+        return;
+    }
+    pacing::title_presents(frame);
+    if pace() == Pace::Title {
         marker(frame, RENDER_SUBMIT_END);
     }
 }
@@ -956,7 +995,7 @@ pub(crate) fn title_present_begins(frame: u64) {
 /// The title's present of `frame` returns: the next frame begins. With
 /// Reflex on, the title's thread sleeps here as long as Reflex says.
 pub(crate) fn title_present_ends(frame: u64) {
-    if !active() {
+    if !active() || pace() == Pace::Present {
         return;
     }
     let next = frame + 1;
@@ -972,10 +1011,132 @@ pub(crate) fn title_present_ends(frame: u64) {
             let began = std::time::Instant::now();
             // SAFETY: a token of the next frame (its index is read at the call).
             unsafe { sleep(token) };
-            SLEPT_US.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+            let slept = began.elapsed().as_micros() as u64;
+            SLEPT_US.fetch_add(slept, Ordering::Relaxed);
+            pacing::slept(slept);
         }
     }
     marker(next, SIMULATION_START);
+}
+
+/// Frame pacing as frame generation sees it, per window of the frames-shown
+/// line: the title's present interval, our present interval (and how many
+/// were over Streamline's 100 ms "reseting frame timer"), how late our
+/// present of a frame comes after the title's, frames between them, and
+/// Reflex's sleep. `VICTORY_FG_TRACE=1`: one line per present while frame
+/// generation is on.
+mod pacing {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    const SLOTS: usize = 16;
+    static TITLE_AT: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+    static TITLE_FRAME: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+    static TITLE_LAST: AtomicU64 = AtomicU64::new(0);
+    static TITLE_LAST_AT: AtomicU64 = AtomicU64::new(0);
+    static HOST_LAST_AT: AtomicU64 = AtomicU64::new(0);
+
+    // Window sums and maxima (microseconds), reset by `line`.
+    static TITLE_GAP: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3]; // sum, max, count
+    static HOST_GAP: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4]; // sum, max, count, over 100 ms
+    static LAG: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3]; // sum, max, count
+    static AHEAD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2]; // sum, max (frames)
+    static SLEEP_MAX: AtomicU64 = AtomicU64::new(0);
+
+    fn now_us() -> u64 {
+        static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+        EPOCH.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64 + 1
+    }
+
+    fn add(v: &[AtomicU64], x: u64) {
+        v[0].fetch_add(x, Relaxed);
+        v[1].fetch_max(x, Relaxed);
+        if let Some(n) = v.get(2) {
+            n.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn trace() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VICTORY_FG_TRACE").is_some_and(|v| v == "1"))
+    }
+
+    /// The title's present of `frame` begins.
+    pub(super) fn title_presents(frame: u64) {
+        let now = now_us();
+        let slot = frame as usize % SLOTS;
+        TITLE_AT[slot].store(now, Relaxed);
+        TITLE_FRAME[slot].store(frame, Relaxed);
+        TITLE_LAST.store(frame, Relaxed);
+        let last = TITLE_LAST_AT.swap(now, Relaxed);
+        if last != 0 {
+            add(&TITLE_GAP, now - last);
+        }
+    }
+
+    /// Reflex slept `us` on the title's thread.
+    pub(super) fn slept(us: u64) {
+        SLEEP_MAX.fetch_max(us, Relaxed);
+    }
+
+    /// Our present of `frame` begins (its copy list is being closed).
+    pub(super) fn host_presents(frame: u64) {
+        let now = now_us();
+        let last = HOST_LAST_AT.swap(now, Relaxed);
+        let gap = if last != 0 { now - last } else { 0 };
+        if last != 0 {
+            add(&HOST_GAP, gap);
+            if gap > 100_000 {
+                HOST_GAP[3].fetch_add(1, Relaxed);
+            }
+        }
+        let slot = frame as usize % SLOTS;
+        let lag = if TITLE_FRAME[slot].load(Relaxed) == frame {
+            let lag = now.saturating_sub(TITLE_AT[slot].load(Relaxed));
+            add(&LAG, lag);
+            lag
+        } else {
+            0
+        };
+        let ahead = TITLE_LAST.load(Relaxed).saturating_sub(frame);
+        AHEAD[0].fetch_add(ahead, Relaxed);
+        AHEAD[1].fetch_max(ahead, Relaxed);
+        if trace() && super::FG_TOLD.load(Relaxed) != 0 {
+            tracing::info!(
+                frame,
+                gap_ms = format_args!("{:.1}", gap as f64 / 1000.0),
+                lag_ms = format_args!("{:.1}", lag as f64 / 1000.0),
+                ahead,
+                "fg trace: our present"
+            );
+        }
+    }
+
+    /// The window's line (after the frames-shown line), then a new window.
+    pub(super) fn line(frame: u64) {
+        let take = |a: &AtomicU64| a.swap(0, Relaxed);
+        let mean = |sum: u64, n: u64| if n == 0 { 0.0 } else { sum as f64 / n as f64 / 1000.0 };
+        let ms = |us: u64| us as f64 / 1000.0;
+        let (tg_sum, tg_max, tg_n) = (take(&TITLE_GAP[0]), take(&TITLE_GAP[1]), take(&TITLE_GAP[2]));
+        let (hg_sum, hg_max, hg_n, hg_over) = (take(&HOST_GAP[0]), take(&HOST_GAP[1]), take(&HOST_GAP[2]), take(&HOST_GAP[3]));
+        let (lag_sum, lag_max, lag_n) = (take(&LAG[0]), take(&LAG[1]), take(&LAG[2]));
+        let (ahead_sum, ahead_max) = (take(&AHEAD[0]), take(&AHEAD[1]));
+        tracing::info!(
+            frame,
+            pace = ?super::pace(),
+            title_gap_ms = format_args!("{:.1}", mean(tg_sum, tg_n)),
+            title_gap_max_ms = format_args!("{:.1}", ms(tg_max)),
+            present_gap_ms = format_args!("{:.1}", mean(hg_sum, hg_n)),
+            present_gap_max_ms = format_args!("{:.1}", ms(hg_max)),
+            gaps_over_100ms = hg_over,
+            lag_ms = format_args!("{:.1}", mean(lag_sum, lag_n)),
+            lag_max_ms = format_args!("{:.1}", ms(lag_max)),
+            ahead = format_args!("{:.2}", if hg_n == 0 { 0.0 } else { ahead_sum as f64 / hg_n as f64 }),
+            ahead_max,
+            sleep_max_ms = format_args!("{:.1}", ms(take(&SLEEP_MAX))),
+            "frame generation pacing (title and our presents; lag = our present after the title's, ahead = title frames past ours)"
+        );
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -1742,6 +1903,17 @@ pub(crate) fn before_present(
     if !active() {
         return;
     }
+    pacing::host_presents(frame);
+    if pace() == Pace::Present {
+        // The frame's markers in order, on this thread (simulation start was
+        // set at the previous present's end, unless frames were skipped).
+        if SIMULATING.swap(0, Ordering::Relaxed) != frame {
+            marker(frame, SIMULATION_START);
+        }
+        marker(frame, SIMULATION_END);
+        marker(frame, RENDER_SUBMIT_START);
+        marker(frame, RENDER_SUBMIT_END);
+    }
     if framegen()
         && let (Some(sl), Some(features)) = (sl(), FEATURES.get())
         && let Some(set) = features.dlssg_options
@@ -1931,6 +2103,10 @@ pub(crate) fn after_present(frame: u64) {
         return;
     }
     marker(frame, PRESENT_END);
+    if pace() == Pace::Present {
+        marker(frame + 1, SIMULATION_START);
+        SIMULATING.store(frame + 1, Ordering::Relaxed);
+    }
     if framegen() && FG_TOLD.load(Ordering::Relaxed) != 0 {
         count_shown(frame);
     }
@@ -1938,6 +2114,10 @@ pub(crate) fn after_present(frame: u64) {
         state_line(frame);
     }
 }
+
+/// With `VICTORY_FG_PACE=present`: the frame whose simulation-start marker
+/// was set at the previous present's end (0: none).
+static SIMULATING: AtomicU64 = AtomicU64::new(0);
 
 /// Microseconds the title's thread slept in Reflex and our line thread spent
 /// in the swap chain's Present, since the last line about frames shown.
@@ -1992,6 +2172,7 @@ fn count_shown(frame: u64) {
             present_ms = format_args!("{:.1}", per_frame(&PRESENT_US)),
             "frame generation: frames shown per rendered frame (2.00 = every generated frame reached the screen)"
         );
+        pacing::line(frame);
     }
 }
 
@@ -2254,6 +2435,10 @@ mod tests {
         assert!(matches!(Mode::parse("fast"), Some(Err(_))));
         assert_eq!(parse_jitter("flipy"), [1.0, -1.0]);
         assert_eq!(parse_jitter(""), [1.0, 1.0]);
+        assert_eq!(parse_pace(None), Pace::Title);
+        assert_eq!(parse_pace(Some("title")), Pace::Title);
+        assert_eq!(parse_pace(Some(" present ")), Pace::Present);
+        assert_eq!(parse_pace(Some("other")), Pace::Title);
     }
 
     /// A 1280x720 input to 1920x1080 fits quality; performance asked for
