@@ -104,8 +104,16 @@ const BACK: u64 = 256 << 10;
 /// Pages taken from the faults, of one frame and in all, at most: a ray in a
 /// structure that is not right goes anywhere, and 2,048 a frame took all the
 /// pages there are in the first seconds (run light-4).
+/// `VICTORY_FAULTS_ALL=<pages>` sets the second (default 2,048): with the
+/// title's own structure builder on (RT), the 2,048 are used up while the
+/// world loads, and every title page a walker finds empty after that reads
+/// zeros for the rest of the run (rtperf 11-29: rtpt51/52 "faults in all
+/// 2048" by frame ~1100, then 55-2,574 pages a frame without a copy).
 const FAULTS: usize = 128;
-const FAULTS_ALL: usize = 2048;
+fn faults_all() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("VICTORY_FAULTS_ALL").ok().and_then(|v| v.parse().ok()).unwrap_or(2048))
+}
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
 
@@ -731,7 +739,7 @@ impl Memory {
         pages.sort_unstable();
         let mut made = 0;
         for &page in &pages {
-            if made < FAULTS && self.faulted < FAULTS_ALL && self.copy_of(page).is_none() && self.map(page) {
+            if made < FAULTS && self.faulted < faults_all() && self.copy_of(page).is_none() && self.map(page) {
                 made += 1;
                 self.faulted += 1;
                 self.bring(page, page + 1);
