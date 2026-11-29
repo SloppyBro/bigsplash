@@ -131,7 +131,11 @@ fn typeless(format: u32) -> Option<u32> {
 /// The shader: one thread per dword of a page; `pairs` names, per page of
 /// the dispatch (y), its table and its byte offset in the arena.
 const SOURCE: &str = r#"
+#ifdef CHECK
+#define RS "RootConstants(num32BitConstants=4,b0), DescriptorTable(SRV(t0)), SRV(t1), SRV(t2), UAV(u0), UAV(u1)"
+#else
 #define RS "RootConstants(num32BitConstants=4,b0), DescriptorTable(SRV(t0)), SRV(t1), SRV(t2), UAV(u0)"
+#endif
 cbuffer C : register(b0) { uint entries; uint bpp; uint kind; uint unused; };
 #ifdef UINT
 Texture2D<uint4> tex : register(t0);
@@ -141,6 +145,9 @@ Texture2D<float4> tex : register(t0);
 ByteAddressBuffer tables : register(t1);
 ByteAddressBuffer pairs : register(t2);
 RWByteAddressBuffer dst : register(u0);
+#ifdef CHECK
+RWByteAddressBuffer counts : register(u1);
+#endif
 
 uint h(float v) { return f32tof16(v) & 0xFFFF; }
 uint un(float v, float most) { return (uint)(saturate(v) * most + 0.5); }
@@ -186,7 +193,11 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
     if (bpp >= 4) {
         uint e = tables.Load(table + (b / bpp) * 4);
         if (e == 0xFFFFFFFF) return;
+#ifdef CHECK
+        if (dst.Load(pr.y + b) != pack(e, (b % bpp) / 4)) counts.InterlockedAdd(g.y * 4, 1);
+#else
         dst.Store(pr.y + b, pack(e, (b % bpp) / 4));
+#endif
         return;
     }
     uint mask = bpp == 1 ? 0xFF : 0xFFFF;
@@ -203,8 +214,12 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         }
     }
     if (!any) return;
+#ifdef CHECK
+    if ((dst.Load(pr.y + b) & ~keep) != value) counts.InterlockedAdd(g.y * 4, 1);
+#else
     if (keep != 0) value |= dst.Load(pr.y + b) & keep;
     dst.Store(pr.y + b, value);
+#endif
 }
 "#;
 
@@ -788,6 +803,69 @@ pub(crate) mod diag {
         if order() && window() {
             list.rtc_note(b'W', PROGRAM.get(), start_of(resource));
         }
+        if probing() {
+            WRITES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(resource, crate::frame::current());
+        }
+    }
+
+    static WRITES: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+
+    fn last_write(resource: usize) -> u64 {
+        WRITES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|g| g.get(&resource).copied()).unwrap_or(0)
+    }
+
+    /// The pass's CHECK variant of `texture` against the pages `pairs` names:
+    /// per page, the dwords that differ are counted at `counts` on.
+    #[allow(clippy::too_many_arguments)]
+    fn record_check(
+        device: &ID3D12Device,
+        list: &HostList,
+        pipes: &Pipes,
+        check: &(ID3D12RootSignature, ID3D12PipelineState, ID3D12PipelineState),
+        texture: &ID3D12Resource,
+        levels: u16,
+        f: Format,
+        tables: u64,
+        pairs: u64,
+        count: u32,
+        dst: u64,
+        counts: u64,
+    ) {
+        let slot = pipes.next.fetch_add(1, Ordering::Relaxed) % SLOTS;
+        // SAFETY: our heap and a live texture; an open list.
+        unsafe {
+            let mut cpu = pipes.heap.GetCPUDescriptorHandleForHeapStart();
+            cpu.ptr += (slot * pipes.step) as usize;
+            let mut gpu = pipes.heap.GetGPUDescriptorHandleForHeapStart();
+            gpu.ptr += u64::from(slot * pipes.step);
+            let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: f.view,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: u32::from(levels.max(1)), ..Default::default() },
+                },
+            };
+            device.CreateShaderResourceView(texture, Some(&view), cpu);
+            let l = &list.list;
+            l.SetDescriptorHeaps(&[Some(pipes.heap.clone())]);
+            l.SetComputeRootSignature(&check.0);
+            l.SetPipelineState(if f.uint { &check.2 } else { &check.1 });
+            let constants = [(PAGE / u64::from(f.bytes)) as u32, f.bytes, f.kind, 0];
+            l.SetComputeRoot32BitConstants(0, 4, constants.as_ptr().cast(), 0);
+            l.SetComputeRootDescriptorTable(1, gpu);
+            l.SetComputeRootShaderResourceView(2, tables);
+            l.SetComputeRootShaderResourceView(3, pairs);
+            l.SetComputeRootUnorderedAccessView(4, dst);
+            l.SetComputeRootUnorderedAccessView(5, counts);
+            l.Dispatch((PAGE / 4 / 64) as u32, count, 1);
+            let barrier = D3D12_RESOURCE_BARRIER {
+                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                Anonymous: D3D12_RESOURCE_BARRIER_0 { UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::ManuallyDrop::new(None) }) },
+            };
+            l.ResourceBarrier(&[barrier]);
+        }
     }
 
     /// A copy or resolve into title texture `resource`.
@@ -909,6 +987,11 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         b_pass: bool,
         cpu: [Vec<u8>; 2],
         flushes: [(u64, u32); 2],
+        /// Per marked page checked: dwords that differ from its texture's texels.
+        counts: ID3D12Resource,
+        counts_data: *mut u8,
+        /// The textures checked, in order: start, pages, last pass and last write (frames).
+        checked: Vec<(u64, u32, u64, u64)>,
     }
 
     struct Probe {
@@ -918,6 +1001,8 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         /// The last probe read: its frame, A's pass, B's pass.
         prev: Option<(u64, Vec<u8>, Vec<u8>)>,
         copy: (ID3D12RootSignature, ID3D12PipelineState),
+        /// The pass's CHECK variant: root signature, float and integer programs.
+        check: (ID3D12RootSignature, ID3D12PipelineState, ID3D12PipelineState),
     }
 
     // SAFETY: D3D12 objects are free-threaded; the mappings are ours, under the mutex.
@@ -942,10 +1027,15 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
 
     fn make(host: &crate::host::Host) -> Option<Probe> {
         let copy = compile_source(&host.device, COPY).inspect_err(|e| tracing::warn!(error = %e, "rtc_probe: the copy did not compile")).ok()?;
+        let (root, floats) = compile_source(&host.device, &format!("#define CHECK 1\n{SOURCE}"))
+            .inspect_err(|e| tracing::warn!(error = %e, "rtc_probe: the check did not compile"))
+            .ok()?;
+        let (_, ints) = compile_source(&host.device, &format!("#define CHECK 1\n#define UINT 1\n{SOURCE}")).ok()?;
         let mut slots = Vec::new();
         for _ in 0..RING {
             let (buffer, data) = host.shared_buffer(4 * PAGE + 256)?;
             let (pairs, pairs_data) = host.shared_buffer(256)?;
+            let (counts, counts_data) = host.shared_buffer(MOST as u64 * 4)?;
             slots.push(Slot {
                 buffer,
                 data,
@@ -959,9 +1049,12 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
                 b_pass: false,
                 cpu: [Vec::new(), Vec::new()],
                 flushes: [(0, 0); 2],
+                counts,
+                counts_data,
+                checked: Vec::new(),
             });
         }
-        Some(Probe { slots, next: 0, k: None, prev: None, copy })
+        Some(Probe { slots, next: 0, k: None, prev: None, copy, check: (root, floats, ints) })
     }
 
     fn dispatch_copy(list: &HostList, copy: &(ID3D12RootSignature, ID3D12PipelineState), src: u64, dst: u64, constants: [u32; 4], groups: u32) {
@@ -1031,6 +1124,33 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
             if word(4 * P) != s.frame as u32 || word(4 * P + 4) != 0xC0FFEE {
                 tracing::info!("rtc_probe f={} notdone", s.frame);
                 continue;
+            }
+            {
+                // SAFETY: our mapping of MOST dwords; the card is done with it.
+                let counts = unsafe { std::slice::from_raw_parts(s.counts_data.cast::<u32>().cast_const(), MOST) };
+                let (mut at, mut pages, mut bad_pages) = (0usize, 0u32, 0u32);
+                let mut bad = Vec::new();
+                for &(start, n, flushed, written) in &s.checked {
+                    let c = &counts[at..at + n as usize];
+                    at += n as usize;
+                    pages += n;
+                    let b = c.iter().filter(|&&x| x != 0).count() as u32;
+                    if b > 0 {
+                        bad_pages += b;
+                        let most = c.iter().max().copied().unwrap_or(0);
+                        let age = |f: u64| if f == 0 { "-".to_string() } else { (s.frame as i64 - f as i64).to_string() };
+                        bad.push(format!("{start:x}:{b}/{n}:{most}:F{}:W{}", age(flushed), age(written)));
+                    }
+                }
+                tracing::info!(
+                    "rtc_check f={} textures={} pages={} bad_textures={} bad_pages={} {}",
+                    s.frame,
+                    s.checked.len(),
+                    pages,
+                    bad.len(),
+                    bad_pages,
+                    bad.join(" ")
+                );
             }
             let (pa, pb, an, bn) = (&bytes[..P], &bytes[P..2 * P], &bytes[2 * P..3 * P], &bytes[3 * P..4 * P]);
             let before = prev.as_ref();
@@ -1139,6 +1259,7 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
                 w.add(j).write(v);
             }
             std::ptr::write_bytes(s.data.add(4 * P), 0, 16);
+            std::ptr::write_bytes(s.counts_data, 0, MOST * 4);
         }
         // SAFETY: live buffers.
         let (dst, pairs) = unsafe { (s.buffer.GetGPUVirtualAddress(), s.pairs.GetGPUVirtualAddress()) };
@@ -1152,6 +1273,40 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
         if let Some((tb, lb)) = &tex_b {
             pipes.record(&host.device, &list.list, tb, *lb, format, table, pairs + 8, 1, dst);
         }
+        // Every marked page against its texture's texels now.
+        s.checked.clear();
+        // SAFETY: a live buffer.
+        let counts = unsafe { s.counts.GetGPUVirtualAddress() };
+        let mut idx = 0u64;
+        {
+            let mut mg = MARKED.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(map) = mg.as_mut() {
+                let mut all: Vec<usize> = map.iter().filter(|(_, m)| !m.pages.is_empty()).map(|(r, _)| *r).collect();
+                all.sort_by_key(|r| map[r].start);
+                for r in all {
+                    let Some(built) = map.get_mut(&r).and_then(build) else { continue };
+                    let m = &map[&r];
+                    let n = m.pages.len() as u64;
+                    if idx + n > MOST as u64 {
+                        break;
+                    }
+                    let Some((texture, levels)) = host_texture(list, r, m) else { continue };
+                    let mut at = idx;
+                    for (arena, adst, apairs, count) in &built.groups {
+                        record_check(&host.device, list, pipes, &p.check, &texture, levels, m.format, built.tables, *apairs, *count, *adst, counts + at * 4);
+                        list.keep(arena);
+                        at += u64::from(*count);
+                    }
+                    list.keep(&built.buffer);
+                    s.checked.push((m.start, n as u32, last_flush(r).0, last_write(r)));
+                    idx += n;
+                }
+            }
+        }
+        list.keep(&s.counts);
+        list.keep(&p.check.0);
+        list.keep(&p.check.1);
+        list.keep(&p.check.2);
         dispatch_copy(list, &p.copy, dst, dst, [0, frame as u32, 4 * PAGE as u32, 1], 1);
         list.keep(&s.buffer);
         list.keep(&s.pairs);
