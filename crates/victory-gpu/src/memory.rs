@@ -117,11 +117,16 @@ fn faults_all() -> usize {
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
 
-/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT=1`, diagnostics): the
+/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT=1`, diagnostics, and
+/// with `VICTORY_TEX_BY_ADDRESS` set at all): the
 /// structure builder notes in the first, the programs that only read in the
 /// second, so the memory line tells their pages apart (rtc lane: of 540-590
 /// pages a frame, 95% were the builder's).
 fn halves() -> usize {
+    // (Texels by address are only for pages the readers found empty.)
+    if crate::texaddr::armed() {
+        return 2;
+    }
     #[cfg(feature = "diagnostics")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -488,12 +493,6 @@ impl Memory {
 
     /// `page` is held at `at` in the arena that is `copy`.
     fn hold(&mut self, page: u64, at: usize, copy: usize) {
-        // A page of a texture the card writes, held for a reader: its texels
-        // go there whenever the texture is written (`VICTORY_TEX_BY_ADDRESS`).
-        if !self.building && crate::texaddr::armed() {
-            let shadow = &self.copies[copy];
-            crate::texaddr::held(page, shadow, at as u64 - shadow.span().0);
-        }
         self.pages.insert(page, Held { at, copy, taken: 0, looked: u64::MAX, born: self.frame, owners: 0, theirs: false });
         self.order.push(page);
         fill(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
@@ -778,7 +777,10 @@ impl Memory {
         for &page in &pages {
             // Past the cap: a page of a texture the card writes, whose texels
             // will go there (`VICTORY_TEX_BY_ADDRESS`).
-            let texels = || crate::texaddr::on() && crate::texaddr::pages_left() && crate::resource::card_texture_at(page * PAGE).is_some();
+            // (Noted by a program that only reads: the builder's pages, and the
+            // many it finds through null pointers, are not marked.)
+            let by_reader = read.contains(&(page as u32));
+            let texels = || by_reader && crate::texaddr::on() && crate::texaddr::pages_left() && crate::resource::card_texture_at(page * PAGE).is_some();
             if made < FAULTS
                 && (self.faulted < faults_all() || texels())
                 && self.copy_of(page).is_none()
@@ -787,6 +789,15 @@ impl Memory {
                 made += 1;
                 self.faulted += 1;
                 self.bring(page, page + 1);
+                // A page of a texture the card writes, read by address: its texels
+                // go there whenever the texture is written (`VICTORY_TEX_BY_ADDRESS`).
+                if by_reader
+                    && crate::texaddr::armed()
+                    && let Some(held) = self.pages.get(&page)
+                {
+                    let shadow = &self.copies[held.copy];
+                    crate::texaddr::held(page, shadow, held.at as u64 - shadow.span().0);
+                }
             }
         }
         self.stats.faults += pages.len() as u64;
