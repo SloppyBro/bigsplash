@@ -692,8 +692,10 @@ fn pipes(device: &ID3D12Device) -> Option<&'static Pipes> {
 
 /// Before `list`'s next program that reads by address, and when it closes:
 /// the marked textures it wrote get their texels into their pages. Whether
-/// anything was recorded (the list's view heap, compute root signature and
-/// pipeline are then ours).
+/// anything was recorded: the pass replaces the list's heaps, compute root
+/// signature, pipeline and compute root arguments; the title's heaps are set
+/// again right after it and its next draw or dispatch sets the rest
+/// ([`HostList::bindings_replaced`]).
 pub(crate) fn flush(list: &HostList) -> bool {
     if !armed() {
         return false;
@@ -739,6 +741,7 @@ pub(crate) fn flush(list: &HostList) -> bool {
     }
     if recorded {
         list.keep(&pipes.heap);
+        list.bindings_replaced();
     }
     recorded
 }
@@ -978,12 +981,16 @@ pub(crate) mod diag {
 
     /// A walker is being bound in `list`: noted, and the probe recorded
     /// before the frame's first. Whether the probe replaced the list's
-    /// compute bindings and view heap.
+    /// bindings (then [`HostList::bindings_replaced`]).
     pub(crate) fn walker(list: &HostList) -> bool {
         if order() && window() {
             list.rtc_note(b'R', PROGRAM.get(), 0);
         }
-        probing() && window() && probe(list)
+        let replaced = probing() && window() && probe(list);
+        if replaced {
+            list.bindings_replaced();
+        }
+        replaced
     }
 
     const RING: usize = 16;

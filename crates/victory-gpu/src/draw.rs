@@ -453,6 +453,8 @@ pub(crate) struct State {
     host_roots: [usize; 2],
     host_heaps: [usize; 2],
     host_heaps_set: bool,
+    /// [`HostList::bindings_replaced_at`] as of the last bind.
+    host_replaced: u64,
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), FreshTable, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
@@ -1569,24 +1571,19 @@ impl State {
         let l = &list.list;
         // `VICTORY_TEX_BY_ADDRESS`: textures written since the last program
         // that reads title memory by address go there first; their pass
-        // replaces the list's compute bindings and view heap.
+        // replaces the list's bindings (`HostList::bindings_replaced`, below).
         if crate::texaddr::armed() {
             crate::texaddr::diag::program(&p.name);
             let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
-            if by_address && crate::texaddr::flush(list) {
-                self.host_pipeline = 0;
-                self.host_roots = [0; 2];
-                self.host_heaps_set = false;
+            if by_address {
+                crate::texaddr::flush(list);
             }
             // (Diagnostics: a walker, not the builder.)
             if by_address
                 && !crate::pipeline::is_builder(self.pipeline as This)
                 && !p.stages.iter().any(|s| s.translated().stores_by_address)
-                && crate::texaddr::diag::walker(list)
             {
-                self.host_pipeline = 0;
-                self.host_roots = [0; 2];
-                self.host_heaps_set = false;
+                crate::texaddr::diag::walker(list);
             }
             if !compute {
                 for &t in &self.targets {
@@ -1596,6 +1593,17 @@ impl State {
                     list.texture_out(self.depth);
                 }
             }
+        }
+        // An internal pass recorded into the list since this list's last
+        // draw or dispatch (the tile-out pass of `crate::texaddr`, in this
+        // State's list or at another's flush) replaced its bindings: heaps,
+        // root signatures, pipeline and root arguments are all set again.
+        let replaced = list.bindings_replaced_at();
+        if replaced != self.host_replaced {
+            self.host_pipeline = 0;
+            self.host_roots = [0; 2];
+            self.host_heaps_set = false;
+            self.host_replaced = replaced;
         }
         if compute && crate::capsule_cap::wanted() {
             crate::capsule_cap::bind_root(p.root.as_raw() as usize);
@@ -1651,6 +1659,7 @@ impl State {
                 // SAFETY: an open list and shader-visible heaps.
                 unsafe { l.SetDescriptorHeaps(&heaps) };
             }
+            list.title_heaps_set(&heaps);
             self.host_heaps = self.heaps;
             self.host_heaps_set = true;
             self.host_roots = [0; 2];

@@ -2479,6 +2479,13 @@ struct Deferred {
     /// and the number its close was logged with.
     rtc: Vec<(u8, u32, u64, u32)>,
     rtc_seq: u64,
+    /// The descriptor heaps the title's bindings last set on the list (view
+    /// heap, sampler heap; `crate::draw::State::bind`), set again after an
+    /// internal pass replaced them ([`HostList::bindings_replaced`]).
+    title_heaps: Vec<ID3D12DescriptorHeap>,
+    /// When an internal pass last replaced the list's bindings (a number of
+    /// [`next_epoch`]; 0: never).
+    replaced: u64,
     /// `VICTORY_CAPSULE` after-readbacks: buffer, dispatch seq, copy, bytes.
     capsule_afters: Vec<(ID3D12Resource, u64, u64, u64)>,
     /// Whether the indirect-work budget is zeroed for this recording (a
@@ -7068,6 +7075,36 @@ impl HostList {
     /// The textures [`HostList::texture_out`] noted, taken.
     pub(crate) fn take_tile_outs(&self) -> Vec<usize> {
         std::mem::take(&mut self.deferred().tile_outs)
+    }
+
+    /// The title's bindings set `heaps` (view heap, sampler heap) on the list.
+    pub(crate) fn title_heaps_set(&self, heaps: &[Option<ID3D12DescriptorHeap>]) {
+        let mut d = self.deferred();
+        d.title_heaps.clear();
+        d.title_heaps.extend(heaps.iter().flatten().cloned());
+    }
+
+    /// An internal pass recorded into the list replaced its bindings
+    /// (descriptor heaps, a root signature, the pipeline, root arguments):
+    /// the title's heaps, both of them, are set again here, and the title's
+    /// next draw or dispatch sets its root signature, pipeline and root
+    /// arguments again ([`HostList::bindings_replaced_at`]).
+    pub(crate) fn bindings_replaced(&self) {
+        let heaps: Vec<Option<ID3D12DescriptorHeap>> = {
+            let mut d = self.deferred();
+            d.replaced = next_epoch();
+            d.title_heaps.iter().cloned().map(Some).collect()
+        };
+        if !heaps.is_empty() {
+            // SAFETY: an open list; the heaps are the ones the title's
+            // bindings set on it, which it keeps.
+            unsafe { self.list.SetDescriptorHeaps(&heaps) };
+        }
+    }
+
+    /// When an internal pass last replaced the list's bindings (0: never).
+    pub(crate) fn bindings_replaced_at(&self) -> u64 {
+        self.deferred().replaced
     }
 
     /// Before the list closes: the textures its shaders wrote that are copied
