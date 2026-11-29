@@ -53,6 +53,12 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
     let cfg = victory_core::Config::load()?;
+    // VICTORY_DLSS / VICTORY_FRAMEGEN: Streamline and the host GPU start
+    // now, before anything asks the import registry (nothing without them).
+    #[cfg(all(windows, feature = "nvidia"))]
+    if execute {
+        victory_hle::modules::dlss::prepare();
+    }
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = victory_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();

@@ -982,6 +982,10 @@ pub(crate) fn host() -> Option<&'static Host> {
 }
 
 fn create() -> windows::core::Result<Host> {
+    // Streamline (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`) starts before the
+    // device; nothing without them.
+    #[cfg(feature = "nvidia")]
+    crate::streamline::early();
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer only in builds with diagnostics.
@@ -1078,7 +1082,15 @@ fn create() -> windows::core::Result<Host> {
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
-        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+        // With Streamline the queue is made through its proxy device (a hook
+        // frame generation needs); the device stays the native one.
+        #[cfg(feature = "nvidia")]
+        let proxy = crate::streamline::device_made(&device);
+        #[cfg(feature = "nvidia")]
+        let maker = proxy.as_ref().unwrap_or(&device);
+        #[cfg(not(feature = "nvidia"))]
+        let maker = &device;
+        let queue: ID3D12CommandQueue = maker.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
             Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
             ..Default::default()
         })?;
@@ -1340,6 +1352,10 @@ pub(crate) struct HostList {
     /// data without marker texts), with the host GPU range a copy reads.
     #[cfg(feature = "diagnostics")]
     notes: std::sync::Arc<Mutex<Vec<Note>>>,
+    /// The copy of the colour without the interface this recording took
+    /// (`crate::streamline`, frame generation; 0: none).
+    #[cfg(feature = "nvidia")]
+    hudless: std::sync::atomic::AtomicU64,
     /// With `VICTORY_GPU_TIMING`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
@@ -4406,6 +4422,8 @@ impl Host {
                 notes,
                 #[cfg(feature = "diagnostics")]
                 stamps: OnceLock::new(),
+                #[cfg(feature = "nvidia")]
+                hudless: std::sync::atomic::AtomicU64::new(0),
             })
         }
     }
@@ -6704,6 +6722,8 @@ impl HostList {
         self._alive.used();
         *self.coming.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.deferred() = Deferred::default();
+        #[cfg(feature = "nvidia")]
+        self.hudless.store(0, Ordering::Relaxed);
         self.states.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -7689,6 +7709,18 @@ impl HostList {
         deferred.title_written();
         drop(deferred);
         self.changed_something();
+    }
+
+    /// The copy of the colour without the interface this recording took
+    /// (`crate::streamline`; 0: none), and setting it.
+    #[cfg(feature = "nvidia")]
+    pub(crate) fn hudless(&self) -> u64 {
+        self.hudless.load(Ordering::Relaxed)
+    }
+
+    #[cfg(feature = "nvidia")]
+    pub(crate) fn mark_hudless(&self, id: u64) {
+        self.hudless.store(id, Ordering::Relaxed);
     }
 
     /// As [`HostList::defer`], for work that writes only host memory.
@@ -9142,7 +9174,7 @@ impl Host {
 
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
-fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         27..=32 => DXGI_FORMAT_R8G8B8A8_UNORM,
         87 | 90 | 91 => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -9153,6 +9185,14 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 }
 
 const BUFFERS: u32 = 2;
+
+/// The swap chain's buffers: [`BUFFERS`], more with frame generation.
+fn buffer_count() -> u32 {
+    #[cfg(feature = "nvidia")]
+    return crate::streamline::buffers(BUFFERS);
+    #[cfg(not(feature = "nvidia"))]
+    BUFFERS
+}
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
@@ -9167,6 +9207,12 @@ struct Presenter {
     hwnd: HWND,
     meter: Meter,
     composer: Option<crate::compose::Composer>,
+    /// With frame generation: the queue our swap chain presents on, apart
+    /// from the work queue (`crate::streamline::present_queue`): DLSS-G
+    /// blocks the presenting queue while it works, and that was our work
+    /// queue (+25 ms a frame, smoke 27 Nov). It waits for the work queue's
+    /// fence before each present.
+    present_queue: Option<ID3D12CommandQueue>,
     #[cfg(feature = "diagnostics")]
     panel: panel::Panel,
 }
@@ -9569,10 +9615,12 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
+            #[cfg(feature = "nvidia")]
+            crate::streamline::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(BUFFERS, width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
+                    .ResizeBuffers(buffer_count(), width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
             };
             match resized {
                 Ok(()) => {
@@ -9763,6 +9811,17 @@ impl Host {
                 ));
                 list.ResourceBarrier(&post);
             }
+            // Frame generation's inputs from the planes (Streamline).
+            #[cfg(feature = "nvidia")]
+            crate::streamline::before_present(
+                list,
+                frame,
+                (texture, state_u32),
+                planes.filter(|_| composed).map(|(over, over_state, _, _)| (over, over_state.0 as u32)),
+                [width, height],
+                format.0,
+                buffer_count(),
+            );
             copy.close();
             let flown = match slot {
                 Some(i) => {
@@ -9788,7 +9847,19 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
+            if let Some(queue) = &p.present_queue {
+                // The copy into the back buffer (and all before it) ran on the
+                // work queue: the present waits for it there, on the card.
+                let value = *self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = queue.Wait(&self.fence, value);
+            }
+            #[cfg(feature = "nvidia")]
+            let presenting = std::time::Instant::now();
             let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            #[cfg(feature = "nvidia")]
+            crate::streamline::presented_in(presenting.elapsed().as_micros() as u64);
+            #[cfg(feature = "nvidia")]
+            crate::streamline::after_present(frame);
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
             p.panel.frame(p.meter.line_due());
@@ -9815,6 +9886,13 @@ impl Host {
         // SAFETY: plain object creation for our window.
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            // With Streamline its proxy, whose swap chain runs its Present.
+            #[cfg(feature = "nvidia")]
+            let factory = crate::streamline::proxy_factory(&factory).unwrap_or(factory);
+            #[cfg(feature = "nvidia")]
+            let present_queue = crate::streamline::present_queue();
+            #[cfg(not(feature = "nvidia"))]
+            let present_queue: Option<ID3D12CommandQueue> = None;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -9824,12 +9902,12 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: BUFFERS,
+                BufferCount: buffer_count(),
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 ..Default::default()
             };
             let swap_chain = factory
-                .CreateSwapChainForHwnd(&self.queue, hwnd, &desc, None, None)?
+                .CreateSwapChainForHwnd(present_queue.as_ref().unwrap_or(&self.queue), hwnd, &desc, None, None)?
                 .cast::<IDXGISwapChain3>()?;
             let copy = self.new_list()?;
             copy.close();
@@ -9845,6 +9923,7 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
                 composer: None,
+                present_queue,
                 #[cfg(feature = "diagnostics")]
                 panel: panel::Panel::new(),
             })
@@ -9937,7 +10016,13 @@ impl Host {
             );
             self.log_video_memory("right after that change");
         }
-        Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
+        // Frame generation's memory, until it is in use (`crate::streamline`):
+        // what is held back for it is not the textures'.
+        #[cfg(feature = "nvidia")]
+        let budget = own.Budget.saturating_sub(crate::streamline::vram_reserve(own.Budget));
+        #[cfg(not(feature = "nvidia"))]
+        let budget = own.Budget;
+        Some([budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 
     /// Both of the system's memory groups for this process, in bytes: for

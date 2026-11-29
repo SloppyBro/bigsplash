@@ -155,6 +155,20 @@ enum Command {
     Replay(replay::Replay),
     /// Show the resolved configuration and check it.
     Config,
+    /// NVIDIA Streamline without the title: the host device, our swap chain
+    /// and its presents through Streamline's proxies, DLSS on textures of
+    /// ours, frame generation and Reflex, in a window for some frames. Needs
+    /// VICTORY_DLSS and VICTORY_STREAMLINE_DIR (VICTORY_FRAMEGEN=1 for frame
+    /// generation); uses the card.
+    #[cfg(all(windows, feature = "nvidia"))]
+    DlssCheck {
+        /// Frames to present.
+        #[arg(long, default_value_t = 120)]
+        frames: u32,
+        /// Frames a second to present at (0: as fast as it goes).
+        #[arg(long, default_value_t = 20)]
+        fps: u32,
+    },
     /// What each shader program reads and writes (table slots, root views,
     /// raw addresses, LDS), from the translator's IR; queries over the
     /// index; a capsule's dispatches joined with it.
@@ -345,6 +359,18 @@ fn main() -> Result<()> {
             eprint!("{}", victory_hle::replay::play::removal_report());
         }),
         Command::Config => show_config(),
+        #[cfg(all(windows, feature = "nvidia"))]
+        Command::DlssCheck { frames, fps } => match victory_hle::modules::dlss::self_check(frames, fps) {
+            Ok(lines) => {
+                lines.iter().for_each(|l| println!("{l}"));
+                println!("dlss-check: PASS");
+                Ok(())
+            }
+            Err(why) => {
+                println!("{why}");
+                anyhow::bail!("dlss-check: FAIL")
+            }
+        },
         Command::Dataflow { command } => match command {
             DataflowCommand::Index { paths, index, jobs } => dataflow::index(paths, index, jobs),
             DataflowCommand::Extract { paths, out } => dataflow::extract(paths, &out),

@@ -52,6 +52,9 @@ tempfile.workspace = true
 [features]
 # Debugging switches (scripted keys and the like).
 diagnostics = ["victory-gpu/diagnostics", "victory-loader/diagnostics", "dep:windows", "dep:windows-core"]
+# NVIDIA DLSS in place of the title's FidelityFX upscaler, frame generation
+# and Reflex (VICTORY_DLSS, VICTORY_FRAMEGEN; harness/DLSS_FG.md).
+nvidia = ["victory-gpu/nvidia", "dep:windows", "windows/Win32_Graphics_Direct3D12"]
 
 [lints]
 workspace = true

@@ -112,6 +112,12 @@ pub mod title_clock;
 pub mod titlewrite;
 #[cfg(windows)]
 mod upload;
+/// Host libraries recording into title lists (`VICTORY_DLSS`).
+#[cfg(all(windows, feature = "nvidia"))]
+pub mod external;
+/// NVIDIA Streamline: DLSS, frame generation, Reflex (harness/DLSS_FG.md).
+#[cfg(all(windows, feature = "nvidia"))]
+pub mod streamline;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]

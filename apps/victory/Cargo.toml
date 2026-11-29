@@ -21,6 +21,11 @@ clap.workspace = true
 walkdir.workspace = true
 
 [features]
+# NVIDIA DLSS / frame generation / Reflex (harness/DLSS_FG.md): compiled in,
+# inert unless VICTORY_DLSS or VICTORY_FRAMEGEN is set at run time; the
+# Streamline SDK is loaded from VICTORY_STREAMLINE_DIR, not built against.
+default = ["nvidia"]
+nvidia = ["victory-hle/nvidia"]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
