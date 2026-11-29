@@ -623,7 +623,19 @@ pub(crate) fn flush(list: &HostList) -> bool {
         let Some(texture) = crate::resource::host_resource(resource as crate::object::This) else { continue };
         // SAFETY: a live texture.
         let desc = unsafe { texture.GetDesc() };
-        // A view in the title's format: of the texture's own, or of its typeless family.
+        // A plain 2D texture shaders may read (not depth, not multisampled, no
+        // array), viewed in the title's format: its own, or of its typeless family.
+        const DEPTH_STENCIL: i32 = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0;
+        const NO_READS: i32 = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE.0;
+        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            || desc.DepthOrArraySize != 1
+            || desc.SampleDesc.Count != 1
+            || desc.Flags.0 & (DEPTH_STENCIL | NO_READS) != 0
+        {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| tracing::info!(flags = desc.Flags.0, "texels by address: a host texture that is not a plain 2D shader-readable one is left out (first one)"));
+            continue;
+        }
         if desc.Format != m.format.view && Some(desc.Format.0 as u32) != typeless(m.format.view.0 as u32) {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::info!(host = desc.Format.0, title = m.format.view.0, "texels by address: a host texture in another format is left out (first one)"));
