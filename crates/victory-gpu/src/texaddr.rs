@@ -455,35 +455,58 @@ pub(crate) fn pages_left() -> bool {
 
 /// Title page `page` was given the page at byte `offset` of arena copy
 /// `copy`: marked if it lies in a texture the host writes.
-pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64) {
-    if !pages_left() {
-        return;
+///
+/// With `mark` (a page a program that only reads found empty) the texture is
+/// marked if it is not, and so are its twins (textures of the same kind: the
+/// title's ping-pong pairs, read by address in turns); the title ranges of
+/// the textures marked now are returned, so that the caller gives their
+/// pages held already ([`page_in_marked`]) too. Without `mark`, a page of a
+/// texture marked already joins it. All held pages of a marked texture get
+/// its texels: rtcm1 (only the pages found empty) blinked light/dark every
+/// other frame where one texture of a pair had a page with texels and the
+/// other the same page held earlier without.
+pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64, mark: bool) -> Vec<(u64, u64)> {
+    let mut spans = Vec::new();
+    let none_marked = || MARKED_SET.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(HashSet::is_empty);
+    if !pages_left() || (!mark && none_marked()) {
+        return spans;
     }
     let Some((resource, start, title_format, layout)) = crate::resource::card_texture_at(page * PAGE) else {
-        return;
+        return spans;
     };
     let mut g = MARKED.lock().unwrap_or_else(|e| e.into_inner());
     let map = g.get_or_insert_with(HashMap::new);
     if !map.contains_key(&resource) {
+        if !mark {
+            return spans;
+        }
         let Some(format) = format(crate::resource::pc_format(title_format)).filter(|f| f.bytes == layout.desc.element_bytes) else {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::info!(title_format, "texels by address: a texture of a format not done is read by address (first one; left out)"));
-            return;
+            return spans;
         };
         // (Too big to make tables for at once, or a layout with no addressing here.)
         if layout.size > BIGGEST || !layout.addressable() || layout.desc.block != 1 || layout.slices != 1 {
-            return;
+            return spans;
         }
-        map.insert(resource, Marked { start, format, layout, pages: BTreeMap::new(), built: None, elements: None });
-        MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(resource);
-        static SAID: AtomicU32 = AtomicU32::new(0);
-        if SAID.fetch_add(1, Ordering::Relaxed) < 64 {
-            tracing::info!(
-                texture = format_args!("{resource:#x}"),
-                kind = ?crate::resource::texture_kind(resource as crate::object::This),
-                at = format_args!("{start:#x}"),
-                "texels by address: shaders read a texture the host writes by address; its texels go there when written"
-            );
+        let twins = crate::resource::card_textures_like(resource);
+        for (r, at, l) in std::iter::once((resource, start, layout.clone())).chain(twins) {
+            if map.contains_key(&r) {
+                continue;
+            }
+            spans.push((at, l.size));
+            map.insert(r, Marked { start: at, format, layout: l, pages: BTreeMap::new(), built: None, elements: None });
+            MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(r);
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if SAID.fetch_add(1, Ordering::Relaxed) < 64 {
+                tracing::info!(
+                    texture = format_args!("{r:#x}"),
+                    kind = ?crate::resource::texture_kind(r as crate::object::This),
+                    at = format_args!("{at:#x}"),
+                    twin = r != resource,
+                    "texels by address: shaders read a texture the host writes by address; its texels go there when written"
+                );
+            }
         }
     }
     let m = map.get_mut(&resource).expect("just made");
@@ -492,6 +515,7 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64) {
         PAGES.fetch_add(1, Ordering::Relaxed);
         OWNERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(page, resource);
     }
+    spans
 }
 
 /// Pages `[first, end)` are the structure builder's: none of them is

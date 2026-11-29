@@ -493,6 +493,11 @@ impl Memory {
 
     /// `page` is held at `at` in the arena that is `copy`.
     fn hold(&mut self, page: u64, at: usize, copy: usize) {
+        // A page of a texture whose texels go to memory by address (`VICTORY_TEX_BY_ADDRESS`).
+        if !self.building && crate::texaddr::armed() {
+            let shadow = &self.copies[copy];
+            crate::texaddr::held(page, shadow, at as u64 - shadow.span().0, false);
+        }
         self.pages.insert(page, Held { at, copy, taken: 0, looked: u64::MAX, born: self.frame, owners: 0, theirs: false });
         self.order.push(page);
         fill(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
@@ -796,7 +801,16 @@ impl Memory {
                     && let Some(held) = self.pages.get(&page)
                 {
                     let shadow = &self.copies[held.copy];
-                    crate::texaddr::held(page, shadow, held.at as u64 - shadow.span().0);
+                    let spans = crate::texaddr::held(page, shadow, held.at as u64 - shadow.span().0, true);
+                    // The pages of the textures marked now that are held already.
+                    for (start, len) in spans {
+                        for p in start / PAGE..(start + len).div_ceil(PAGE) {
+                            if let Some(h) = self.pages.get(&p) {
+                                let shadow = &self.copies[h.copy];
+                                crate::texaddr::held(p, shadow, h.at as u64 - shadow.span().0, false);
+                            }
+                        }
+                    }
                 }
             }
         }

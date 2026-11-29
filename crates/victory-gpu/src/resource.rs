@@ -1483,6 +1483,34 @@ pub(crate) fn card_texture_at(address: u64) -> Option<(usize, u64, u32, texture:
     None
 }
 
+/// The textures the host writes of the same kind as `this` (size, levels,
+/// format, layout, flags), for [`crate::texaddr`]: each with the title
+/// address of its memory and its plane's layout.
+#[cfg(windows)]
+pub(crate) fn card_textures_like(this: usize) -> Vec<(usize, u64, texture::Layout)> {
+    let d = resource(this as This).desc;
+    let same = |o: &ResourceDesc| {
+        o.dimension == d.dimension
+            && o.width == d.width
+            && o.height == d.height
+            && o.depth_or_array_size == d.depth_or_array_size
+            && o.mip_levels == d.mip_levels
+            && o.format == d.format
+            && o.layout == d.layout
+            && o.flags == d.flags
+    };
+    let targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
+    targets
+        .iter()
+        .filter(|&(_, &r)| r != this && same(&resource(r as This).desc))
+        .filter_map(|(&at, &r)| {
+            let t = texture_layout(&resource(r as This).desc)?;
+            let [plane] = &t.planes[..] else { return None };
+            Some((r, at, plane.layout.clone()))
+        })
+        .collect()
+}
+
 /// For `this`, a texture made for a view the title placed in memory
 /// ([`texture_at`]): the title texture the host writes that lies in the
 /// same memory, if there is one of the same size, levels and layers with
