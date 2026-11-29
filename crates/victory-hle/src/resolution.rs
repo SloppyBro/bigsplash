@@ -321,6 +321,50 @@ pub fn writes(plan: &Plan) -> Vec<(&'static Site, Vec<u8>)> {
     w
 }
 
+/// The heap tables (+0x6186250, 0x50 bytes each: a total, then nine heap
+/// sizes; Series S's first, then Series X's). Heap 2 holds the scene's
+/// render targets (trustno1 heap_budget.rs): a bigger scene or output than
+/// the profile's stops the title at its out-of-memory break (+0x2219650,
+/// from +0x4fac413; run resA1, Series S at 3840x2160).
+pub const HEAP_TOTAL_S: Site = Site {
+    at: 0x6186250,
+    what: "heap table total (Series S)",
+    stock: &[0, 0, 0xc0, 0x17, 0x02, 0, 0, 0],
+};
+pub const HEAP2_S: Site = Site {
+    at: 0x6186268,
+    what: "render-target heap (Series S)",
+    stock: &[0, 0, 0xd0, 0x4f, 0, 0, 0, 0],
+};
+pub const HEAP_TOTAL_X: Site = Site {
+    at: 0x61862a0,
+    what: "heap table total (Series X)",
+    stock: &[0, 0, 0, 0x40, 0x03, 0, 0, 0],
+};
+pub const HEAP2_X: Site = Site {
+    at: 0x61862b8,
+    what: "render-target heap (Series X)",
+    stock: &[0, 0, 0x70, 0x89, 0, 0, 0, 0],
+};
+
+/// `VICTORY_RT_HEAP_MB=<MB>`: heap 2 of `console`'s table that size (more
+/// than stock, at most 24 GB), its total grown by as much.
+pub fn heap_writes(console: Console, mb: u64) -> Vec<(&'static Site, Vec<u8>)> {
+    let (total, heap) = match console {
+        Console::SeriesS => (&HEAP_TOTAL_S, &HEAP2_S),
+        Console::SeriesX => (&HEAP_TOTAL_X, &HEAP2_X),
+    };
+    let q = |s: &Site| u64::from_le_bytes(s.stock.try_into().unwrap_or([0; 8]));
+    let bytes = mb << 20;
+    if bytes <= q(heap) || mb > 24 * 1024 {
+        return Vec::new();
+    }
+    vec![
+        (heap, bytes.to_le_bytes().to_vec()),
+        (total, (q(total) + bytes - q(heap)).to_le_bytes().to_vec()),
+    ]
+}
+
 /// The output and render sizes `plan` gives on `console` (the stock output
 /// if none is asked: 1920x1080 on Series S, 3840x2160 on Series X).
 pub fn sizes(console: Console, plan: &Plan) -> ((u32, u32), (u32, u32)) {
@@ -360,7 +404,21 @@ pub fn apply(base: usize, size: usize, hash: &str) {
         tracing::warn!("resolution: {why}");
         println!("resolution     refused: {why}");
     }
-    let writes = writes(&plan);
+    let mut writes = writes(&plan);
+    if let Some(v) = env("VICTORY_RT_HEAP_MB") {
+        let heap = v
+            .trim()
+            .parse::<u64>()
+            .map(|mb| heap_writes(console, mb))
+            .unwrap_or_default();
+        if heap.is_empty() {
+            tracing::warn!(
+                value = v,
+                "resolution: VICTORY_RT_HEAP_MB wants MB above the profile's stock heap 2 (S 1277, X 2199), at most 24576"
+            );
+        }
+        writes.extend(heap);
+    }
     if writes.is_empty() {
         return;
     }
@@ -581,6 +639,23 @@ mod tests {
         );
         assert_eq!(p.refused.len(), 2);
         assert!(writes(&p).is_empty());
+    }
+
+    #[test]
+    fn heap_tables() {
+        let q = |s: &Site| u64::from_le_bytes(s.stock.try_into().unwrap());
+        assert_eq!((q(&HEAP_TOTAL_S) >> 20, q(&HEAP2_S) >> 20), (8572, 1277));
+        assert_eq!((q(&HEAP_TOTAL_X) >> 20, q(&HEAP2_X) >> 20), (13312, 2199));
+        let w = heap_writes(Console::SeriesS, 6144);
+        assert_eq!(
+            u64::from_le_bytes(w[0].1[..].try_into().unwrap()) >> 20,
+            6144
+        );
+        assert_eq!(
+            u64::from_le_bytes(w[1].1[..].try_into().unwrap()) >> 20,
+            8572 + 6144 - 1277
+        );
+        assert!(heap_writes(Console::SeriesX, 2000).is_empty());
     }
 
     /// Two writes never overlap (the scaled load reads inside the native
