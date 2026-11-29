@@ -54,13 +54,69 @@ fn gap(taken: &[bool], n: usize) -> Option<usize> {
     None
 }
 
-/// Fresh zeroed memory in [4 GiB, 2^37) (where the directory of memory by
-/// address reaches, `MEMORY_PAGES`), write-watched as the title's own
-/// pools are (copies then take only written pages).
-pub(crate) fn reserve(len: usize) -> Option<usize> {
+/// Address room in [4 GiB, 2^37) reserved before the title fills that window
+/// (`VICTORY_ARENAS_MB`, lab 2026-11-28; unset or 0: none, as before). The
+/// title's own mappings fill the window as it streams: memory by address
+/// ([`crate::memory`]) then got no more arenas past 13 (832 MB; vrt,
+/// burstprof4), and 1,200-2,700 pages a frame without a copy read zeros and
+/// lost the structure builder's stores. [`reserve`] takes its places from
+/// this room first (committed on demand), then from the window as before.
+struct Room {
+    at: usize,
+    len: usize,
+    /// The first byte never handed out.
+    next: usize,
+    /// Places given back (decommitted): address, bytes.
+    free: Vec<(usize, usize)>,
+}
+
+impl Room {
+    /// A place of `len` bytes (rounded up to 64 KiB) in the room, committed and zeroed.
+    fn take(&mut self, len: usize) -> Option<usize> {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
+        let len = len.next_multiple_of(BLOCK);
+        let at = match self.free.iter().position(|&(_, n)| n == len) {
+            Some(i) => self.free.swap_remove(i).0,
+            None if self.next + len <= self.at + self.len => {
+                self.next += len;
+                self.next - len
+            }
+            None => return None,
+        };
+        // SAFETY: a place of the reservation of ours; fresh committed pages are zero.
+        let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) } as usize;
+        if done != at {
+            self.free.push((at, len));
+            return None;
+        }
+        Some(at)
+    }
+
+    /// Whether `[at, at + len)` is a place of the room; then it is decommitted and kept.
+    fn give(&mut self, at: usize, len: usize) -> bool {
+        use windows_sys::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
+        if at < self.at || at >= self.at + self.len {
+            return false;
+        }
+        let len = len.next_multiple_of(BLOCK);
+        // SAFETY: committed pages of the room, no longer used.
+        unsafe { VirtualFree(at as *mut _, len, MEM_DECOMMIT) };
+        self.free.push((at, len));
+        true
+    }
+}
+
+static ROOM: Mutex<Option<Room>> = Mutex::new(None);
+
+/// The room's bytes once reserved (0: none), for [`reserve_room`] to run once.
+static ROOM_ONCE: OnceLock<usize> = OnceLock::new();
+
+/// A reservation of `len` bytes in [4 GiB, 2^37), write-watched, nothing committed; with
+/// `commit` committed too.
+fn window(len: usize, commit: bool) -> Option<usize> {
     use windows_sys::Win32::System::Memory::{
         MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RESERVE, MemExtendedParameterAddressRequirements,
-        PAGE_READWRITE, VirtualAlloc2,
+        PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc2,
     };
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
@@ -71,20 +127,56 @@ pub(crate) fn reserve(len: usize) -> Option<usize> {
     let mut parameter = MEM_EXTENDED_PARAMETER::default();
     parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
     parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
-    // SAFETY: a fresh allocation; the parameter points at `requirements`,
-    // which outlives the call.
+    let (kind, protect) = if commit { (MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } else { (MEM_RESERVE, PAGE_NOACCESS) };
+    // SAFETY: a fresh allocation; the parameter points at `requirements`, which outlives the call.
     let at = unsafe {
-        VirtualAlloc2(
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            len,
-            MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
-            PAGE_READWRITE,
-            &mut parameter,
-            1,
-        )
+        VirtualAlloc2(std::ptr::null_mut(), std::ptr::null(), len, kind | MEM_WRITE_WATCH, protect, &mut parameter, 1)
     } as usize;
     (at != 0).then_some(at)
+}
+
+/// Reserves the room once (`VICTORY_ARENAS_MB`), as early as the title lets us: its device
+/// configuration and creation.
+pub(crate) fn reserve_room() {
+    ROOM_ONCE.get_or_init(|| {
+        let mb = std::env::var("VICTORY_ARENAS_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        if mb == 0 {
+            return 0;
+        }
+        let len = (mb << 20).next_multiple_of(BLOCK);
+        match window(len, false) {
+            Some(at) => {
+                *ROOM.lock().unwrap_or_else(|e| e.into_inner()) = Some(Room { at, len, next: at, free: Vec::new() });
+                tracing::info!(mb, at = format_args!("{at:#x}"), "address room for memory by address reserved (VICTORY_ARENAS_MB)");
+                len
+            }
+            None => {
+                tracing::warn!(mb, "address room for memory by address: the window had no such room");
+                0
+            }
+        }
+    });
+}
+
+/// Gives back a place [`reserve`] handed out that holds nothing any more.
+pub(crate) fn give_back(at: usize, len: usize) {
+    use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+    if ROOM.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|r| r.give(at, len)) {
+        return;
+    }
+    // SAFETY: a fresh allocation of ours alone.
+    unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+}
+
+/// Fresh zeroed memory in [4 GiB, 2^37) (where the directory of memory by
+/// address reaches, `MEMORY_PAGES`), write-watched as the title's own
+/// pools are (copies then take only written pages): from the room first
+/// ([`reserve_room`]), else the window.
+pub(crate) fn reserve(len: usize) -> Option<usize> {
+    if let Some(at) = ROOM.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|r| r.take(len)) {
+        return Some(at);
+    }
+    window(len, true)
 }
 
 impl Upload {
@@ -167,6 +259,39 @@ mod tests {
         // SAFETY: the bytes were handed out.
         unsafe { d.start().add(ARENA).write(1) };
         drop(b);
+    }
+
+    /// T4 (lab 11-28): a room reserved in [4 GiB, 2^37) hands out its 64 MiB arenas, committed,
+    /// zeroed and writable, no more than it holds, and takes a place given back again. (Filling
+    /// the whole window to show the room still has places when it is full held the test's
+    /// address space for minutes and hung every process listing on the PC: not done.)
+    #[test]
+    fn coherence_arena_room_hands_out_its_arenas_and_takes_them_back() {
+        use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+        const ARENA_BYTES: usize = 64 << 20;
+        let at = window(4 * ARENA_BYTES, false).expect("room for the test");
+        assert!(at >= 1 << 32 && at + 4 * ARENA_BYTES <= 1 << 37, "the room lies in the window");
+        let mut room = Room { at, len: 4 * ARENA_BYTES, next: at, free: Vec::new() };
+        let got: Vec<usize> = (0..4).filter_map(|_| room.take(ARENA_BYTES)).collect();
+        let fifth = room.take(ARENA_BYTES);
+        for &a in &got {
+            // SAFETY: committed pages of the room.
+            unsafe {
+                assert_eq!((a as *const u8).read(), 0);
+                (a as *mut u8).add(ARENA_BYTES - 1).write(7);
+            }
+        }
+        let given = got.first().is_some_and(|&g| room.give(g, ARENA_BYTES));
+        let again = room.take(ARENA_BYTES);
+        // SAFETY: a place taken again, committed anew: zero.
+        let zero = again.is_some_and(|a| unsafe { (a as *const u8).add(ARENA_BYTES - 1).read() } == 0);
+        // SAFETY: the room's reservation, ours.
+        unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+        assert_eq!(got.len(), 4, "the room did not hand out its four arenas");
+        assert!(fifth.is_none(), "the room handed out more than it holds");
+        assert!(given, "an arena of the room was not taken back");
+        assert_eq!(again, got.first().copied(), "a place given back was not taken again");
+        assert!(zero, "a place taken again was not zero");
     }
 
     #[test]
