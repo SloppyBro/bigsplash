@@ -3930,3 +3930,1147 @@
   - #1736 [OPEN] Add opt-in tiled ambient GI passes
   - #1570 [OPEN] Input: native mouse aiming and vehicle controls from #1356
   - #348 [OPEN] Shaders: paired Wave64 form for the wave64 compute programs no wave32 form takes (6b82bc7d22016cb5, 6871d6e4b3
+- 11-29 07:50 Marvisak/VIctory PRs updated:
+  - #3823 [OPEN] Shaders: with pair meetings, a lane mask joined with a number is exchanged where the mask is written (on #3683
+  - #3507 [OPEN] docs: index inline decisions, shortcuts and environment variables
+  - #3243 [OPEN] Loader: skip DIR64 relocation addresses that overflow u32
+  - #2724 [OPEN] Shaders: texture reads at a computed table entry keep their read mark (#2722)
+  - #2657 [OPEN] Shaders: scope DXIL bitcode liveness to reachable blocks and live phi edges
+  - #2549 [OPEN] GPU: a remapped mapping does not mark the mappings that still show it
+  - #2428 [OPEN] GPU: a submission refreshes a copy's ranges disjoint, not their span
+- 11-29 07:50 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1802 [OPEN] Host: VICTORY_SETTLE_UNLOCKED=1 waits for the relay's landings in settle_now without the submission lock
+  - #1719 [OPEN] Heap: dynamic slot search over a bitset, a word of 64 taken or free slots per step
+  - #1504 [OPEN] Wave64 programs exact on 32-lane cards (37 → 0 refused in shaders.rpf), upload guard, placed views over host
+- 11-29 08:05 Marvisak/VIctory PRs updated:
+  - #3409 [OPEN] Tested merge candidate: open PRs added a batch at a time, each batch built, tested and run on the title (repla
+  - #2054 [MERGED] GPU: Speed up shadow buffer writeback merging
+- 11-29 08:05 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1939 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA (port of Marvisak/VIctory#
+  - #1823 [OPEN] Use pageable process memory for CPU-only GPU buffer mirrors
+  - #1601 [OPEN] Wine/Proton: know placeholders from the runtime's own reservations
+  - #1142 [OPEN] Add a logo support
+  - #935 [CLOSED] Launcher: DLSS Enabler runs on RTX 20 and 30 cards (the layer starts without a console window)
+- 11-29 08:21 DexNom/Victory PRs updated:
+  - #219 [OPEN] Shaders: lower v_dot4_i32_i8 and v_dot4c_i32_i8 (restores upstream 0b35b7f's dot4, with clamp)
+- 11-29 08:21 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #2010 [CLOSED] Refreshes: a quick look with no lock for copies with nothing new, fan-out only when there is enough, and why e
+  - #2009 [CLOSED] Submitting thread: pass a fence wait whose signal stands behind sent flights (VICTORY_FENCE_AHEAD, off)
+  - #2008 [CLOSED] Submitting thread: why each part was not joined, per frame and per A/B phase
+  - #2007 [CLOSED] Retired objects dropped by a thread of their own, after the landing is told
+  - #2006 [CLOSED] List translation: a bench of a frame's list calls, a draw's retirements under one lock, per-thread draw counts
+  - #2005 [CLOSED] Steps on the card: their planning on the submitting thread cut by a fifth (a third with more places)
+  - #1968 [OPEN] gpu: make texture pool block size configurable
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1823 [OPEN] Use pageable process memory for CPU-only GPU buffer mirrors
+  - #1709 [OPEN] Present: two planes are put together in the scene's own format, not 8-bit
+  - #1562 [OPEN] Adaptive 16/8 MiB texture pool, block-aware idle eviction, and pop-in priority
+  - #1274 [OPEN] Series X: room for a full-size 3840x2160 scene (DLAA, VICTORY_NATIVE_4K)
+  - #1273 [OPEN] Indirect dispatches: NVIDIA cards run the title's wide tile lists too
+  - #1147 [OPEN] gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and idle RT reclamation
+- 11-29 08:36 Marvisak/VIctory PRs updated:
+  - #3470 [OPEN] perf(gpu,hle): add opt-in in-place section heap import
+  - #3042 [OPEN] Loader: extrq/insertq with the field in the instruction jump to SSE2 code after their first fault
+- 11-29 08:36 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2019 [OPEN] Shader tests: the lane-read reference returns with no hardware device, like the other GPU tests
+  - #2018 [OPEN] Round unsigned shader conversions once (port of Marvisak/VIctory#2186)
+  - #2015 [OPEN] gpu: reclaim idle ahead buffers under pressure, back off on OOM/device removal, and report buffer OOMs
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #1997 [OPEN] Add seven-language support to the F1 menu
+  - #1977 [OPEN] Localize the F1 menu and fix Chinese text layout
+  - #1968 [OPEN] gpu: make texture pool block size configurable
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1908 [OPEN] Watch: avoid VirtualQuery in write-fault waits using OPEN_DONE (VICTORY_FAULT_ASK)
+  - #1853 [OPEN] Watch: descriptor heap blocks open by 4 KiB part on a write fault, guard tells the parts (VICTORY_GUARD_PARTS)
+  - #1852 [OPEN] Barriers: VICTORY_UAV_FOLD=1 folds a call's unordered access barriers into one on every resource and drops the
+  - #1851 [OPEN] Waits: VICTORY_WAIT_SHARE=1 leaves out a title full wait when only bindings were made since the last one
+  - #1847 [OPEN] Device: methods 0x1c8/0x218 log their loose parts and metadata, VICTORY_LOOSE_PIPELINES=1 makes 0x218 compute 
+  - #1843 [OPEN] Depth planes from twins: VICTORY_PLANE_ASIDE=1 makes each pipeline on a thread of ours and leaves the plane as
+  - #1818 [OPEN] Shaders: VICTORY_RAW_HIGH=1 has an untracked high half in compute read memory as it stands
+  - #1816 [OPEN] Shaders: VICTORY_LDS_MESH_FREE=1 takes every LDS dword as inside in mesh programs, so outputs passed through t
+  - #1780 [OPEN] Card steps: places the title writes after sending are learned, and submissions with a fill there wait (the str
+  - #1776 [OPEN] GPU: VICTORY_QUIET_WAITS leaves out title and clamp waits after nothing that writes
+  - #1760 [OPEN] Refreshes in front: VICTORY_FRONT_SIFT sifts out the spans known to copy nothing on all threads before asking 
+  - #1756 [OPEN] Windows: card side given once a window is asked for in 2 or more frames, most asked first, behind VICTORY_CARD
+  - #1753 [OPEN] Shaders: VICTORY_UNIFORM_LOADS, a first-lane read of a buffer load from a uniform address and a slot nothing w
+  - #1749 [OPEN] Pipelines: VICTORY_LIBRARY_SHARDS=n spreads library loads over n read-only copies of the library (off by defau
+  - #1748 [OPEN] Pipelines: VICTORY_PIPELINE_ASKED_WORKERS=n adds workers that make only what draws wait on, never the early or
+  - #1746 [OPEN] Pipelines: VICTORY_LIBRARY_SAVE_AFTER_LOADS=1 keeps a busy save of the library from starting while a load runs
+  - #1729 [OPEN] Title memory by address: VICTORY_MEMORY_NO_WAIT puts off a page look while a submission asks the write watch, 
+  - #1705 [OPEN] Shadow: VICTORY_DUP_CENSUS logs once how much of the host copies holds the same bytes as another, the overlap,
+  - #1679 [OPEN] Pipeline library: VICTORY_LIBRARY_SAVE_MADE=N saves a library under 64 MB at launch in a burst too once N pipe
+  - #1583 [OPEN] Pipeline library: shared folder (VICTORY_LIBRARY_DIR) with a writer lock
+  - #888 [MERGED] Shaders: retain empty-EXEC guards around a reachable loop
+- 11-29 08:51 Marvisak/VIctory PRs updated:
+  - #3824 [OPEN] Shaders: with pair meetings, a 16-bit wave sum goes on in the block after each exchange of the halves (on #368
+- 11-29 08:51 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2022 [OPEN] [gpu]Textures: over the queue's line the card's sweep rule goes first, also while the PC's memory is tight (VI
+  - #2019 [OPEN] Main green again: the lane-read GPU test returns with no hardware device, and the half-meet cap uses checked_d
+  - #2018 [OPEN] Round unsigned shader conversions once (port of Marvisak/VIctory#2186)
+  - #2015 [OPEN] gpu: reclaim idle ahead buffers under pressure, back off on OOM/device removal, and report buffer OOMs
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #1977 [OPEN] Localize the F1 menu and fix Chinese text layout
+  - #1753 [OPEN] Shaders: VICTORY_UNIFORM_LOADS, a first-lane read of a buffer load from a uniform address and a slot nothing w
+  - #1609 [OPEN] Laptop (RTX 5060 8 GB, 8-core) findings: title watchdog quit, logging off the hot threads, ultraperformance in
+  - #1236 [OPEN] [FSR] Add support for FSR framegen and upscaling on AMD GPUs
+  - #894 [CLOSED] Shaders: guard divergent wave64 loop latches and fence flat UAV barriers
+  - #891 [CLOSED] GPU: deduplicate host ID3D12RootSignatures and cache OPTIONS19
+  - #884 [CLOSED] GPU: pool HostList device-local UAV buffers and wire ahead::card_if_ready
+  - #876 [CLOSED] GPU: pool persistently mapped ReadBack buffers and fix texback hazards
+  - #875 [CLOSED] GPU: serve unaligned root-CBV fill_scratch fills on the card in card_steps
+  - #849 [CLOSED] GPU, shaders: track shader buffer writes in a 64 KiB dirty-page bitmap (u250)
+  - #847 [CLOSED] GPU: query view-heap limit upfront and clamp host scissors to targets (#726)
+- 11-29 09:06 Marvisak/VIctory PRs updated:
+  - #3745 [OPEN] Offline RX 5700 XT launcher, diagnostics, and guarded texture profiles
+  - #3683 [OPEN] Shaders: groups of several console wave64s run in the console flow on 32-lane hosts (pair meetings)
+  - #3677 [OPEN] GPU: whole pages a copy's shaders wrote stay in the copy until a touch (VICTORY_OWNER, opt-in)
+  - #3676 [OPEN] GPU: indirect dispatches and executions that may store share clamp windows
+- 11-29 09:06 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2035 [OPEN] lifecycle: the fullscreen backdrop goes to the bottom of the stack once shown
+  - #2034 [OPEN] mesh_rest, gpudetile: through hlsl, the system compiler then DXC, as every helper
+  - #2033 [CLOSED] watch: a view mapped into a placeholder releases what was known of it as a hole
+  - #2018 [OPEN] Round unsigned shader conversions once (port of Marvisak/VIctory#2186)
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #1887 [OPEN] gpu: track physical-page ownership for alias_rt D3D12 aliasing barriers
+  - #1556 [OPEN] perf(gpu): batch no-op refreshes, lock-free ask_once fast path, and binary-search Journal::ahead
+  - #1543 [OPEN] GPU: small textures are cut from texture blocks of their own
+  - #1391 [OPEN] GPU: reuse retired staging buffers for oversized uploads
+  - #641 [OPEN] gpu: keep titles' copies of half a MiB on the card, not sixteen
+- 11-29 09:21 trustno1: 1279 new
+  - 4d98ca87 Merge the fork's main (README update) into the combine
+  - a1fe8350 Revert "Merge remote-tracking branch 'pr/479' into wave-1"
+  - cb696070 Combine fix-ups: controller prompts, F1 descriptions, merge and test repairs
+  - 4aef7607 Merge PR #1892 (openragee): a mods folder, every DLL in %LOCALAPPDATA%\victory\mods loaded before the title runs
+  - 1d5e66a8 Merge branch 'wave-4' into combined
+  - a347c633 known: #1268's recipes ignore #1651's walk_pipelines result (entries read so far stand)
+  - 263815fd card_steps: #1137's read spans take #1757's forwarded reads too (reads is mut)
+  - c5639bdb pipeline/host tests: #1839's empty_root returns the Arc blob; synthetic shaders fill #1776's writes and #1762's mirror; tables_done takes #1627's retire_resources
+  - 5624d66b streamline: #527's probes pass wave 6's mfg_loaded and fill #1106's Noted pose and scale
+  - 9f0d29c0 shadow: #1705's census runs in diagnostics builds only, as its functions are (memory() is also built for tests)
+  - b84622f9 shadow: #1756's idle sweep counts references of #1823's shared CardCpu only
+  - 562e7397 pipeline: #506's loose compute passes no #1681 loose trace to hand_out
+  - dcb413f6 descriptor: test's release_dynamic passes #1627's retire_resources
+  - cab11cbd draw: #1789's write-set walk reads #1204's RootViewBinding slots
+  - 6f5e4e10 compose: one Composer::format, which #1709 and #1837 both added
+  - edfbe806 ahead: #1725's test module renamed retry_tests beside #502's tests
+  - c430f1ec indirect: #728's WARP budget tests pass #1776's new wait argument to batch::record
+  - f604c6ff shadow: #1756's late window card side keeps its staging as #1823's CardCpu::Shared
+  - 08973436 host: Deferred::clear also resets #1848's constants and #1775's batch_writes
+  - 04c0a9be Merge branch 'wave-6'
+  - 3650fcda descriptor: #704's release_dynamic_batch passes #1627's retire_resources on
+  - 91475d45 Merge branch 'wave-5'
+  - c777d871 Merge branch 'wave-3' into combined
+  - 4e109ff5 host: Deferred::clear (#347) gives #884's pooled UAV scratch back, as its drop does
+  - 5236744d ahead: #884's test module renamed card_tests beside #502's tests
+  - 1a1edece shader: #479's scalar-split widen calls take #1006's WidenMode (All, as false meant)
+  - 49cec75b Merge branch 'wave-2' into combined
+  - b6212c33 wave-4: shader cache keys the translator switches #1504/#1537/#1538 added; #1510's slot tests follow the code
+  - 69c7746d Merge branch 'wave-1' into combined
+  - 41c89ebb Remove analysis.rs.orig, a conflict-resolution leftover of the #1527 merge
+  - 86a1681a Merge remote-tracking branch 'pr/1909' into wave-6
+  - 60600429 Merge remote-tracking branch 'pr/1908' into wave-6
+  - 3e3b4f79 Merge remote-tracking branch 'pr/1904' into wave-6
+  - 6cb1894f Merge remote-tracking branch 'pr/1903' into wave-6
+  - 6486076a Merge remote-tracking branch 'pr/1901' into wave-6
+  - e85fbe0d Merge remote-tracking branch 'pr/1897' into wave-6
+  - e055f9dc Merge remote-tracking branch 'pr/1888' into wave-6
+  - a332fa37 Merge remote-tracking branch 'pr/1887' into wave-6
+  - 446d7f34 Merge remote-tracking branch 'pr/1886' into wave-6
+  - ea1c1d24 Merge remote-tracking branch 'pr/1879' into wave-6
+- 11-29 09:21 foxhound: 1 new
+  - 6c67166 FoxHound v0.8.1: smoother frames, launcher at high display scaling, community fixes
+- 11-29 09:21 Marvisak/VIctory PRs updated:
+  - #3706 [OPEN] Formats: build texture copy runs from swizzle blocks
+  - #2706 [OPEN] victory-gpu: keep a pipeline library per translation, not one shared one (a translator edit destroyed a 926 MB
+- 11-29 09:21 DexNom/Victory PRs updated:
+  - #223 [OPEN] loader: validate unsafe pointers and sizes in the crash handler and DLL resolution
+  - #222 [OPEN] formats: clamp xma bit counts and skip non-frame-start packets
+  - #221 [OPEN] formats: reject under-sized and overlapping texture layouts
+  - #220 [OPEN] pe: bounds-check section and TLS parsing against malformed images
+- 11-29 09:21 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2043 [OPEN] Preserve coverage exports when applying early depth
+  - #2042 [OPEN] [pr-fix][rendering][NVIDIA] Fix missing intra-list aliasing barrier on first aliased RT write and make VICTORY
+  - #2039 [OPEN] cores: under Wine, the fast-core request is backed by an affinity mask
+  - #2038 [OPEN] victory-gpu: reclaim idle TEXTURES pool heaps over VRAM budget and critical commit
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1997 [OPEN] Add seven-language support to the F1 menu
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1909 [MERGED] Textures: skip unchanged linear plane uploads and lockless-first plane reads (VICTORY_PLANE_SAME, VICTORY_PLAN
+  - #1908 [MERGED] Watch: avoid VirtualQuery in write-fault waits using OPEN_DONE (VICTORY_FAULT_ASK)
+  - #1904 [MERGED] GPU: preserve pixel masks when linking oversized mesh shaders
+  - #1903 [MERGED] Build: export D3D12SDKVersion and D3D12SDKPath from GNU targets
+  - #1901 [MERGED] Keep explicitly empty shader settings separate from unset defaults in cache
+  - #1892 [MERGED] A mods folder: load every DLL in %LOCALAPPDATA%\victory\mods before the title runs
+  - #1888 [MERGED] GPU: guard real VRAM budget margin in room() (VICTORY_ROOM_REAL, from FoxHound v0.8)
+  - #1886 [MERGED] Reject zero workers in translate and shaders
+  - #1879 [MERGED] Shaders: Read uncompressed native records for embedded text shaders
+  - #1878 [MERGED] memory: keep a packed structure's pages when another one replaces it at the same address
+  - #1874 [MERGED] Avoid one-off threads for singleton shader inputs
+  - #1872 [MERGED] Run: a known build's missing game files are named before it runs (#421: +0x3e42541)
+  - #1870 [MERGED] The screen: a display request held for the whole run (a pad never counts as input)
+  - #1869 [MERGED] Launcher: warm used pipelines with the active play profile
+  - #1866 [MERGED] Shaders: mesh groups in whole console waves, mesh loop limits through the loop's exit, 16-bit writes over regi
+  - #1857 [MERGED] cores: lower victory-list priority on V-Cache CCD and move ahead workers off CCD0
+  - #1856 [MERGED] hle: downgrade refused-DLL log from WARN to INFO
+  - #1855 [MERGED] Shaders: the host LDS wait cap uses checked_div, so clippy's manual_checked_ops no longer stops the check
+  - #1854 [MERGED] Fresh tables: a table refused dynamic slots reads a run another list made this frame from the same records at 
+  - #1850 [MERGED] Residency: VICTORY_RESIDENT_LATER=1 asks new memory resident with EnqueueMakeResident, waited for before descr
+  - #1849 [MERGED] Late fills: with VICTORY_TEAM_FAST=1, fills of upload memory that only wait for flights are made on a thread o
+  - #1848 [MERGED] Constant views: VICTORY_CBV_ONCE=1 gives the views of the same bytes in a list one copy until it next writes t
+- 11-29 09:21 readmet3xt-lab/foxhound PRs updated:
+  - #39 [CLOSED] docs: add contribution, compliance, and interoperability guidance
+  - #37 [CLOSED] A mods folder: load every DLL in %LOCALAPPDATA%\victory\mods before the title runs
+  - #36 [CLOSED] victory-gpu: 16 MiB PC texture heap pool, upload buffer pooling, AVX2 non-temporal send, and CPU hot-path batc
+  - #32 [CLOSED] hle: VICTORY_FSR_RESET=1 resets FidelityFX upscale history (fixes ghosting)
+  - #31 [CLOSED] gpu: VICTORY_RESIDENCY_LIMITED=1 forces the smaller-PC memory budgets (RDNA2 device loss on 48 GB)
+  - #30 [CLOSED] gpu: VICTORY_SPLIT_SUBMIT=N splits large submissions (RDNA2 device loss)
+  - #25 [CLOSED] Shader cache: key on VICTORY_LOOPS_WAVE and VICTORY_LDS_FIRST_INIT
+  - #23 [CLOSED] XAsync: publish the final status before removing a completed call
+  - #22 [CLOSED] GPU: hash short PSO descriptions in one frame, borrow shader bytecode
+- 11-29 09:36 trustno1: 1 new
+  - 829188e9 Controller prompts: no key or mouse window message reaches the title in gamepad mode
+- 11-29 09:36 Marvisak/VIctory PRs updated:
+  - #2633 [OPEN] Shaders: wave64 compute programs run in 32-lane halves on hosts of 32-lane waves
+- 11-29 09:36 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2049 [OPEN] gpu: sparse copy_stale fast-path, Batch/card_steps hot caches, RT reserve settle-decay, and depth-plane twin U
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2045 [OPEN] GPU: dark blocks over the lower third of the picture at native 1440p on NVIDIA: tile lists cut at 65,535 group
+  - #2042 [OPEN] Make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC clearing is verified
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1897 [OPEN] Make every shader first on a new version's first start, and go by whether MFG Unlocker loaded
+  - #1887 [OPEN] test(gpu): honor VICTORY_D3D12_WARP in alias_rt D3D12 test
+  - #1876 [OPEN] mnk: recover from a poisoned mouse lock, and retry bindings that failed to load
+  - #1847 [OPEN] Device: methods 0x1c8/0x218 log their loose parts and metadata, VICTORY_LOOSE_PIPELINES=1 makes 0x218 compute 
+  - #1818 [OPEN] Shaders: VICTORY_RAW_HIGH=1 has an untracked high half in compute read memory as it stands
+  - #1816 [OPEN] Shaders: VICTORY_LDS_MESH_FREE=1 takes every LDS dword as inside in mesh programs, so outputs passed through t
+  - #1780 [OPEN] Card steps: places the title writes after sending are learned, and submissions with a fill there wait (the str
+  - #1776 [OPEN] GPU: VICTORY_QUIET_WAITS leaves out title and clamp waits after nothing that writes
+  - #1773 [OPEN] Water and Light Probe Shader Fix (Wave32 LDS Safety Proofs)
+  - #1756 [OPEN] Windows: card side given once a window is asked for in 2 or more frames, most asked first, behind VICTORY_CARD
+  - #1753 [OPEN] Shaders: VICTORY_UNIFORM_LOADS, a first-lane read of a buffer load from a uniform address and a slot nothing w
+  - #1746 [OPEN] Pipelines: VICTORY_LIBRARY_SAVE_AFTER_LOADS=1 keeps a busy save of the library from starting while a load runs
+  - #1709 [OPEN] Present: two planes are put together in the scene's own format, not 8-bit
+  - #1705 [OPEN] Shadow: VICTORY_DUP_CENSUS logs once how much of the host copies holds the same bytes as another, the overlap,
+  - #1700 [MERGED] Shaders: the ray-tracing structure builder's three wave64 programs on 32-lane hosts (exact, no write-only shor
+  - #1679 [OPEN] Pipeline library: VICTORY_LIBRARY_SAVE_MADE=N saves a library under 64 MB at launch in a burst too once N pipe
+  - #1633 [OPEN] Host: batch multi-span card rehash/compare passes (CARD_COMPARE_BATCH) and bitset piece joins
+  - #1583 [OPEN] Pipeline library: shared folder (VICTORY_LIBRARY_DIR) with a writer lock
+  - #1570 [OPEN] Input: native mouse aiming and vehicle controls from #1356
+  - #1566 [OPEN] Clippy gate: the eleven findings main's clippy cannot reach yet
+  - #1561 [OPEN] Reduce CPU lock contention across shadow merges, refreshes, and card sync
+  - #1539 [OPEN] Handle loader publication rename races
+  - #1510 [MERGED] Console API conformance: runtime, GPU, DirectStorage, XG, XMem and audio calls the title makes
+  - #1504 [MERGED] Wave64 programs exact on 32-lane cards (37 → 0 refused in shaders.rpf), upload guard, placed views over host
+  - #1448 [OPEN] Rig launcher: checks the PC, then plays with settings worked out for it
+- 11-29 09:52 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2056 [OPEN] gpu: the <= 12 GiB line says half a MiB, as the code does
+  - #2049 [OPEN] gpu: sparse copy_stale fast-path, Batch/card_steps hot caches, RT reserve settle-decay, and depth-plane twin U
+  - #1997 [OPEN] Add seven-language support to the F1 menu
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1952 [OPEN] Shaders: a skip around a loop stays only where lanes reach the scalars (#1914)
+  - #1562 [OPEN] Adaptive 16/8 MiB texture pool, block-aware idle eviction, and pop-in priority
+  - #1556 [OPEN] perf(gpu): batch no-op refreshes, lock-free ask_once fast path, and binary-search Journal::ahead
+  - #1391 [OPEN] GPU: reuse retired staging buffers for oversized uploads
+  - #1164 [MERGED] DLSS MODEL: "AUTO" — pick the right nvngx preset per resolution mode
+  - #1147 [CLOSED] gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and idle RT reclamation
+- 11-29 10:07 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2072 [OPEN] Shaders: share the per-key flight on cold cache misses
+  - #2063 [OPEN] gpu: avoid 6 MiB loose shadow windows for unaligned and sized root CBVs
+  - #2062 [OPEN] Preserve committed bytes in sparse texture reads
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+  - #2059 [OPEN] shader: intersect v_cndmask_b32 active masks with partial_active on 32-lane hosts
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2045 [CLOSED] GPU: dark blocks over the lower third of the picture at native 1440p on NVIDIA: tile lists cut at 65,535 group
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1998 [OPEN] Shadow: the arenas' card room follows the budget on a card of 12 GiB or less (#1962)
+  - #1935 [OPEN] Shaders: pair surface water lighting on Wave32 for F1 and CLI
+  - #1607 [MERGED] perf(cache): coalesce identical concurrent cache misses with self-cle…
+  - #1489 [MERGED] Read warm shader cache entries without a metadata probe
+- 11-29 10:22 Marvisak/VIctory PRs updated:
+  - #3826 [OPEN] Shaders: pack v_pack_b32_f16 halves with one Bfi
+- 11-29 10:22 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2092 [OPEN] Complete BC2 BCPack decoding and fix terminal lane scheduling
+  - #2083 [OPEN] docs: add AMD Radeon GPU guide (FSR 3, wave64, 8GB VRAM tuning)
+  - #2077 [OPEN] Frame clock: VICTORY_FRAME_INTERVAL_DRAWS keeps the title's own 30 for the opening animation, videos and menus
+  - #2076 [OPEN] Shaders: the divergent quad-read test checks broadcasts in full-lane blocks too
+  - #2075 [OPEN] Slot eviction: its own time is in its line (#1644)
+  - #2074 [OPEN] Loader: an allocation the system refuses is written to crashes.log
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1998 [OPEN] Shadow: the arenas' card room follows the budget on a card of 12 GiB or less (#1962)
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1937 [OPEN] gpu: placed-texture span lock skipped by default; texture-queue batch size tunable (VICTORY_QUEUE_BATCH_MAX)
+  - #1935 [OPEN] Shaders: pair surface water lighting on Wave32 for F1 and CLI
+  - #1847 [OPEN] Device: methods 0x1c8/0x218 log their loose parts and metadata, VICTORY_LOOSE_PIPELINES=1 makes 0x218 compute 
+  - #1843 [OPEN] Depth planes from twins: VICTORY_PLANE_ASIDE=1 makes each pipeline on a thread of ours and leaves the plane as
+  - #1780 [OPEN] Card steps: places the title writes after sending are learned, and submissions with a fill there wait (the str
+  - #1756 [OPEN] Windows: card side given once a window is asked for in 2 or more frames, most asked first, behind VICTORY_CARD
+  - #1749 [OPEN] Pipelines: VICTORY_LIBRARY_SHARDS=n spreads library loads over n read-only copies of the library (off by defau
+  - #1748 [OPEN] Pipelines: VICTORY_PIPELINE_ASKED_WORKERS=n adds workers that make only what draws wait on, never the early or
+  - #1746 [OPEN] Pipelines: VICTORY_LIBRARY_SAVE_AFTER_LOADS=1 keeps a busy save of the library from starting while a load runs
+  - #1705 [OPEN] Shadow: VICTORY_DUP_CENSUS logs once how much of the host copies holds the same bytes as another, the overlap,
+  - #1679 [OPEN] Pipeline library: VICTORY_LIBRARY_SAVE_MADE=N saves a library under 64 MB at launch in a burst too once N pipe
+  - #1583 [OPEN] Pipeline library: shared folder (VICTORY_LIBRARY_DIR) with a writer lock
+  - #1403 [OPEN] perf(host): overlap send upload copies with sync/check D3D12 recording in card_before
+  - #1279 [OPEN] perf(gpu): optimize card_steps planner, batched fill-to lookup, sorted writer search
+  - #128 [OPEN] Release profile: the program optimised as one unit (fat LTO, one codegen unit)
+- 11-29 10:37 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2116 [OPEN] [pr-performance] Safe copy: copies under 1 KiB by SSE2 moves, 3-4x faster small copies on Zen 2 (VICTORY_SMALL
+  - #2113 [OPEN] Fix false MFG Unlocker detection with ordinary mods
+  - #2108 [OPEN] Skip page faults for unread BVH nodes
+  - #2104 [OPEN] Textures: fingerprint all of a texture for heap rechecks (VICTORY_FULL_FINGERPRINT=1)
+  - #2103 [OPEN] Submissions: a reused batch empties its forwards and kept copies, and a forward takes a kept copy only if the 
+  - #2102 [OPEN] Textures: a slot keeps another texture of the same description only when its bytes match, by default, and on t
+  - #2095 [OPEN] [gpu] Reclaim orphaned pages after a packed RT structure shrinks
+  - #2019 [OPEN] Main green again: unwind_copy only with diagnostics, the lane-read GPU test returns with no hardware device
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1995 [OPEN] gpu: fade unusually bright diffuse probes on dim surfaces
+  - #1993 [OPEN] gpu: drop the presenter lock before recursing in present_planes
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1935 [OPEN] Shaders: pair surface water lighting on Wave32 for F1 and CLI
+  - #1853 [OPEN] Watch: descriptor heap blocks open by 4 KiB part on a write fault, guard tells the parts (VICTORY_GUARD_PARTS)
+  - #1852 [OPEN] Barriers: VICTORY_UAV_FOLD=1 folds a call's unordered access barriers into one on every resource and drops the
+  - #1851 [OPEN] Waits: VICTORY_WAIT_SHARE=1 leaves out a title full wait when only bindings were made since the last one
+  - #1753 [OPEN] Shaders: VICTORY_UNIFORM_LOADS, a first-lane read of a buffer load from a uniform address and a slot nothing w
+  - #1709 [OPEN] Present: two planes are put together in the scene's own format, not 8-bit
+  - #1581 [OPEN] Shader cache: translator key skips comments, tests and unrelated lock entries; prune unused entries
+  - #638 [CLOSED] descriptor: place title view slots past a capped (NVIDIA) host heap through a table
+- 11-29 10:52 Marvisak/VIctory PRs updated:
+  - #3826 [OPEN] Shaders: pack f16 halves with one Bfi (v_pack_b32_f16, v_cvt_pkrtz_f16_f32)
+- 11-29 10:52 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2138 [OPEN] GPU: interpolate aligned diffuse probe seams on continuous depth
+  - #2134 [OPEN] Match Xbox and keyboard prompts to the active input mode
+  - #2133 [OPEN] XMem: place a reservation above 128 GiB when nothing below has room (#2081)
+  - #2116 [OPEN] Safe copy: copies under 1 KiB by SSE2 moves, 3-4x faster small copies on Zen 2 (VICTORY_SMALL_COPY)
+  - #2108 [OPEN] Skip page faults for unread BVH nodes
+  - #2095 [OPEN] [gpu] Reclaim orphaned pages after a packed RT structure shrinks
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1935 [OPEN] Shaders: pair surface water lighting on Wave32 for F1 and CLI
+  - #1930 [OPEN] GPU: bound ambient air inscattering by local surface luminance (#1395)
+  - #1203 [OPEN] GPU: decode each shader once for both store classifications (#1055)
+  - #1067 [OPEN] Add F11 fullscreen toggle
+  - #724 [MERGED] Watch tests: the tests that guard views of their own run one at a time (11 to 2 failures in 64 runs under load
+- 11-29 11:07 Marvisak/VIctory PRs updated:
+  - #3828 [OPEN] Shaders: insert 16-bit results into their half with one Bfi
+  - #3827 [OPEN] Shaders: the SCC of an EXEC write is known past the branch on that EXEC
+  - #3745 [OPEN] Offline RX 5700 XT launcher, diagnostics, and guarded texture profiles
+- 11-29 11:07 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2165 [OPEN] Translator: lower six scalar and vector ALU instructions
+  - #2160 [OPEN] ambient: the light estimate's passes build under Proton (no isnan, system compiler, root signature apart)
+  - #2159 [CLOSED] Claude/admiring ride 3u3jde
+  - #2157 [OPEN] Add opt-in Windows DirectStorage staging for compressed reads
+  - #2156 [OPEN] Shaders: limit highlights on small dust sprites and preserve transmission
+  - #2148 [OPEN] Retry deferred ray-tracing builder pipelines
+  - #2143 [OPEN] The diagnostics build compiles again, and the frame replay plays recordings with aliasing barriers
+  - #2138 [OPEN] GPU: interpolate aligned diffuse probe seams on continuous depth
+  - #2133 [OPEN] XMem: place a reservation above 128 GiB when nothing below has room (#2081)
+  - #2063 [OPEN] gpu: avoid 6 MiB loose shadow windows for unaligned and sized root CBVs
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2011 [OPEN] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #1995 [OPEN] gpu: fade unusually bright diffuse probes on dim surfaces
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1625 [MERGED] Pipelines: driver compiles are admitted by memory, and put off rather than refused
+  - #1066 [CLOSED] (Opt-in, +1 fps in light scenes) Prepare the next submission while the last one is sent (VICTORY_SUBMIT_SPLIT,
+- 11-29 11:22 Marvisak/VIctory PRs updated:
+  - #3827 [OPEN] Shaders: the SCC of an EXEC write is known past the branch on that EXEC
+  - #3826 [OPEN] Shaders: pack f16 halves with one Bfi (v_pack_b32_f16, v_cvt_pkrtz_f16_f32)
+- 11-29 11:22 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2188 [OPEN] Stop waiting for deferred pipeline compiles
+  - #2179 [OPEN] README: where the cache and saves are, and how to move each (#810)
+  - #2175 [OPEN] host: rewire lock-free nothing_new_with and wide_chunk in refresh_front and flush_all
+  - #2174 [OPEN] descriptor: write-back strides/view-addresses table and lock-free placed address lookup in sync_heaps
+  - #2173 [OPEN] gpu: restore !busy check in slot_evict and Host::fetch_buffer step-down
+  - #2168 [OPEN] Keep the native launcher alive for F1 and warm-up restarts under Proton
+  - #2148 [OPEN] Retry deferred ray-tracing builder pipelines
+  - #2063 [OPEN] gpu: avoid 6 MiB loose shadow windows for unaligned and sized root CBVs
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2019 [OPEN] Main green again: unwind_copy only with diagnostics, the lane-read GPU test returns with no hardware device
+  - #2011 [CLOSED] Shaders: wave64 compute as one host wave of two lanes per thread; heap buffer descriptors read as numbers
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1823 [MERGED] Use pageable process memory for CPU-only GPU buffer mirrors
+  - #1676 [CLOSED] perf(gpu): single-pass ask_once, sorted ahead lookup, ask_once_active skip, and merged Shadow copied/ranged lo
+  - #1553 [OPEN] perf(host): honor VICTORY_WAIT_RESIDENT=textures for buffer pools and coalesce mapped() waits
+  - #1397 [OPEN] perf(host): parallelize HostList prelude recording and skip empty copying map
+  - #1358 [OPEN] perf(gpu): offload bury() COM drops off relay thread and batch dynamic slot releases
+- 11-29 11:38 Marvisak/VIctory PRs updated:
+  - #3829 [OPEN] Shaders: insert LDS d16 reads into their half with one Bfi
+  - #3828 [OPEN] Shaders: insert 16-bit results into their half with one Bfi
+- 11-29 11:38 DexNom/Victory PRs updated:
+  - #224 [OPEN] Shaders: in a pixel loop, a helper lane's v_readfirstlane_b32 reads its own value
+- 11-29 11:38 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2210 [OPEN] native_1440p: a 32:9 output (5120x1440) takes the display mode with it (on top of #2060)
+  - #2208 [OPEN] gpu: the diagnostics profile compiles again (the missing mb, and timing's shadow)
+  - #2207 [OPEN] Update play-rig.ps1
+  - #2203 [OPEN] Repair log paths in GitHub issue forms
+  - #2201 [OPEN] Present queue: VICTORY_PACE shows every frame for the same number of refreshes (on top of #1988)
+  - #2179 [OPEN] README: where the cache and saves are, and how to move each (#810)
+  - #2173 [OPEN] gpu: restore !busy check in slot_evict and Host::fetch_buffer step-down
+  - #2165 [OPEN] Translator: lower six scalar and vector ALU instructions
+  - #2160 [OPEN] ambient: the light estimate's passes build under Proton (no isnan, system compiler, root signature apart)
+  - #2148 [OPEN] Retry deferred ray-tracing builder pipelines
+  - #2133 [OPEN] XMem: place a reservation above 128 GiB when nothing below has room (#2081)
+  - #2103 [OPEN] Submissions: a reused batch empties its forwards and kept copies, and a forward takes a kept copy only if the 
+  - #2059 [OPEN] shader: intersect v_cndmask_b32 active masks with partial_active on 32-lane hosts
+  - #2043 [OPEN] Preserve coverage exports when applying early depth
+  - #2042 [OPEN] Make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC clearing is verified
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1273 [OPEN] Indirect dispatches: NVIDIA cards run the title's wide tile lists too
+- 11-29 11:53 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2236 [OPEN] BCPack: the test oracle reads BC7 dictionary entries as Tables::parse does
+  - #2234 [OPEN] Reclaim idle snapshot buffers under host memory pressure
+  - #2227 [OPEN] Keep the play log writing when the console stalls
+  - #2226 [OPEN] texture: SEEDS and HOST_WRITTEN behind a RwLock — asked of every texture read on every recording thread (3�
+  - #2225 [OPEN] Input & F1 menu: native map drag/pivot zoom, fwui hover focus, and F1 mouse controls
+  - #2223 [OPEN] DLSS at night: coloured fringes at dark edges against water reduced by about 92 %: the exposure is measured fr
+  - #2220 [OPEN] Preserve packed Wave32 scalar words in the adaptive shadow pass
+  - #2215 [OPEN] [gpu] Stage private RT arena edits without a permanent second CPU mirror
+  - #2203 [OPEN] Repair log paths in GitHub issue forms
+  - #2148 [OPEN] Retry deferred ray-tracing builder pipelines
+  - #2143 [OPEN] The diagnostics build compiles again, and the frame replay plays recordings with aliasing barriers
+  - #2133 [OPEN] XMem: place a reservation above 128 GiB when nothing below has room (#2081)
+  - #1570 [OPEN] Input: native mouse aiming and vehicle controls from #1356
+  - #1449 [CLOSED] perf: cut the layer's CPU and card-side overhead (14 changes, switch-gated)
+  - #1356 [OPEN] Native 1:1 mouse aiming, vehicle controls, pre-launch DLSS warm-up, and portable launcher
+- 11-29 12:08 Marvisak/VIctory PRs updated:
+  - #1315 [OPEN] Shaders, GPU: translate single-stream triangle geometry programs
+- 11-29 12:08 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2257 [OPEN] victory: follow the F1 controls choice for prompts (#2197)
+  - #2256 [OPEN] Preserve F1 settings when a save fails
+  - #2252 [OPEN] wide pool: opt-in job stealing and a cost-based first split (VICTORY_WIDE_STEAL=1)
+  - #2249 [OPEN] Preserve pending pipeline records on write failure
+  - #2248 [OPEN] Fading trees fix, and PC FSR 4 actually turning on for Series X
+  - #2246 [OPEN] Watch: VICTORY_AHEAD_GAP_KB, the gap ranges asked ahead are joined over (default unchanged)
+  - #2245 [OPEN] Key bindings: three small safeguards from #1365 (focus loss, failed save, default file)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2240 [OPEN] Reclaim idle GPU detile buffers under VRAM pressure
+  - #2223 [OPEN] DLSS at night: coloured fringes at dark edges against water reduced by about 92 %: the exposure is measured fr
+  - #2210 [OPEN] native_1440p: a 32:9 output (5120x1440) takes the display mode with it (on top of #2060)
+  - #2188 [OPEN] Stop waiting for deferred pipeline compiles
+  - #2165 [OPEN] Translator: lower six scalar and vector ALU instructions
+  - #2160 [OPEN] ambient: the light estimate's passes build under Proton (no isnan, system compiler, root signature apart)
+  - #2148 [OPEN] Retry deferred ray-tracing builder pipelines
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1927 [OPEN] VICTORY_WC_BAR=runs: write only the dwords the title changed into the mapped copy (fixes the #553 flicker)
+  - #1908 [MERGED] Watch: avoid VirtualQuery in write-fault waits using OPEN_DONE (VICTORY_FAULT_ASK)
+  - #1662 [MERGED] cores: the V-Cache placement of #1093 opt-in (VICTORY_CACHE_CORES=1): on a 9950X3D it costs 28 % of the median
+  - #1633 [OPEN] Host: batch multi-span card rehash/compare passes (CARD_COMPARE_BATCH) and bitset piece joins
+  - #1556 [OPEN] perf(gpu): batch no-op refreshes, lock-free ask_once fast path, and binary-search Journal::ahead
+  - #1472 [OPEN] GPU: retry texture staging with smaller blocks after out-of-memory
+  - #1391 [OPEN] GPU: reuse retired staging buffers for oversized uploads
+  - #1015 [OPEN] GPU: keep host pipeline libraries per adapter
+- 11-29 12:23 Marvisak/VIctory PRs updated:
+  - #3829 [OPEN] Shaders: insert LDS d16 reads into their half with one Bfi
+  - #3745 [OPEN] Offline RX 5700 XT launcher, diagnostics, and guarded texture profiles
+- 11-29 12:23 DexNom/Victory PRs updated:
+  - #225 [OPEN] Tests: overlapping POPS fragments update their pixel in primitive order (stacked on #61)
+- 11-29 12:23 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2283 [OPEN] Launcher: retry failed automatic shader preloads
+  - #2273 [OPEN] Keep submitted texture writes scoped to the resource lifetime
+  - #2267 [OPEN] Skip unused write-watch snapshots in refresh batches
+  - #2266 [OPEN] Resolve descriptor-derived shader addresses once per stage
+  - #2265 [OPEN] Keep folded Wave64 branches converged across EXEC restores
+  - #2263 [OPEN] XMem: hold room below 2^37 before DLSS starts, so the TileHeap fits (#2081)
+  - #2261 [OPEN] shader: prefer exact Wave32 before wave64 folding and cap eager fold at 255 host regs
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2236 [OPEN] BCPack: the test oracle reads BC7 dictionary entries as Tables::parse does
+  - #2220 [OPEN] Preserve packed Wave32 scalar words in the adaptive shadow pass
+  - #2210 [OPEN] native_1440p: a 32:9 output (5120x1440) takes the display mode with it (on top of #2060)
+  - #2160 [OPEN] ambient: the light estimate's passes build under Proton (no isnan, system compiler, root signature apart)
+  - #2148 [OPEN] Prepare deferred ray-tracing builder pipelines for restart
+  - #2143 [OPEN] The diagnostics build compiles again, and the frame replay plays recordings with aliasing barriers
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #1989 [OPEN] Persist first-use pipeline history without serializing the driver library
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+- 11-29 12:23 readmet3xt-lab/foxhound PRs updated:
+  - #41 [OPEN] Fix the workspace's clippy -D warnings on Rust 1.98.1
+  - #40 [OPEN] Opt-in hardware ray tracing on RT cores (DXR 1.1 RayQuery), off by default
+- 11-29 12:38 Marvisak/VIctory PRs updated:
+  - #2633 [OPEN] Shaders: wave64 compute programs run in 32-lane halves on hosts of 32-lane waves
+- 11-29 12:38 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2302 [OPEN] dstorage: a reopened file shares writing and deleting, not reading alone
+  - #2301 [OPEN] cores: VICTORY_HELPER_PRIORITY is no longer also the helpers' on/off switch
+  - #2300 [CLOSED] Quality-of-life fixes: skip the intro movies with A, and an on-screen shader compile counter
+  - #2299 [OPEN] Skip old title reads for fully overwritten textures
+  - #2298 [OPEN] Skip texture readbacks the CPU tiler cannot land
+  - #2296 [OPEN] F1 menu: keep a value set by hand in the setting's cycle
+  - #2289 [OPEN] Explain shader cache reuse and pipeline warm-up history
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2234 [OPEN] Reclaim idle snapshot buffers under host memory pressure
+  - #2220 [OPEN] Preserve packed Wave32 scalar words in the adaptive shadow pass
+  - #2175 [OPEN] host: rewire lock-free nothing_new_with and wide_chunk in refresh_front and flush_all
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #1989 [OPEN] Persist first-use pipeline history without serializing the driver library
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1145 [MERGED] Slot eviction takes textures picked by index that no shader sampled (VICTORY_SAMPLED_EVICT=1, draft, on #1074)
+  - #857 [CLOSED] Preserve facial-network half data through unsigned typed buffer views
+- 11-29 12:38 readmet3xt-lab/foxhound PRs updated:
+  - #41 [OPEN] Fix the workspace's clippy -D warnings on Rust 1.98.1
+  - #40 [OPEN] Opt-in hardware ray tracing on RT cores (DXR 1.1 RayQuery), off by default
+- 11-29 12:53 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2321 [OPEN] GPU: detile wide texture elements in one shader thread
+  - #2315 [OPEN] Add page and endpoint navigation to F1 menus
+  - #2314 [OPEN] Add named F1 settings profiles with save, load and restore
+  - #2313 [OPEN] Windows in card memory the CPU maps on 16 GB cards too, not only on small hosts (VICTORY_WINDOWS_BAR_MB=4096 w
+  - #2311 [OPEN] Shaders: reduce DXIL bitcode writer overhead
+  - #2309 [OPEN] native_1440p: size UI pool for 2560x1440 and query physical monitor size
+  - #2306 [OPEN] Prompts: Xbox buttons in gamepad mode, not keyboard keys
+  - #2305 [OPEN] draw: clear the host tracking when the host list or its epoch changed
+  - #2261 [OPEN] shader: prefer exact Wave32 before wave64 folding and cap eager fold at 255 host regs
+  - #2248 [OPEN] Fading trees fix, and PC FSR 4 actually turning on for Series X
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+- 11-29 13:09 Marvisak/VIctory PRs updated:
+  - #3830 [OPEN] Shaders: in the console flow, a lane-mask join takes no lane from an edge that brings a descriptor's address o
+  - #3745 [OPEN] Offline RX 5700 XT launcher, diagnostics, and guarded texture profiles
+  - #3516 [OPEN] GPU: takes make pages read-only outside the guard lock (VICTORY_GUARD_OUTSIDE, opt-in, draft for A/B)
+  - #3274 [OPEN] GPU: a texture read knows its memory has no writer without the texture map's lock
+  - #3177 [OPEN] HLE: physical pages come from 2 MiB sections, so remaps stop waiting on Windows' large-page worker
+  - #2372 [OPEN] Shaders: 16-bit gradient samples (_g16) and a16 independently, in decoding and lowering (#1116)
+- 11-29 13:09 DexNom/Victory PRs updated:
+  - #226 [OPEN] Shaders: a conditional branch to the next instruction is one edge (restores upstream 1ed26e5)
+- 11-29 13:09 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2340 [OPEN] Tools: victory-probe holds the world clock for comparable runs, and bench.ps1 runs them unattended
+  - #2338 [OPEN] Textures: the card detile buffer is leased per list and pooled between (VICTORY_DETILE_LEASE=1)
+  - #2336 [OPEN] GPU: reuse weighted terms in ambient light gather
+  - #2335 [OPEN] Pipelines: three quarters of the processors make pipelines, at most 24
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2332 [OPEN] DirectStorage: a head read too big for staging lets the next lane start (VICTORY_DSTORAGE_STAGING_NEXT=1)
+  - #2331 [OPEN] DirectStorage: a poll of a pending status entry waits a little for it to be written (VICTORY_DSTORAGE_POLL_WAI
+  - #2330 [OPEN] Loose pipelines: a 0x218 container that does not translate fails the call, so the title uses its own DXBC
+  - #2313 [OPEN] Windows in card memory the CPU maps on 16 GB cards too, not only on small hosts (VICTORY_WINDOWS_BAR_MB=4096 w
+  - #2309 [OPEN] native_1440p: size UI pool for 2560x1440 and query physical monitor size
+  - #2261 [OPEN] shader: prefer exact Wave32 before wave64 folding and cap eager fold at 255 host regs
+  - #2252 [OPEN] wide pool: opt-in job stealing and a cost-based first split (VICTORY_WIDE_STEAL=1)
+  - #2245 [OPEN] Key bindings: three small safeguards from #1365 (focus loss, failed save, default file)
+  - #2236 [OPEN] BCPack: the test oracle reads BC7 dictionary entries as Tables::parse does
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+- 11-29 13:09 readmet3xt-lab/foxhound PRs updated:
+  - #41 [OPEN] Fix the workspace's clippy -D warnings on Rust 1.98.1
+- 11-29 13:24 Marvisak/VIctory PRs updated:
+  - #3834 [OPEN] Shaders: 16-bit vertex inputs are unpacked into the low half (revives #1519, fixes #1512)
+  - #3833 [OPEN] HLE: timed GameInput recording and replay (VICTORY_INPUT_RECORD / VICTORY_INPUT_REPLAY)
+  - #3832 [OPEN] GPU: RwLock SHADER_HEAPS, shard HostHeap::kept, and batch dynamic slot release
+  - #3831 [OPEN] GPU: inline CBV/placed records, wait-free ShapeArena, and RwLock ViewMap
+- 11-29 13:24 DexNom/Victory PRs updated:
+  - #217 [CLOSED] Shaders: lower v_cvt_off_f32_i4 (restores upstream 78c1267)
+- 11-29 13:24 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2365 [OPEN] Shaders: lower v_mov_b32 and v_cndmask_b32 abs/neg modifiers bitwise
+  - #2361 [OPEN] gpu: reclaim idle superseded and slot-pinned dead render targets
+  - #2360 [OPEN] gpu: scope indirect clamp UAV barriers to source, count, and budget buffers
+  - #2359 [OPEN] gpu: deduplicate per-list ambient gather, scope UAV barriers, and widen mean/gather warps
+  - #2358 [OPEN] shader: accept purely commutative non-returning 32-bit integer LDS atomics in Wave32 regions
+  - #2357 [OPEN] shader: fold shift-mask, masked bitwise, associative mul, and complement ops in DXIL opt
+  - #2353 [OPEN] Document RTX 4070 profiling findings
+  - #2352 [OPEN] Localize F1 profiles and paging with English-by-default selection
+  - #2351 [OPEN] F1 menu: a held Up or Down moves on by itself
+  - #2349 [OPEN] Retry pending texture uploads after temporary allocation failure
+  - #2346 [OPEN] Host lists: the present can run on a thread of its own (VICTORY_PRESENT_THREAD, off by default) + RTX 4060 Ti 
+  - #2347 [OPEN] Charge the first texture upload only after admission
+  - #2342 [OPEN] Card steps: VICTORY_LEARN_FORGET lets go of a learned page found the same after 8 waits
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2309 [OPEN] native_1440p: size UI pool for 2560x1440 and query physical monitor size
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2234 [OPEN] Reclaim idle snapshot buffers under host memory pressure
+  - #2148 [OPEN] Prepare deferred ray-tracing builder pipelines for restart
+  - #2060 [OPEN] native_1440p: size UI pool for fixed 2560x1440 targets on non-16:9 monitors
+  - #2042 [OPEN] Make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC clearing is verified
+  - #1147 [CLOSED] gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and idle RT reclamation
+- 11-29 13:24 readmet3xt-lab/foxhound PRs updated:
+  - #41 [OPEN] Fix the workspace's clippy -D warnings on Rust 1.98.1
+- 11-29 13:39 Marvisak/VIctory PRs updated:
+  - #3834 [OPEN] Shaders: 16-bit vertex inputs are unpacked into the low half (revives #1519, fixes #1512)
+  - #3832 [OPEN] GPU: RwLock SHADER_HEAPS, shard HostHeap::kept, and batch dynamic slot release
+  - #3629 [OPEN] Formats: walk paired XMA overlap samples directly
+  - #3405 [OPEN] GPU: a list lends the host copy it read to its next reads of the texture (no shared lock or refcount per textu
+  - #3275 [OPEN] GPU: draws find the views their tables hold without the view registry's lock
+  - #3274 [OPEN] GPU: a texture read knows its memory has no writer without the texture map's lock
+  - #3124 [OPEN] Shaders: an SDWA WORD_0 result with UNUSED_SEXT is sign-extended (#823)
+  - #2398 [OPEN] Shaders, GPU: link over-budget mesh and pixel shaders under D3D12's 32 KiB output limit
+- 11-29 13:39 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2390 [OPEN] hle: the title's VirtualProtect forwards only the CPU protection; the GPU bits are noted either way
+  - #2389 [OPEN] shader: lane_uniform no longer calls lane-dependent results alike
+  - #2387 [OPEN] shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - #2386 [OPEN] Diagnostics build compiles again
+  - #2381 [OPEN] Loader: verify OpenThread owner PID before reading thread stack
+  - #2380 [OPEN] Shaders/IR: give buffer_gl0_inv and buffer_gl1_inv no register effects
+  - #2372 [OPEN] Slot eviction: hang probe and stack dump, compute protection, opt-in guards, memory by holder
+  - #2371 [OPEN] FSR 3 frame generation: the presenter sleeps and waits for its fence instead of spinning (VICTORY_FSR_PACING)
+  - #2368 [OPEN] LDS bounds exemption: whole 16-digit hashes only, and with_program restores the thread state (follow-up to #93
+  - #2369 [OPEN] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2358 [OPEN] shader: accept purely commutative non-returning 32-bit integer LDS atomics in Wave32 regions
+  - #2263 [OPEN] XMem: hold room below 2^37 before DLSS starts, so the TileHeap fits (#2081)
+  - #2261 [OPEN] shader: prefer exact Wave32 before wave64 folding and cap eager fold at 255 host regs
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2236 [OPEN] BCPack: the test oracle reads BC7 dictionary entries as Tables::parse does
+  - #2234 [OPEN] Reclaim idle snapshot buffers under host memory pressure
+  - #2220 [OPEN] Preserve packed Wave32 scalar words in the adaptive shadow pass
+  - #2063 [OPEN] gpu: avoid 6 MiB loose shadow windows for unaligned and sized root CBVs
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1773 [OPEN] Water and Light Probe Shader Fix (Wave32 LDS Safety Proofs)
+  - #1504 [MERGED] Wave64 programs exact on 32-lane cards (37 → 0 refused in shaders.rpf), upload guard, placed views over host
+  - #1382 [OPEN] Add native Graphics settings alongside F1
+  - #1298 [OPEN] perf(gpu): cut submitting-thread CPU overhead in refreshes, card_steps, safecopy, and list recycling
+- 11-29 13:54 Marvisak/VIctory PRs updated:
+  - #3835 [OPEN] Fix divide-by-zero crash when FidelityFX returns 0 jitter phase count
+  - #3834 [OPEN] Shaders: 16-bit vertex inputs are unpacked into the low half (revives #1519, fixes #1512)
+  - #385 [OPEN] Shaders: track every incoming edge of a lane-mask phi
+- 11-29 13:54 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2421 [OPEN] shader: order cross-half UAV write-then-read in wave64 compute without lane reads
+  - #2419 [OPEN] BCPack's reference oracle reads BC7 dictionary indices as f9de61c5 made the decoder read them
+  - #2416 [OPEN] HLE: wait for in-flight monitor callbacks in XTaskQueueUnregisterMonitor
+  - #2414 [OPEN] Preserve the current frame's graphics pipeline wait budget
+  - #2413 [OPEN] Use completed GPU feedback for texture visibility
+  - #2412 [OPEN] Preserve adjacent pixels during partial texture readback
+  - #2411 [OPEN] Fix texture upload offsets and packed RGB mip sizes
+  - #2409 [OPEN] 1440p output: UI pool sized for 2560x1440 targets at every output size (start crash on non-16:9 monitors)
+  - #2404 [OPEN] 32:9 at 1080 lines: a 3840-wide output takes the display mode with it too
+  - #2402 [OPEN] HLE: preserve non-S_OK success HRESULTs in xasync::finished
+  - #2400 [OPEN] Series X ultrawide aspect selector and automatic memory budgets
+  - #2398 [OPEN] Loader: clear XMM0 in ReturnZero thunk stubs for floating-point imports
+  - #2395 [OPEN] GPU: ignore depth-stencil clears whose host flags mask to zero
+  - #2390 [OPEN] hle: the title's VirtualProtect forwards only the CPU protection; the GPU bits are noted either way
+  - #2389 [OPEN] shader: lane_uniform no longer calls lane-dependent results alike
+  - #2387 [OPEN] shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - #2386 [OPEN] Diagnostics build compiles again
+  - #2381 [OPEN] Loader: verify OpenThread owner PID before reading thread stack
+  - #2361 [OPEN] gpu: reclaim idle superseded and slot-pinned dead render targets
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2313 [OPEN] Windows in card memory the CPU maps on 16 GB cards too, not only on small hosts (VICTORY_WINDOWS_BAR_MB=4096 w
+  - #2263 [OPEN] XMem: hold room below 2^37 before DLSS starts, so the TileHeap fits (#2081)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2160 [OPEN] ambient: the light estimate's passes build under Proton (no isnan, system compiler, root signature apart)
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2022 [CLOSED] [gpu]Textures: over the queue's line the card's sweep rule goes first, also while the PC's memory is tight (VI
+  - #1887 [OPEN] test(gpu): honor VICTORY_D3D12_WARP in alias_rt D3D12 test
+  - #1773 [OPEN] Water and Light Probe Shader Fix (Wave32 LDS Safety Proofs)
+  - #1382 [OPEN] Add native Graphics settings alongside F1
+- 11-29 14:10 Marvisak/VIctory PRs updated:
+  - #3837 [OPEN] Fallback to standard root signature flags when directly-indexed flags (0xc00/0xc01) are refused
+  - #2398 [OPEN] Shaders, GPU: link over-budget mesh and pixel shaders under D3D12's 32 KiB output limit
+- 11-29 14:10 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2447 [OPEN] Run, HLE: keep late-loaded title DLLs private until DllMain succeeds and unload on bind failure
+  - #2445 [OPEN] Settings menu: a LANGUAGE line, Chinese drawn with the host's font
+  - #2443 [OPEN] play: --set wins over the saved VICTORY_MENU_* values
+  - #2441 [OPEN] HLE: retain DirectStorage file references across queued reads
+  - #2439 [OPEN] XMem tests: the range-lock read test runs alone against the tests that copy mappings (9 in 10 runs failed)
+  - #2437 [OPEN] HLE: reject failed GetLogicalDrives() mask when mounting virtual drives
+  - #2435 [OPEN] HLE: succeed DisableThreadLibraryCalls for pseudo-module handles
+  - #2434 [OPEN] Linux/Proton: restart victory.exe directly without PowerShell (Fixes #1954)
+  - #2433 [OPEN] gpu: join copy_beside before placed_copy/publish in submit split and note batch writes on shader_writes
+  - #2432 [OPEN] shader: use bitwise IUGE in scrub_nan and zero NaN in clamp_hdr
+  - #2430 [OPEN] PE: require IAT slots to lie inside a file-backed section
+  - #2426 [OPEN] hle(dsp): synchronize XDspSubmitCommand and publish Status atomically
+  - #2423 [OPEN] HLE: wait for in-flight lifecycle callbacks on unregister
+  - #2411 [OPEN] Fix texture upload offsets and packed RGB mip sizes
+  - #2409 [OPEN] 1440p output: UI pool sized for 2560x1440 targets at every output size (start crash on non-16:9 monitors)
+  - #2380 [OPEN] Shaders/IR: give buffer_gl0_inv and buffer_gl1_inv no register effects
+  - #2365 [OPEN] Shaders: lower v_mov_b32 and v_cndmask_b32 abs/neg modifiers bitwise
+  - #2346 [OPEN] Host lists: the present can run on a thread of its own (VICTORY_PRESENT_THREAD, off by default) + RTX 4060 Ti 
+  - #2236 [OPEN] BCPack: the test oracle reads BC7 dictionary entries as Tables::parse does
+  - #2173 [OPEN] gpu: restore !busy check in slot_evict and Host::fetch_buffer step-down
+  - #2148 [OPEN] Prepare deferred ray-tracing builder pipelines for restart
+  - #2063 [OPEN] gpu: route unaligned loose root CBVs to scratch without allocating shadow::LOOSE windows
+  - #2059 [OPEN] shader: intersect v_cndmask_b32 active masks with partial_active on 32-lane hosts
+  - #2043 [OPEN] Preserve coverage exports when applying early depth
+  - #2042 [OPEN] Make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC clearing is verified
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1972 [OPEN] s_lshl<n>_add_u32 sets SCC to its carry
+  - #1939 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA (port of Marvisak/VIctory#
+  - #1938 [OPEN] Card kept awake no more while Reflex paces frames (the 14 fps lock)
+- 11-29 14:25 Marvisak/VIctory PRs updated:
+  - #1262 [OPEN] Shaders: double-precision add, mul, fma, min, max, compares and conversions (stacked on #416)
+- 11-29 14:25 DexNom/Victory PRs updated:
+  - #227 [OPEN] Shaders: LDS accesses past the program's allocation read 0 and drop writes (port of upstream eabb6b8)
+- 11-29 14:25 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2475 [OPEN] Bench: read the frame line's new "draws or dispatches" wording
+  - #2473 [OPEN] Shaders: bind a zero dword for empty root-constant slices
+  - #2469 [OPEN] Fix/driver pipeline retry after 2188
+  - #2468 [OPEN] Formats: recover texel coordinates in configured XOR texture layouts
+  - #2465 [OPEN] Shaders, GPU: clamp immediate static sampler MipLODBias to D3D12 bounds
+  - #2462 [OPEN] Shaders: apply bitwise modifiers to v_cmp_class_f32 source operands
+  - #2461 [OPEN] Opt in to sparse backing for large title physical pools on Windows
+  - #2459 [OPEN] Controller prompts: no key caps over the pad's buttons in gamepad mode
+  - #2458 [OPEN] Preload window: the shader step's percentage moves again
+  - #2455 [OPEN] Under Wine: title pages shown with the host's mmap, and renderer port 1's heap opened in place (VICTORY_WINE_M
+  - #2450 [OPEN] docs: correct the watchdog's thread start and the +0x3e42541 cause
+  - #2443 [OPEN] play: --set wins over the saved VICTORY_MENU_* values
+  - #2409 [OPEN] 1440p output: UI pool sized for 2560x1440 targets at every output size (start crash on non-16:9 monitors)
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2313 [OPEN] Windows in card memory the CPU maps on 16 GB cards too, not only on small hosts (VICTORY_WINDOWS_BAR_MB=4096 w
+  - #2210 [OPEN] native_1440p: a 32:9 output (5120x1440) takes the display mode with it (on top of #2060)
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1877 [OPEN] Draw: a held slot does not walk the pages first (part of #1521)
+  - #1555 [OPEN] Mesh fallback for GPUs without mesh shaders
+- 11-29 14:40 Marvisak/VIctory PRs updated:
+  - #3839 [OPEN] Hooks: track .githooks/pre-commit as executable so the policy hook runs
+  - #3745 [OPEN] Offline RX 5700 XT launcher, diagnostics, and guarded texture profiles
+  - #3401 [OPEN] Shaders: the SCC of a lane-mask operation, read as data, is whether the mask is not zero
+  - #2854 [OPEN] CI: a check that did not run must not read as passing
+- 11-29 14:40 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2497 [OPEN] Shaders: require EXEC coverage when tracing VALU address operands
+  - #2496 [OPEN] F2 explainer: draws skipped on purpose are not "shaders that cannot be converted yet"
+  - #2495 [OPEN] F1 menu: RELAY's help says 0 turns frame generation off (#2425)
+  - #2493 [OPEN] Textures on a full card: small levels instead of waiting (VICTORY_SMALL_WHEN_FULL)
+  - #2491 [OPEN] Shaders: track SGPR origins across cancelling s_xor_b32/b64 swaps
+  - #2487 [OPEN] Shaders: track s_add_u32 with src_scc in address high halves
+  - #2486 [OPEN] Fix slot_evict busy race, highest_shader_model adapter reuse, card_steps test isolation, and launcher scripts
+  - #2484 [OPEN] Shaders: evaluate centroid reads with evalCentroid when mixed with center
+  - #2482 [OPEN] README-foxhound: links resolve from docs/
+  - #2481 [CLOSED] Feature/sync upstream
+  - #2479 [OPEN] Shaders: multiply all three PSV0 thread dimensions and keep output maxima in mesh_stride
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #2469 [OPEN] Fix/driver pipeline retry after 2188
+  - #2449 [OPEN] composer: make the root signature in code, so it works under Wine without DXC
+  - #2445 [CLOSED] Settings menu: a LANGUAGE line, Chinese drawn with the host's font
+  - #2441 [OPEN] HLE: retain DirectStorage file references across queued reads
+  - #2439 [OPEN] XMem tests: the range-lock read test runs alone against the tests that copy mappings (9 in 10 runs failed)
+  - #2430 [OPEN] PE: require IAT slots to lie inside a file-backed section
+  - #2426 [OPEN] hle(dsp): synchronize XDspSubmitCommand and publish Status atomically
+  - #2369 [OPEN] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1935 [OPEN] Shaders: pair surface water lighting on Wave32 for F1 and CLI
+  - #971 [MERGED] victory-gpu: ray-tracing arenas count against their own most, not the windows' card room
+  - #888 [MERGED] Shaders: retain empty-EXEC guards around a reachable loop
+- 11-29 14:55 dgcoolfox: 2 new
+  - f7b7da3 Pipelines of earlier runs are made at their first use, not at creation (VICTORY_EARLY_LIST=1: as before)
+  - 970dc2b RDNA 2 on Windows: the relay all off by default, as VICTORY_RELAY=0; play.ps1 sets the poke
+- 11-29 14:55 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2534 [OPEN] Reflections: the alpha layer's miss program runs again (blocks on glass)
+  - #2532 [OPEN] Compose: keep filtered source rectangles inside their crop
+  - #2531 [OPEN] GPU: clear unused RTFormats slots and clamp NumRenderTargets
+  - #2530 [OPEN] shadow: avoid redundant locks, wide_each allocs, and per-page dirty/counter churn in refresh hot path
+  - #2529 [OPEN] descriptor: stamp draw-tabled slots before queueing and batch removals in draw::tables
+  - #2527 [OPEN] Document Windows error 206 on cached title DLL load under PIX
+  - #2526 [OPEN] Keep 2560x1440 when the monitor is not 16:9
+  - #2524 [OPEN] native_1440p: size UI pool for 16:9 targets and keep taller screens 16:9
+  - #2522 [OPEN] Shaders: decode cube-array slice and face in image lowering
+  - #2512 [OPEN] perf(host): coalesce contiguous CPU copies across lists
+  - #2511 [OPEN] perf(gpu): reclaim idle textures on submit thread
+  - #2510 [OPEN] perf(list): hash duplicate-list lookups
+  - #2509 [OPEN] perf(host): parallelize many small copy runs
+  - #2508 [OPEN] perf(pipeline): cap workers on tight-RAM hosts
+  - #2504 [OPEN] perf(gpu): use pre-snapshotted ahead list in refresh sift paths (~7900 journal lock acquisitions/frame → ~48
+  - #2501 [OPEN] Shaders: lower ds_permute_b32 and ds_nop
+  - #2500 [OPEN] F1 menu tests: the ones that change the environment run one at a time
+  - #2498 [OPEN] Diagnostics build: define mb() in copystat, stop the stage timer shadowing timing()
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #2455 [OPEN] Under Wine: title pages shown with the host's mmap, and renderer port 1's heap opened in place (VICTORY_WINE_M
+  - #2369 [OPEN] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2175 [OPEN] host: rewire lock-free nothing_new_with and wide_chunk in refresh_front and flush_all
+  - #2048 [OPEN] Diagnostics build: missing MB helper in the windows-cut line, and timing() shadowed in submit
+  - #2001 [OPEN] Add rebased paired Wave64 fallback for 32-lane hosts
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1802 [MERGED] Host: VICTORY_SETTLE_UNLOCKED=1 waits for the relay's landings in settle_now without the submission lock
+  - #1702 [OPEN] Linux/Wine: run with the system Wine and vkd3d-proton, with DLSS and frame generation
+  - #1562 [OPEN] Adaptive 16/8 MiB texture pool, block-aware idle eviction, and pop-in priority
+- 11-29 15:10 dgcoolfox: 11 new
+  - d7700db Merge PR #170: README: credit Dathinel/victory-4gb
+  - a23c8e5 Merge PR #169: play-proton.sh: 768 MB kept for render targets on NVIDIA
+  - e17b7e4 Merge PR #167: watch: the placeholder tests run under Wine too
+  - 451925f Merge PR #165: GPU: preserve disjoint small linear texture views
+  - 118e5a2 Merge PR #168: texture: the first upload's aliasing barrier only for textures in a block
+  - 342cfbe Hair strands' programs run by default (VICTORY_HAIR=0: left out)
+  - 56edd9f README: credit Dathinel/victory-4gb for the 4 GB measurements and -SkipRayWork
+  - 8ad076a play-proton.sh: 768 MB kept for render targets on NVIDIA, not 1,536
+  - 8096455 watch: the placeholder tests run under Wine too
+  - 14755f4 texture: the first upload's aliasing barrier only for textures in a block
+  - 43ec622 GPU: preserve disjoint small linear texture views
+- 11-29 15:10 Marvisak/VIctory PRs updated:
+  - #3716 [OPEN] Shaders: scale unnormalized sample gradients and honor FORCE_UNNORMALIZED
+  - #3663 [OPEN] Shaders: lower v_permlane16_b32 and v_permlanex16_b32 outside full-wave sections
+- 11-29 15:10 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2551 [OPEN] GPU: start allocation_info running alignment at 1
+  - #2549 [OPEN] victory-gpu: bound let_go_idle sweep and back off empty slot_evict pa…
+  - #2548 [OPEN] Frame generation artifacts fix (aliased render targets off, #1917 #2247), FAST INPUT, F1 profiles, swap buffer
+  - #2547 [OPEN] GPU: reject overflowing rectangle vertex ranges
+  - #2545 [OPEN] Prompts follow the controls: keys under mouse and keyboard, pad butto…
+  - #2543 [OPEN] Textures: XOR modes detiled from one address part per axis (x3.8-4.5)
+  - #2542 [OPEN] GPU: keep bound render and depth targets alive on command lists
+  - #2538 [OPEN] GPU memory: split the copy admission from its allocation, and use the title's own backing where it can be open
+  - #2535 [OPEN] GPU: disable implicit stream depth test without a DSV format
+  - #2534 [CLOSED] Reflections: the alpha layer's miss program runs again (blocks on glass)
+  - #2504 [OPEN] perf(gpu): use pre-snapshotted ahead list in refresh sift paths (~7900 journal lock acquisitions/frame → ~48
+  - #2500 [OPEN] F1 menu tests: the ones that change the environment run one at a time
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #2469 [OPEN] Fix/driver pipeline retry after 2188
+  - #2334 [OPEN] RTX 5060 8 GB / 6-core Ryzen / 16 GB: refreshes at submit on several threads, 8 GB and 16 GB launcher defaults
+  - #2305 [OPEN] draw: clear the host tracking when the host list or its epoch changed
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2156 [OPEN] Shaders: limit highlights on small dust sprites and preserve transmission
+  - #1298 [OPEN] perf(gpu): cut submitting-thread CPU overhead in refreshes, card_steps, safecopy, and list recycling
+- 11-29 15:25 Marvisak/VIctory PRs updated:
+  - #3841 [OPEN] GPU: CreateDerivedPipelineStateX patches stream state
+  - #3840 [OPEN] Shaders: materialize lane-mask SCC as data
+  - #3401 [OPEN] Shaders: the SCC of a lane-mask operation, read as data, is whether the mask is not zero
+- 11-29 15:25 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2566 [OPEN] overlay: a failed box is retried when the picture changes
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2556 [OPEN] GPU: bound shadow buffer lookup by maximum registered size instead of 64 entries
+  - #2554 [OPEN] Avoid temporary allocations when binding render targets
+  - #2553 [OPEN] GPU: implement ClearState on command lists
+  - #2063 [OPEN] gpu: route unaligned loose root CBVs to scratch without allocating shadow::LOOSE windows
+  - #1994 [OPEN] gpu: fix transient RT aliasing barriers, DiscardResource, and 64 KiB alignment
+  - #1988 [OPEN] Present: the swap chain on a queue of its own (VICTORY_PRESENT_QUEUE=1)
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+- 11-29 15:41 Marvisak/VIctory PRs updated:
+  - #3841 [OPEN] GPU: CreateDerivedPipelineStateX patches stream state
+- 11-29 15:41 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2586 [OPEN] compilemem: skip learning when private bytes are unavailable (#2408)
+  - #2585 [OPEN] Loader: resume late faults through recorded console instruction replacements (#2393)
+  - #2583 [OPEN] GameInput: native mouse and keyboard no longer hide the XInput pad (#2436)
+  - #2581 [OPEN] run: gate play::load_mods() behind #[cfg(windows)] and execute
+  - #2580 [OPEN] Stop long freezes on pipeline compiles
+  - #2578 [OPEN] compilemem: isolate transient compile spikes & guard deferred compiles from refused/retry
+  - #2577 [OPEN] Deduplicate LIVE pipeline tracking and honor VICTORY_LIBRARY_DIR + writer lock in compact()
+  - #2576 [OPEN] play: respect last-wins unset for VICTORY_FORCE_MFG_RTX40
+  - #2571 [OPEN] Benchmark tools: compare VIctory play sessions and sample memory
+  - #2570 [OPEN] Report dynamic descriptor allocation pressure
+  - #2569 [OPEN] faultbook: the window's end writes the book once
+  - #2568 [OPEN] diagnostics: the build compiles again
+  - #2567 [OPEN] panel: F3 gathered on a thread of its own, every 10 ms
+  - #2548 [OPEN] Frame generation artifacts fix (aliased render targets off, #1917 #2247), FAST INPUT, F1 profiles, swap buffer
+  - #2334 [OPEN] VIctory performance (RTX 5060 8 GB): submit thread, textures, and memory
+  - #2263 [OPEN] XMem: hold room below 2^37 before DLSS starts, so the TileHeap fits (#2081)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2063 [OPEN] gpu: route unaligned loose root CBVs to scratch without allocating shadow::LOOSE windows
+  - #1715 [MERGED] Draws: fresh tables with no constant views are shared by a frame's lists, refcounted (VICTORY_SHARED_TABLES=1)
+  - #1556 [OPEN] perf(gpu): batch no-op refreshes, lock-free ask_once fast path, and binary-search Journal::ahead
+- 11-29 15:56 Marvisak/VIctory PRs updated:
+  - #3843 [OPEN] Shaders: pack d16 buffer format loads with one Bfi
+  - #3840 [OPEN] Shaders: materialize lane-mask SCC as data
+  - #2978 [OPEN] Shaders: whole-wave sections follow binary64 sums (WaveActiveSum of a double)
+- 11-29 15:56 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2608 [OPEN] gpu: gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - #2607 [OPEN] gpu: compact unpublished RemapQueue bursts and advance cursor on empty refreshes
+  - #2606 [OPEN] gpu: scope card-compare and card-steps prelude UAV barriers to touched buffers
+  - #2605 [OPEN] perf(descriptor): batch texture recheck claims in heap_textures pass
+  - #2604 [OPEN] perf(watch): single-pass ask_once with hoisted OWNED/tell_watch and KEPT fast-path skips
+  - #2600 [OPEN] gpu: levels on demand on a budget up to 12 GiB, not 8
+  - #2599 [OPEN] diagnostics: add performance log analyzer
+  - #2593 [OPEN] Diagnostics build: compile again
+  - #2591 [OPEN] victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - #2588 [OPEN] findings: what a 12 GB card does with Series X, and where its Series S frame goes
+  - #2587 [OPEN] [pr-perf] Eliminate per-submission allocation churn and O(N^2) grouping in card_before, card_record, and send:
+  - #2586 [OPEN] compilemem: skip learning when private bytes are unavailable (#2408)
+  - #2527 [CLOSED] Document Windows error 206 on cached title DLL load under PIX
+  - #2439 [OPEN] XMem tests: the range-lock read test runs alone against the tests that copy mappings (9 in 10 runs failed)
+  - #2433 [OPEN] gpu: join copy_beside before placed_copy/publish in submit split and note batch writes on shader_writes
+  - #2432 [OPEN] shader: use bitwise IUGE in scrub_nan and zero NaN in clamp_hdr
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2357 [OPEN] shader: fold shift-mask, masked bitwise, associative mul, and complement ops in DXIL opt
+  - #2334 [OPEN] VIctory performance (RTX 5060 8 GB): submit thread, textures, and memory
+  - #2188 [OPEN] Stop waiting for deferred pipeline compiles
+  - #2019 [OPEN] Main green again: unwind_copy only with diagnostics, the lane-read GPU test returns with no hardware device
+  - #1382 [OPEN] Add native Graphics settings alongside F1
+  - #1279 [OPEN] perf(gpu): optimize card_steps planner, batched fill-to lookup, sorted writer search
+- 11-29 16:11 dgcoolfox: 10 new
+  - bba0594 shader: TRANSLATOR_VERSION 8 (exact float max/min/median rewrites from VIctory-NVIDIA); their switches in the cache key
+  - 92bbd73 Shaders: exact rewrites of float maximum, minimum and median on any host
+  - 059d401 Shaders: lower addresses with two computed terms
+  - 6f633e4 Shaders: computed_with and read_as_number indexed once per lowering (39f0 translate 25 s to 2.6 s)
+  - 006a54d GPU: a small allocation failure no longer ends the title
+  - 9178779 Restrict title DLL loading to simple file names
+  - 8abcf20 Handle loader publication rename races
+  - 2100add Handle cache publication rename races
+  - e0e9ffc Pipeline library: a save the host has no memory for waits for a later one instead of aborting the process
+  - 1573ae6 Relay: a wait for landings with the line empty and its wait not met gives up and is counted, no longer waits forever
+- 11-29 16:11 Marvisak/VIctory PRs updated:
+  - #961 [OPEN] Shaders, GPU: draw mesh pipelines without mesh shaders through a compute fallback (#3)
+- 11-29 16:11 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2623 [OPEN] shader: coalesce single-pred blocks and fold dead diamonds in DXIL opt
+  - #2620 [OPEN] Restore Windows CI on main
+  - #2618 [OPEN] GPU: buffer lookups also look through the buffers over 1 MiB when the 64 entries below an address hold none of
+  - #2616 [OPEN] gpu: a pipeline refused for want of memory is asked for again, not refused for the run
+  - #2615 [OPEN] Policy: the size-limit test checks the size limit itself
+  - #2614 [OPEN] Console instructions: a fault raced by its own patch runs the new bytes
+  - #2571 [OPEN] Benchmark tools: compare VIctory play sessions and sample memory
+  - #2369 [OPEN] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2334 [OPEN] VIctory performance (RTX 5060 8 GB): submit thread, textures, and memory
+  - #1715 [MERGED] Draws: fresh tables with no constant views are shared by a frame's lists, refcounted (VICTORY_SHARED_TABLES=1)
+  - #1142 [CLOSED] Add a logo support
+  - #818 [CLOSED] Ambient: hold the resolved reflections to the light around (glowing eyes and floors indoors)
+- 11-29 16:26 Marvisak/VIctory PRs updated:
+  - #3845 [OPEN] HLE: mapping the pages a range already shows changes nothing
+  - #3409 [OPEN] Tested merge candidate: open PRs added a batch at a time, each batch built, tested and run on the title (repla
+  - #2978 [OPEN] Shaders: whole-wave sections follow binary64 sums (WaveActiveSum of a double)
+- 11-29 16:26 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2642 [OPEN] Avoid false DLSS requirement warning for FSR 4
+  - #2638 [OPEN] Play: the kept RAM's hard minimum is let go before the PC runs out
+  - #2636 [OPEN] Calibrate replay GPU timing and report resource usage
+  - #2635 [CLOSED] Diag r49 r53
+  - #2633 [OPEN] texture: the spare detile pool trims under pressure
+  - #2632 [OPEN] Test display-plane view selection in default builds
+  - #2630 [OPEN] Prompts follow CONTROLS: no key caps in GAMEPAD and DUALSENSE modes
+  - #2628 [OPEN] Bench: a run without -RayTracing is recorded as "default", not "default (on)"
+  - #2620 [OPEN] Restore Windows CI on main
+  - #2616 [OPEN] gpu: a pipeline refused for want of memory is asked for again, not refused for the run
+  - #2369 [OPEN] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2334 [OPEN] VIctory performance (RTX 5060 8 GB): submit thread, textures, and memory
+  - #2252 [OPEN] wide pool: heaviest-first ordering with an automatic choice (VICTORY_WIDE_STEAL=auto, opt-in)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2188 [OPEN] Stop waiting for deferred pipeline compiles
+  - #2108 [OPEN] Skip page faults for unread BVH nodes
+  - #1727 [OPEN] HDR10 output on HDR displays (F1: HDR)
+  - #1236 [OPEN] [FSR] Add support for FSR framegen and upscaling on AMD GPUs
+  - #611 [OPEN] Added save after prologue so it's easier to run the tests and the gam…
+- 11-29 16:41 Marvisak/VIctory PRs updated:
+  - #3847 [OPEN] xtask: frames, a run's frame time from its log and an A/B of runs
+- 11-29 16:41 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2657 [OPEN] Lowvram/evict guard
+  - #2656 [OPEN] host/shadow: coalesce pending-gap watches, lock-free sifting, parallel preludes, and ASK_FIRST fix
+  - #2655 [OPEN] watch: lock-free DirectStorage stream notices and soft-view guard fast paths
+  - #2654 [OPEN] Files: CreateFileW and CreateFile2 no longer crash on a null path
+  - #2653 [OPEN] VIctory Studio: a window inside victory.exe (library, shader preload, live switches, sessions)
+  - #2651 [OPEN] Cover painted texture recheck lifetime
+  - #2650 [OPEN] Watch: range_lock's first read does not undo a set_range_lock that came in meanwhile
+  - #2647 [OPEN] Optimize submission write-watch, card_steps planning, range-scoped Batch invalidation, and async landing
+  - #2646 [OPEN] Compose test: an sRGB BGRX plane gets the plain UNORM view, as every sRGB plane does since 95f6ef0f
+  - #2638 [OPEN] Play: the kept RAM's hard minimum is let go before the PC runs out
+  - #2633 [OPEN] texture: the spare detile pool trims under pressure
+  - #2618 [OPEN] GPU: buffer lookups also look through the buffers over 1 MiB when the 64 entries below an address hold none of
+  - #2616 [OPEN] gpu: a pipeline refused for want of memory is asked for again, not refused for the run
+  - #2614 [OPEN] Console instructions: a fault raced by its own patch runs the new bytes
+  - #2608 [OPEN] gpu: gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - #2607 [OPEN] gpu: compact unpublished RemapQueue bursts and advance cursor on empty refreshes
+  - #2591 [OPEN] victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - #2588 [OPEN] findings: what a 12 GB card does with Series X, and where its Series S frame goes
+  - #2585 [OPEN] Loader: resume late faults through recorded console instruction replacements (#2393)
+  - #2569 [OPEN] faultbook: the window's end writes the book once
+  - #2568 [CLOSED] diagnostics: the build compiles again
+  - #2567 [OPEN] panel: F3 gathered on a thread of its own, every 10 ms
+  - #2566 [OPEN] overlay: a failed box is retried when the picture changes
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2433 [OPEN] gpu: join copy_beside before placed_copy/publish in submit split and note batch writes on shader_writes
+  - #2432 [OPEN] shader: use bitwise IUGE in scrub_nan and zero NaN in clamp_hdr
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2369 [CLOSED] Frame-generation noise, glass and surface reflection noise, controller prompts, diagnostics build
+  - #2252 [OPEN] wide pool: heaviest-first ordering with an automatic choice (VICTORY_WIDE_STEAL=auto, opt-in)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+- 11-29 16:56 Marvisak/VIctory PRs updated:
+  - #3848 [OPEN] GPU: retire regenerable memory under pressure
+  - #2134 [OPEN] GPU tests: a world frame's preparing at the published volumes (benchmark)
+- 11-29 16:56 DexNom/Victory PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 16:56 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2678 [OPEN] Avoid double rounding in shader float-to-integer conversion
+  - #2676 [OPEN] Preserve Z offsets in 3D texture samples
+  - #2671 [OPEN] Curb host commit thrashing and widen ReBAR BAR headroom on <=16 GiB RAM systems
+  - #2666 [OPEN] Descriptor: views past the capped heap are counted and shown (part of #2625)
+  - #2665 [OPEN] GPU: reduce submit-thread work tracking pending refreshes
+  - #2664 [OPEN] Cutscene faces on AMD: reads after a group barrier see other waves' writes
+  - #2657 [OPEN] Lowvram/evict guard
+  - #2633 [OPEN] texture: the spare detile pool trims under pressure
+  - #2569 [OPEN] faultbook: the window's end writes the book once
+  - #2567 [OPEN] panel: F3 gathered on a thread of its own, every 10 ms
+  - #2566 [OPEN] overlay: a failed box is retried when the picture changes
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2504 [OPEN] perf(gpu): use pre-snapshotted ahead list in refresh sift paths (~7900 journal lock acquisitions/frame → ~48
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #2334 [OPEN] VIctory performance (RTX 5060 8 GB): submit thread, textures, and memory
+  - #2261 [OPEN] shader: prefer exact Wave32 before wave64 folding and cap eager fold at 255 host regs
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #1727 [OPEN] HDR10 output on HDR displays (F1: HDR)
+  - #888 [MERGED] Shaders: retain empty-EXEC guards around a reachable loop
+  - #734 [MERGED] Docs: show how to select a GPU by name
+  - #611 [CLOSED] Added save after prologue so it's easier to run the tests and the gam…
+- 11-29 17:12 DexNom/Victory PRs updated:
+  - #228 [OPEN] GPU: the snapshot pool's limit can be raised with VICTORY_SNAPSHOT_POOL_MB
+- 11-29 17:12 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2690 [OPEN] prompts: leave the title's pad pictures alone when the pad is the input
+  - #2689 [OPEN] fullscreen: keep the picture's proportions on Alt+Enter, bars over the monitor
+  - #2687 [OPEN] Skip AMD SDK setup when FSR frame generation is disabled
+  - #2686 [OPEN] docs: windows-memory says what the reserve does since PR #76
+  - #2685 [OPEN] docs: the 8 GB card's knobs, where the trouble section is
+  - #2684 [OPEN] residency: the commit pressure lines scale with the limit
+  - #2683 [OPEN] windows: the CPU-mapped bar scales down on an eight-GiB card
+  - #2682 [OPEN] CI: both clippy passes and the tests green again
+  - #2633 [OPEN] texture: the spare detile pool trims under pressure
+  - #2569 [OPEN] faultbook: the window's end writes the book once
+  - #2567 [OPEN] panel: F3 gathered on a thread of its own, every 10 ms
+  - #2566 [OPEN] overlay: a failed box is retried when the picture changes
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2504 [OPEN] perf(gpu): use pre-snapshotted ahead list in refresh sift paths (~7900 journal lock acquisitions/frame → ~48
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #2252 [OPEN] wide pool: heaviest-first ordering with an automatic choice (VICTORY_WIDE_STEAL=auto, opt-in)
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2223 [CLOSED] DLSS at night: coloured fringes at dark edges against water reduced by about 92 %: the exposure is measured fr
+- 11-29 17:12 readmet3xt-lab/foxhound PRs updated:
+  - #49 [OPEN] docs: add minimal compliance and interoperability revision (follow-up to #39)
+- 11-29 17:27 trustno1: 1 new
+  - 55d06914 Spam: remove posts that link downloads (file hosts, programs, other repositories' releases, attached fix archives)
+- 11-29 17:27 dgcoolfox: 3 new
+  - 6ec6bb8 Merge PR #164: GPU: compact committed mip fallbacks when sparse residency is enabled
+  - 09a523c GPU: retain compact texture views until uploads complete
+  - fc3bae9 GPU: compact committed mip fallbacks with sparse residency enabled
+- 11-29 17:27 Marvisak/VIctory PRs updated:
+  - #3396 [OPEN] GPU: cut pipeline creation allocations and CPU overhead
+  - #3376 [OPEN] HLE rpcrt4: fix GUID brace parsing and UuidToString OOM handling
+  - #3139 [OPEN] GPU: batch dirty heap page ranges under one diff pass in sync_heaps
+  - #2736 [OPEN] Formats: speed up GFX10 tiled texture copies up to 2.4x
+  - #2030 [OPEN] Shaders: round D16 image reads according to the bound texture format
+  - #1970 [CLOSED] GTA VI: first approach with the title memory mirror (draft, for reference)
+  - #1965 [CLOSED] GTA VI: all local work to reach the lit world, on current main (draft)
+  - #1962 [CLOSED] GPU: make placed-texture heap slots that shaders actually read
+- 11-29 17:27 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2703 [OPEN] shader: fold guarded-demand selects, bitcast-through-select, and known-And/Or nested selects
+  - #2702 [OPEN] shader: deduplicate sampled-texture marks along dominated IR paths
+  - #2697 [OPEN] Throttle texture COPY uploads under GPU contention
+  - #2694 [OPEN] Scripts: the one-click start and bench.ps1 read the F1 settings in VICTORY_HOME
+  - #2690 [CLOSED] prompts: leave the title's pad pictures alone when the pad is the input
+  - #2689 [OPEN] fullscreen: keep the picture's proportions on Alt+Enter, bars over the monitor
+  - #2686 [OPEN] docs: windows-memory says what the reserve does since PR #76
+  - #2685 [OPEN] docs: the 8 GB card's knobs, where the trouble section is
+  - #2684 [OPEN] residency: the commit pressure lines scale with the limit
+  - #2683 [OPEN] windows: the CPU-mapped bar scales down on an eight-GiB card
+  - #2682 [OPEN] CI: both clippy passes and the tests green again
+  - #2671 [OPEN] Curb host commit thrashing and widen ReBAR BAR headroom on <=16 GiB RAM systems
+  - #2653 [OPEN] VIctory Studio: a window inside victory.exe (library, shader preload, live switches, sessions)
+  - #2633 [OPEN] texture: the spare detile pool trims under pressure
+  - #2581 [OPEN] run: gate play::load_mods() behind #[cfg(windows)] and execute
+  - #2569 [OPEN] faultbook: the window's end writes the book once
+  - #2567 [OPEN] panel: F3 gathered on a thread of its own, every 10 ms
+  - #2566 [OPEN] overlay: a failed box is retried when the picture changes
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2353 [OPEN] Document RTX 4070 profiling findings
+  - #2305 [OPEN] draw: clear the host tracking when the host list or its epoch changed
+  - #2244 [OPEN] feat(ui): add localizable F1/F2/F3 overlays with complete Chinese catalog and Unicode glyph rendering
+  - #2188 [OPEN] Stop waiting for deferred pipeline compiles
+  - #2049 [OPEN] gpu: sparse copy_stale fast-path, Batch/card_steps hot caches, RT reserve settle-decay, and depth-plane twin U
+- 11-29 17:42 Marvisak/VIctory PRs updated:
+  - #3850 [OPEN] GPU: preserve title dirty marks after equal marked-page reads
+  - #3848 [OPEN] GPU: retire regenerable memory under pressure
+  - #3845 [OPEN] HLE: mapping the pages a range already shows changes nothing
+  - #3843 [OPEN] Shaders: pack d16 buffer format loads with one Bfi
+  - #3832 [OPEN] GPU: RwLock SHADER_HEAPS, shard HostHeap::kept, and batch dynamic slot release
+  - #3831 [OPEN] GPU: inline CBV/placed records, wait-free ShapeArena, and RwLock ViewMap
+- 11-29 17:42 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2732 [OPEN] Fix the Windows diagnostics build
+  - #2731 [OPEN] Warm: pipelines are marked done by what is in them, so a translator setting remakes only the pipelines it chan
+  - #2730 [OPEN] Retain original color and depth backing owners per recording list
+  - #2728 [OPEN] Verify GPU completion before publishing or retiring work
+  - #2725 [OPEN] Reserve Windows placeholders with PAGE_NOACCESS
+  - #2724 [OPEN] Check the whole backing before idle texture eviction and preserve eviction totals
+  - #2723 [OPEN] hle(xmem): bifurcate <128 GiB VA space, reserve upper-32 GiB guard slab, and add map-time ceiling guard (#2356
+  - #2722 [OPEN] launcher: reconcile play-foxhound.ps1 defaults with play.rs + derived parity guard (#2323, #1922)
+  - #2721 [OPEN] gpu(list): low-water, hysteresis-capped idle-list pressure trim (#756)
+  - #2720 [OPEN] gpu(descriptor): atomic sparse candidate index for HostHeap::slots_showing (#1644)
+  - #2718 [OPEN] launcher: default non-FG texture room to 86% of DXGI budget (#1578)
+  - #2717 [OPEN] gpu: 3-tier memguard commit admission, pagefile-growth headroom, and non-blocking reclaim (#2319, #2308)
+  - #2713 [OPEN] Add direct-run launcher for diagnosing play startup regressions
+  - #2686 [OPEN] docs: windows-memory says what the reserve does since PR #76
+  - #2685 [OPEN] docs: the 8 GB card's knobs, where the trouble section is
+  - #2684 [OPEN] residency: the commit pressure lines scale with the limit
+  - #2682 [OPEN] CI: both clippy passes and the tests green again
+  - #2665 [OPEN] GPU: reduce submit-thread work tracking pending refreshes
+  - #2656 [OPEN] host/shadow: coalesce pending-gap watches, lock-free sifting, parallel preludes, and ASK_FIRST fix
+  - #2647 [OPEN] Optimize submission write-watch, card_steps planning, range-scoped Batch invalidation, and async landing
+  - #2599 [OPEN] diagnostics: add performance log analyzer
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2504 [OPEN] perf(gpu): use pre-snapshotted ahead list in refresh sift paths (~7900 journal lock acquisitions/frame → ~48
+  - #2493 [OPEN] Textures on a full card: small levels instead of waiting (VICTORY_SMALL_WHEN_FULL)
+  - #2478 [OPEN] Shaders: accept loose metadata version 0x0403 (same layout as v3, fixes #2362)
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1930 [OPEN] GPU: bound ambient air inscattering by local surface luminance (#1395)
+  - #1236 [OPEN] [FSR] Add support for FSR framegen and upscaling on AMD GPUs
+  - #1199 [MERGED] docs/linux-proton: longer runs on an RTX 4090 (vkd3d-proton master, Xid 13/109, gamescope WSI)
+- 11-29 17:57 Marvisak/VIctory PRs updated:
+  - #3571 [OPEN] Shaders: a test of lane-mask loops at a triangle edge (ignored: defect)
+  - #3569 [OPEN] GPU: report CPU preparation in slow submission warnings
+  - #3409 [OPEN] Tested merge candidate: open PRs added a batch at a time, each batch built, tested and run on the title (repla
+- 11-29 17:57 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2761 [OPEN] perf(dstorage): add native file read staging
+  - #2760 [OPEN] Rig launcher: workstation RTX cards get the settings of their real generation
+  - #2755 [OPEN] Add an optional Simplified Chinese F1 menu
+  - #2751 [OPEN] Record and replay integer UAV clears
+  - #2747 [OPEN] Reuse finished texture blocks for streamed coarse views under pressure
+  - #2746 [OPEN] FSR 3 frame generation: a menu's full-screen blur starts its history again (weapon wheel cracks)
+  - #2745 [OPEN] Write watch: guarded view memory asked unguarded asks no kernel
+  - #2744 [OPEN] Diagnostics builds compile again
+  - #2743 [OPEN] Memory guard: a compile put off is no refused pipeline, and the explainer says so
+  - #2739 [OPEN] Title files: open them by the name their folder gives them (SMB shares)
+  - #2734 [OPEN] GameInput: route captured mouse to the virtual pad in AUTO
+  - #2682 [OPEN] CI: both clippy passes and the tests green again
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2386 [OPEN] Diagnostics build compiles again
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1978 [OPEN] Preserve DLSS Frame Generation inputs through presentation
+  - #1926 [OPEN] GPU: leave out water light by default on 32-lane wave hosts (#739)
+  - #1571 [MERGED] Trees: the instance culling given the wave-wide form (trees and bushes missing at a distance)
+  - #1558 [MERGED] play-foxhound.ps1: victory.exe's NVIDIA and AMD files are found too
+  - #1557 [MERGED] Slot eviction: a slot another thread is making is not waited for (a freeze with the sampled marks)
+- 11-29 17:57 readmet3xt-lab/foxhound PRs updated:
+  - #50 [OPEN] [pr-feature] Cap speculative texture heaps under local budget pressure (opt-in)
+  - #26 [OPEN] Windows 10 support: load the D3D12 Agility SDK runtime from a D3D12 folder
+- 11-29 18:12 Marvisak/VIctory PRs updated:
+  - #3852 [OPEN] GPU and Shader Test Improvements
+  - #3591 [OPEN] Test/shader random vs ms
+- 11-29 18:12 DexNom/Victory PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 11-29 18:12 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2777 [OPEN] Keep Series S playable on 8 GB cards
+  - #2776 [OPEN] Memory: windows of title memory in place over the page pool, soft writes (12-13 GB at copies' speed under Prot
+  - #2773 [OPEN] Preload window: strip the log's colour codes before reading a line
+  - #2772 [OPEN] Clippy: main's other 29 victory-gpu and victory-hle findings (with #2019 and #2486, the gate is clean)
+  - #2770 [OPEN] gpu: depth-test-only draws leave the depth twin alone; held texture slots by a flag bit
+  - #2766 [OPEN] Fix the start-up crash on ultrawide monitors: size the UI pool for the 16:9 UI targets the title makes
+  - #2765 [OPEN] Add Simplified Chinese to the F1 menu
+  - #2764 [OPEN] Reflections: clear the left-out miss program's output instead of leaving earlier frames' bytes (#2440)
+  - #2686 [OPEN] docs: windows-memory says what the reserve does since PR #76
+  - #2684 [OPEN] residency: the commit pressure lines scale with the limit
+  - #2682 [OPEN] CI: both clippy passes and the tests green again
+  - #2657 [OPEN] Lowvram/evict guard
+  - #2565 [OPEN] panel: a re-shown panel starts its window over
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #2340 [OPEN] Tools: victory-probe holds the world clock for comparable runs, and bench.ps1 runs them unattended
+  - #1981 [OPEN] PC display settings in the game's own Settings menu: Video rows, a Graphics tab, frame generation while playin
+  - #1952 [OPEN] Shaders: a skip around a loop stays only where lanes reach the scalars (#1914)
+  - #1944 [OPEN] 8 GB cards: no first uploads past the budget, render targets resident first
+  - #1926 [OPEN] GPU: leave out water light by default on 32-lane wave hosts (#739)
+  - #1504 [MERGED] Wave64 programs exact on 32-lane cards (37 → 0 refused in shaders.rpf), upload guard, placed views over host
+- 11-29 18:12 readmet3xt-lab/foxhound PRs updated:
+  - #51 [OPEN] Memory: windows of title memory in place over the page pool, soft writes (12-13 GB at copies' speed under Prot
+- 11-29 18:27 Marvisak/VIctory PRs updated:
+  - #3823 [OPEN] Shaders: with pair meetings, a lane mask joined with a number is exchanged where the mask is written (on #3683
+  - #3822 [OPEN] Shaders: a divergent aggregated atomic aggregates per host half in wave64 emulation
+  - #3595 [OPEN] GPU: VICTORY_NO_DRIVER_CACHE switches the driver's shader cache off for the run
+  - #3594 [OPEN] GPU: count explicit copy-back ranges in frame diagnostics
+  - #3571 [OPEN] Shaders: a test of lane-mask loops at a triangle edge (ignored: defect)
+- 11-29 18:27 trustno1-coder/VIctory-NVIDIA PRs updated:
+  - #2798 [OPEN] Prompts: PlayStation symbols with VICTORY_PROMPTS=playstation, drawn in memory like the key caps
+  - #2797 [OPEN] Avoid creating the GPU detiler for CPU texture staging
+  - #2796 [OPEN] Plan front refreshes in the submission list walk
+  - #2795 [OPEN] Texture refresh: query for newer writes without copying page records
+  - #2792 [OPEN] CI: repair Clippy gate after 11.29.01 combine
+  - #2788 [OPEN] Diag/build fixes
+  - #2787 [OPEN] Pc optimizations
+  - #2785 [OPEN] fix(shader-info): report scan failures and safely save dumps
+  - #2783 [OPEN] gpu, scripts: fix 5s VirtualQuery frame-pacing spikes, glass reflection specks, and 6-core thread sizing
+  - #2779 [OPEN] Describe skipped work accurately in the F2 advisor
+  - #2764 [OPEN] Reflections: clear the left-out miss program's output instead of leaving earlier frames' bytes (#2440)
+  - #2657 [OPEN] Lowvram/evict guard
+  - #2392 [OPEN] memguard: count pagefile growth as commit left, as residency does
+  - #1897 [OPEN] Make every shader first on a new version's first start, and go by whether MFG Unlocker loaded
+  - #1592 [MERGED] Ambient: keep the traced diffuse light in a band while ray tracing runs (VICTORY_AMBIENT_RT, off by default)
+  - #1504 [MERGED] Wave64 programs exact on 32-lane cards (37 → 0 refused in shaders.rpf), upload guard, placed views over host
+- 11-29 18:27 readmet3xt-lab/foxhound PRs updated:
+  - #40 [OPEN] Opt-in hardware ray tracing on RT cores (DXR 1.1 RayQuery), off by default

@@ -16,7 +16,8 @@ set VICTORY_CAPTURE=
 set VICTORY_RELAY=2
 set GAMELOCK_PRIO=0
 set VICTORY_DLSS=quality
-set VICTORY_FRAMEGEN=1
+rem FG off until play-rt6 (lead 11-29 16:45: on play-rt5 FG renders 14 fps to show 28; off renders 24)
+set VICTORY_FRAMEGEN=0
 set VICTORY_BVH_BUILDER=1
 rem The title has its own hang watchdog: a stall of 20-30 s (the ray-tracing builder right after the world loads,
 rem psmoke_fae18da_1305) made it crash. Off for this build.
@@ -27,7 +28,9 @@ set VICTORY_D3D12_BACKGROUND=0
 set VICTORY_STREAMLINE_DIR=%USERPROFILE%\gta\ext\sdk\streamline-v2.14.16\bin\x64
 rem Room for the ray-tracing builder's memory, reserved at start (without it: stalls of seconds, a crash on load).
 set VICTORY_ARENAS_MB=2048
-set PLAY_REF=local/play-rt3
+set VICTORY_PLACED_ORDER=1
+set VICTORY_PLACED_FILLS=1
+set PLAY_REF=local/play-rt5
 cd /d %USERPROFILE%\gta\ext
 echo Starting GTA VI: correct-ray-tracing build (experimental, slow).
 "C:\Program Files\Git\bin\bash.exe" $HOME/gta/harness/play_vg6.sh >> %USERPROFILE%\gta\ext\run_play_rt.log 2>&1

@@ -80,3 +80,10 @@
   "pages that had no copy" per frame does not track warmth (warm 33-359, cold 51-400).
   Step 2: local/play-rt3cap e5ee78fe (play-rt3 + the play-rt2cap patch, diff-of-diffs empty), rtw3c x3: capsule f2700
   of Shade a53a7977 only, before-state READS=all; diff tool rtq/rt2/shadein.py (per-input zero share/mean/hash).
+- A5 result (11-29 08:00) rtw3c x3 (play-rt3cap e5ee78fe, same env + capsule): wall R/B median rtw3c1 2.23 WARM (bins
+  1.68-2.25, above console 1.84; wall visibly orange, dark blotch on L wall), rtw3c2 1.32 cool->cold (ended f2987,
+  worst 1851 ms), rtw3c3 1.11 cool->COLD. play-rt3 total 8 runs: 1 warm / 7 cool-cold (rt2: 3 warm / 4 of 7).
+  Capsules NOT usable: VICTORY_CAPSULE_AFTER=0 also turns off before-states (capsule_cap.rs ~1406 returns when
+  afters are off): 2 Shade dispatches, 0 before/texture events. Redo needs AFTER on (or a before-only switch).
+  PARKED 11-29 08:00 (lead: focus moved to RT speed). Next if resumed: rtw3c rerun without AFTER=0, then
+  rtq/rt2/shadein.py r_warm vs r_cold (tool tested on cggi4/5: cache textures 1280x2560 R16F zero share .17 vs .27).

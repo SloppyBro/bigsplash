@@ -1,4 +1,4 @@
-# harness/: what is where (updated 2026-11-27)
+# harness/: what is where (updated 2026-11-29)
 
 Goal: a faithful, Xbox-like, playable port of the title's Xbox Series build on this PC (RTX 4080 SUPER), via our fork
 of the translation layer on the CGBJ base (local/cgbase in ext/victory-gta6). Private use; commits stay local.
@@ -7,7 +7,9 @@ of the translation layer on the CGBJ base (local/cgbase in ext/victory-gta6). Pr
 | File | What it is | Owner |
 |---|---|---|
 | STATUS.md | Current state: builds, lanes, open issues, the rules every lane follows | lead |
-| PRIORITIES.md | What we work on now and why (revisits with dates) | lead |
+| PRIORITIES.md | The plan: goal, how we work, streams in order, builds, decisions | lead |
+| SCORECARD.md | What the user sees: symptoms and their state (resolved as streams land) | lead |
+| HARVEST.md | Upstream picks and ideas, ranked, with verdicts | lead |
 | LEAD_BACKLOG.md | The lead's ranked open items | lead |
 | TECH_PLAN.md | The technical plan: correctness by stage, the speed picture, the verification ladder T0-T6 | lead/arch |
 | RENDER_MODEL.md | How the title renders a frame (passes, memory, RT), and our known gaps | arch/lab |
@@ -29,7 +31,7 @@ of the translation layer on the CGBJ base (local/cgbase in ext/victory-gta6). Pr
 | RT_WATCH.md, RT_GAP.md | Upstream ray-tracing watch (DexNom etc.) and our RT gap analysis |
 | BACKLOG.md | Interp/translator backlog items parked with reasons |
 | notes_lab.md | Lab lane notes |
-| lanes/<lane>.md | Each active lane's own report (lanes/archive/ = stopped lanes) |
+| lanes/<lane>.md | Active lanes (11-29): rtc (RT correctness), dlss (FG / play-rt6), live (live toggles), cpu, res, rtperf (RT speed handover), rt, vnv, harvest. Stopped lanes: lanes/archive/ |
 
 ## Upstream
 UPSTREAM.md (auto log, close watch every 15 min), UPSTREAM_SLOW.md (daily). upstream_watch.sh lists the repos.

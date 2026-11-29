@@ -352,3 +352,549 @@
   - #208 [OPEN] Shaders: a first interpolation half no second half completes is P0 + i P10 (it drew zero or was refused)
 - 11-29 07:20 DexNom PRs updated:
   - #218 [OPEN] Shaders: normalized buffer codes load as the float nearest their quotient (port of upstream da82e44, restores 
+- 11-29 08:21 DexNom PRs updated:
+  - #219 [OPEN] Shaders: lower v_dot4_i32_i8 and v_dot4c_i32_i8 (restores upstream 0b35b7f's dot4, with clamp)
+- 11-29 09:21 trustno1:
+  - a1fe8350 11-29 00:13 Revert "Merge remote-tracking branch 'pr/479' into wave-1"
+  - 5624d66b 11-28 20:36 streamline: #527's probes pass wave 6's mfg_loaded and fill #1106's Noted pose and scale
+  - 562e7397 11-28 20:36 pipeline: #506's loose compute passes no #1681 loose trace to hand_out
+  - 86a1681a 11-28 19:33 Merge remote-tracking branch 'pr/1909' into wave-6
+  - 60600429 11-28 19:33 Merge remote-tracking branch 'pr/1908' into wave-6
+  - 3e3b4f79 11-28 19:33 Merge remote-tracking branch 'pr/1904' into wave-6
+  - 6cb1894f 11-28 19:33 Merge remote-tracking branch 'pr/1903' into wave-6
+  - 6486076a 11-28 19:33 Merge remote-tracking branch 'pr/1901' into wave-6
+  - e85fbe0d 11-28 19:33 Merge remote-tracking branch 'pr/1897' into wave-6
+  - e055f9dc 11-28 19:33 Merge remote-tracking branch 'pr/1888' into wave-6
+  - a332fa37 11-28 19:33 Merge remote-tracking branch 'pr/1887' into wave-6
+  - 446d7f34 11-28 19:33 Merge remote-tracking branch 'pr/1886' into wave-6
+  - ea1c1d24 11-28 19:32 Merge remote-tracking branch 'pr/1879' into wave-6
+  - 10f458be 11-28 19:32 Merge remote-tracking branch 'pr/1878' into wave-6
+  - e52b8fbe 11-28 19:32 Merge remote-tracking branch 'pr/1876' into wave-6
+  - 68c08a57 11-28 19:32 Merge remote-tracking branch 'pr/1874' into wave-6
+  - 01d41cee 11-28 19:32 Merge remote-tracking branch 'pr/1872' into wave-6
+  - 4a9ec0ff 11-28 19:32 Merge remote-tracking branch 'pr/1870' into wave-6
+  - 309471a3 11-28 19:32 Merge remote-tracking branch 'pr/1869' into wave-6
+  - 89406b29 11-28 19:32 Merge remote-tracking branch 'pr/1866' into wave-6
+  - 0dc61431 11-28 19:32 Merge remote-tracking branch 'pr/1857' into wave-6
+  - 947e440d 11-28 19:32 Merge remote-tracking branch 'pr/1856' into wave-6
+  - 76c744d1 11-28 19:32 Merge remote-tracking branch 'pr/1854' into wave-6
+  - 4111a0ed 11-28 19:24 Merge remote-tracking branch 'pr/1409' into wave-3
+  - 3ecbf168 11-28 19:24 Merge remote-tracking branch 'pr/1408' into wave-3
+  - 5dafeea5 11-28 19:24 Merge remote-tracking branch 'pr/1393' into wave-3
+  - 20adcd04 11-28 19:24 Merge remote-tracking branch 'pr/1392' into wave-3
+  - fe846763 11-28 19:24 Merge remote-tracking branch 'pr/1355' into wave-3
+  - 0d5b7de2 11-28 19:24 Merge remote-tracking branch 'pr/1345' into wave-3
+  - 6835a678 11-28 19:24 Merge remote-tracking branch 'pr/1335' into wave-3
+  - b2b16e59 11-28 19:24 Merge remote-tracking branch 'pr/1322' into wave-3
+  - 95702f82 11-28 19:14 Merge remote-tracking branch 'pr/1618' into wave-4
+  - 685d33f6 11-28 19:14 Merge remote-tracking branch 'pr/1617' into wave-4
+  - 461a0fd8 11-28 19:14 Merge remote-tracking branch 'pr/1757' into wave-5
+  - 2a24283d 11-28 19:14 Merge remote-tracking branch 'pr/1756' into wave-5
+  - 20bd5dcb 11-28 19:14 Merge remote-tracking branch 'pr/1616' into wave-4
+  - 5fb3564a 11-28 19:14 Merge remote-tracking branch 'pr/1615' into wave-4
+  - 404b1e93 11-28 19:14 Merge remote-tracking branch 'pr/1614' into wave-4
+  - 40693d2a 11-28 19:13 Merge remote-tracking branch 'pr/1755' into wave-5
+  - 4803bd24 11-28 19:13 Merge remote-tracking branch 'pr/1753' into wave-5
+  - 08d0d6fa 11-28 19:13 Merge remote-tracking branch 'pr/1610' into wave-4
+  - a06751bf 11-28 19:12 Merge remote-tracking branch 'pr/1609' into wave-4
+  - 78c71e5c 11-28 19:12 Merge remote-tracking branch 'pr/1607' into wave-4
+  - 50c0512c 11-28 19:11 Merge remote-tracking branch 'pr/1750' into wave-5
+  - b8ed59d0 11-28 19:10 Merge remote-tracking branch 'pr/1749' into wave-5
+  - 7d80f997 11-28 19:10 Merge remote-tracking branch 'pr/1606' into wave-4
+  - 657a95ee 11-28 19:10 Merge remote-tracking branch 'pr/1602' into wave-4
+  - 06585a0e 11-28 19:10 Merge remote-tracking branch 'pr/1601' into wave-4
+  - 02b00e47 11-28 19:10 Merge remote-tracking branch 'pr/1748' into wave-5
+  - a7bed2cd 11-28 19:09 Merge remote-tracking branch 'pr/1598' into wave-4
+  - 4baeb43e 11-28 19:09 Merge remote-tracking branch 'pr/1747' into wave-5
+  - 589dc29c 11-28 19:09 Merge remote-tracking branch 'pr/1746' into wave-5
+  - 51998baf 11-28 19:09 Merge remote-tracking branch 'pr/1745' into wave-5
+  - 662e203d 11-28 19:09 Merge remote-tracking branch 'pr/1744' into wave-5
+  - d866f4f4 11-28 19:08 Merge remote-tracking branch 'pr/1743' into wave-5
+  - 4b823e1c 11-28 19:08 Merge remote-tracking branch 'pr/1597' into wave-4
+  - a5fadd88 11-28 19:08 Merge remote-tracking branch 'pr/1742' into wave-5
+  - a68640af 11-28 19:07 Merge remote-tracking branch 'pr/1596' into wave-4
+  - 340a0b1b 11-28 19:07 Merge remote-tracking branch 'pr/1741' into wave-5
+  - 1ffcc571 11-28 19:07 Merge remote-tracking branch 'pr/1592' into wave-4
+  - 5713224d 11-28 19:06 Merge remote-tracking branch 'pr/1740' into wave-5
+  - 5e223588 11-28 19:05 Merge remote-tracking branch 'pr/1735' into wave-5
+  - cc6823e1 11-28 19:05 Merge remote-tracking branch 'pr/1734' into wave-5
+  - e581bdb6 11-28 19:04 Merge remote-tracking branch 'pr/1591' into wave-4
+  - 676c3c3c 11-28 19:04 Merge remote-tracking branch 'pr/1588' into wave-4
+  - 26ef4076 11-28 19:04 Merge remote-tracking branch 'pr/1587' into wave-4
+  - 210ae7ce 11-28 19:04 Merge remote-tracking branch 'pr/1586' into wave-4
+  - a3b6f54f 11-28 19:04 Merge remote-tracking branch 'pr/1585' into wave-4
+  - eb2ccc88 11-28 19:04 Merge remote-tracking branch 'pr/1584' into wave-4
+  - 7e032903 11-28 19:04 Merge remote-tracking branch 'pr/1583' into wave-4
+  - b088a5e3 11-28 19:04 Merge remote-tracking branch 'pr/1733' into wave-5
+  - 0544bdab 11-28 19:04 Merge remote-tracking branch 'pr/1732' into wave-5
+  - 1a491d65 11-28 19:04 Merge remote-tracking branch 'pr/1731' into wave-5
+  - cd602244 11-28 19:04 Merge remote-tracking branch 'pr/1730' into wave-5
+  - 8dd555e1 11-28 19:04 Merge remote-tracking branch 'pr/1729' into wave-5
+  - 4a3dda8d 11-28 19:04 Merge remote-tracking branch 'pr/1728' into wave-5
+  - d9f79964 11-28 19:04 Merge remote-tracking branch 'pr/1726' into wave-5
+  - 7bd42afb 11-28 19:04 Merge remote-tracking branch 'pr/1725' into wave-5
+  - 4b99d137 11-28 19:04 Merge remote-tracking branch 'pr/1724' into wave-5
+  - 241a5362 11-28 19:03 Merge remote-tracking branch 'pr/1573' into wave-4
+  - ac5dd230 11-28 19:01 Merge remote-tracking branch 'pr/1570' into wave-4
+  - 0f8de747 11-28 19:01 Merge remote-tracking branch 'pr/1723' into wave-5
+  - 236f9395 11-28 19:01 Merge remote-tracking branch 'pr/1569' into wave-4
+  - 776100ff 11-28 19:00 Merge remote-tracking branch 'pr/1566' into wave-4
+  - 87439d52 11-28 18:58 Merge remote-tracking branch 'pr/1722' into wave-5
+  - 3dfab248 11-28 18:58 Merge remote-tracking branch 'pr/1564' into wave-4
+  - 7dafbc0c 11-28 18:57 Merge remote-tracking branch 'pr/1850' into wave-6
+  - de8fb4da 11-28 18:57 Merge remote-tracking branch 'pr/1721' into wave-5
+  - fe55d7cf 11-28 18:57 Merge remote-tracking branch 'pr/1849' into wave-6
+  - 1ab24812 11-28 18:57 Merge remote-tracking branch 'pr/1720' into wave-5
+  - 97bba032 11-28 18:57 Merge remote-tracking branch 'pr/668' into wave-1
+  - 7e470dec 11-28 18:56 Merge remote-tracking branch 'pr/653' into wave-1
+  - c5207c53 11-28 18:56 Merge remote-tracking branch 'pr/1718' into wave-5
+  - 61b5cfdd 11-28 18:56 Merge remote-tracking branch 'pr/1717' into wave-5
+  - 35c85734 11-28 18:56 Merge remote-tracking branch 'pr/679' into wave-1
+  - 0fd70cc4 11-28 18:56 Merge remote-tracking branch 'pr/1716' into wave-5
+  - 20ef343a 11-28 18:56 Merge remote-tracking branch 'pr/1715' into wave-5
+  - 6124bb1c 11-28 18:56 Merge remote-tracking branch 'pr/1560' into wave-4
+  - e32d481e 11-28 18:56 Merge remote-tracking branch 'pr/700' into wave-1
+  - f0b40bb0 11-28 18:56 Merge remote-tracking branch 'pr/1558' into wave-4
+  - c2135dc5 11-28 18:56 Merge remote-tracking branch 'pr/1557' into wave-4
+  - 664b3002 11-28 18:56 Merge remote-tracking branch 'pr/698' into wave-1
+  - 2fbf1627 11-28 18:55 Merge remote-tracking branch 'pr/693' into wave-1
+  - e8a5ead2 11-28 18:55 Merge remote-tracking branch 'pr/1848' into wave-6
+  - 76ca5cd4 11-28 18:55 Merge remote-tracking branch 'pr/687' into wave-1
+  - f1250a40 11-28 18:55 Merge remote-tracking branch 'pr/1714' into wave-5
+  - 6013d4ff 11-28 18:55 Merge remote-tracking branch 'pr/1713' into wave-5
+  - 4d3ce240 11-28 18:55 Merge remote-tracking branch 'pr/1712' into wave-5
+  - a39e0cfa 11-28 18:55 Merge remote-tracking branch 'pr/1711' into wave-5
+  - ce49f605 11-28 18:55 Merge remote-tracking branch 'pr/1847' into wave-6
+  - 20913c9d 11-28 18:55 Merge remote-tracking branch 'pr/1846' into wave-6
+  - feb0022d 11-28 18:55 Merge remote-tracking branch 'pr/681' into wave-1
+  - 1f66aefc 11-28 18:55 Merge remote-tracking branch 'pr/1845' into wave-6
+  - 049a1732 11-28 18:55 Merge remote-tracking branch 'pr/1554' into wave-4
+  - 67678761 11-28 18:55 Merge remote-tracking branch 'pr/677' into wave-1
+  - 5347fb7f 11-28 18:55 Merge remote-tracking branch 'pr/674' into wave-1
+  - 573c3294 11-28 18:55 Merge remote-tracking branch 'pr/1844' into wave-6
+  - 7467dd4d 11-28 18:55 Merge remote-tracking branch 'pr/673' into wave-1
+  - 3ea030d1 11-28 18:55 Merge remote-tracking branch 'pr/1552' into wave-4
+  - b986feb5 11-28 18:55 Merge remote-tracking branch 'pr/1551' into wave-4
+  - 41527608 11-28 18:55 Merge remote-tracking branch 'pr/670' into wave-1
+  - a2b429a1 11-28 18:54 Merge remote-tracking branch 'pr/667' into wave-1
+  - f765e69d 11-28 18:54 Merge remote-tracking branch 'pr/1710' into wave-5
+  - 942bb688 11-28 18:54 Merge remote-tracking branch 'pr/666' into wave-1
+  - da8b882d 11-28 18:54 Merge remote-tracking branch 'pr/1709' into wave-5
+  - f2c06810 11-28 18:54 Merge remote-tracking branch 'pr/1708' into wave-5
+  - 4dfeda4f 11-28 18:54 Merge remote-tracking branch 'pr/1707' into wave-5
+  - a98aba12 11-28 18:54 Merge remote-tracking branch 'pr/1706' into wave-5
+  - 6595b9ca 11-28 18:54 Merge remote-tracking branch 'pr/1705' into wave-5
+  - c49bb286 11-28 18:54 Merge remote-tracking branch 'pr/1704' into wave-5
+  - 6e2f1358 11-28 18:54 Merge remote-tracking branch 'pr/665' into wave-1
+  - 8d2d77c4 11-28 18:54 Merge remote-tracking branch 'pr/646' into wave-1
+  - de2574d0 11-28 18:54 Merge remote-tracking branch 'pr/1547' into wave-4
+  - 7c8f1bd9 11-28 18:54 Merge remote-tracking branch 'pr/1546' into wave-4
+  - 7f2bd9cc 11-28 18:54 Merge remote-tracking branch 'pr/1701' into wave-5
+  - ae306b10 11-28 18:54 Merge remote-tracking branch 'pr/644' into wave-1
+  - b39542c7 11-28 18:54 Merge remote-tracking branch 'pr/641' into wave-1
+  - f2db7361 11-28 18:53 Merge remote-tracking branch 'pr/1841' into wave-6
+  - bbf66f61 11-28 18:53 Merge remote-tracking branch 'pr/1840' into wave-6
+  - d2a3b166 11-28 18:53 Merge remote-tracking branch 'pr/1839' into wave-6
+  - c55a2076 11-28 18:53 Merge remote-tracking branch 'pr/1838' into wave-6
+  - 7ced570d 11-28 18:53 Merge remote-tracking branch 'pr/1837' into wave-6
+  - e19b4cab 11-28 18:53 Merge remote-tracking branch 'pr/1700' into wave-5
+  - f8f42ba8 11-28 18:52 Merge remote-tracking branch 'pr/1545' into wave-4
+  - bbaf9932 11-28 18:52 Merge remote-tracking branch 'pr/1543' into wave-4
+  - 06478fe0 11-28 18:52 Merge remote-tracking branch 'pr/629' into wave-1
+  - a9f52960 11-28 18:52 Merge remote-tracking branch 'pr/1542' into wave-4
+  - 36bab4e1 11-28 18:52 Merge remote-tracking branch 'pr/1836' into wave-6
+  - 76306b6a 11-28 18:52 Merge remote-tracking branch 'pr/1835' into wave-6
+  - d6a3d78a 11-28 18:52 Merge remote-tracking branch 'pr/1831' into wave-6
+  - db0602dd 11-28 18:52 Merge remote-tracking branch 'pr/622' into wave-1
+  - 2944c2f6 11-28 18:52 Merge remote-tracking branch 'pr/621' into wave-1
+  - ad1f3b54 11-28 18:51 Merge remote-tracking branch 'pr/1059' into wave-2
+  - 1cabab82 11-28 18:51 Merge remote-tracking branch 'pr/1050' into wave-2
+  - ce821609 11-28 18:51 Merge remote-tracking branch 'pr/1541' into wave-4
+  - baca315e 11-28 18:51 Merge remote-tracking branch 'pr/637' into wave-1
+  - 45ee38b3 11-28 18:51 Merge remote-tracking branch 'pr/617' into wave-1
+  - 33f2c416 11-28 18:51 Merge remote-tracking branch 'pr/613' into wave-1
+  - cdba2d4d 11-28 18:51 Merge remote-tracking branch 'pr/1699' into wave-5
+  - 86d5539a 11-28 18:51 Merge remote-tracking branch 'pr/1539' into wave-4
+  - fa1b0b23 11-28 18:51 Merge remote-tracking branch 'pr/1698' into wave-5
+  - cfb57476 11-28 18:51 Merge remote-tracking branch 'pr/1697' into wave-5
+  - 31af390f 11-28 18:50 Merge remote-tracking branch 'pr/1696' into wave-5
+  - 7538220a 11-28 18:50 Merge remote-tracking branch 'pr/1695' into wave-5
+  - ca5366bb 11-28 18:50 Merge remote-tracking branch 'pr/1690' into wave-5
+  - b8e4dd4e 11-28 18:50 Merge remote-tracking branch 'pr/1538' into wave-4
+  - 99226c23 11-28 18:50 Merge remote-tracking branch 'pr/588' into wave-1
+  - b8a2a7eb 11-28 18:50 Merge remote-tracking branch 'pr/1537' into wave-4
+  - e12d494d 11-28 18:50 Merge remote-tracking branch 'pr/601' into wave-1
+  - df4bbe03 11-28 18:50 Merge remote-tracking branch 'pr/598' into wave-1
+  - af5b447b 11-28 18:50 Merge remote-tracking branch 'pr/594' into wave-1
+  - b6f09982 11-28 18:50 Merge remote-tracking branch 'pr/592' into wave-1
+  - 4723694a 11-28 18:50 Merge remote-tracking branch 'pr/584' into wave-1
+  - 0857defa 11-28 18:49 Merge remote-tracking branch 'pr/1689' into wave-5
+  - 6fea23c0 11-28 18:49 Merge remote-tracking branch 'pr/572' into wave-1
+  - d9fae4e9 11-28 18:49 Merge remote-tracking branch 'pr/568' into wave-1
+  - 2d40dbd6 11-28 18:49 Merge remote-tracking branch 'pr/1530' into wave-4
+  - 9f7a8149 11-28 18:49 Merge remote-tracking branch 'pr/1830' into wave-6
+  - 7edc6492 11-28 18:49 Merge remote-tracking branch 'pr/1527' into wave-4
+  - 0fc19dd1 11-28 18:49 Merge remote-tracking branch 'pr/1688' into wave-5
+  - 6800d593 11-28 18:49 Merge remote-tracking branch 'pr/1828' into wave-6
+  - 74821012 11-28 18:49 Merge remote-tracking branch 'pr/1827' into wave-6
+  - c9aadc39 11-28 18:49 Merge remote-tracking branch 'pr/1826' into wave-6
+  - 2421dca6 11-28 18:49 Merge remote-tracking branch 'pr/1687' into wave-5
+  - 42fe8913 11-28 18:49 Merge remote-tracking branch 'pr/1825' into wave-6
+  - f5fa635f 11-28 18:48 Merge remote-tracking branch 'pr/1823' into wave-6
+  - 9223f994 11-28 18:48 Merge remote-tracking branch 'pr/1821' into wave-6
+  - 7b46785a 11-28 18:48 Merge remote-tracking branch 'pr/1321' into wave-3
+  - a19f2a7c 11-28 18:48 Merge remote-tracking branch 'pr/1316' into wave-3
+  - 0e523e14 11-28 18:48 Merge remote-tracking branch 'pr/1286' into wave-3
+  - dc49a30f 11-28 18:48 Merge remote-tracking branch 'pr/1284' into wave-3
+  - cb6443ea 11-28 18:48 Merge remote-tracking branch 'pr/1282' into wave-3
+  - 7199f413 11-28 18:48 Merge remote-tracking branch 'pr/550' into wave-1
+  - 1f68f7cb 11-28 18:48 Merge remote-tracking branch 'pr/1818' into wave-6
+  - bdf9acfa 11-28 18:47 Merge remote-tracking branch 'pr/559' into wave-1
+  - 4ef4807d 11-28 18:47 Merge remote-tracking branch 'pr/542' into wave-1
+  - 2558bd1a 11-28 18:47 Merge remote-tracking branch 'pr/563' into wave-1
+  - 7cb14529 11-28 18:47 Merge remote-tracking branch 'pr/1817' into wave-6
+  - af37c3de 11-28 18:47 Merge remote-tracking branch 'pr/1816' into wave-6
+  - 3e6e1247 11-28 18:47 Merge remote-tracking branch 'pr/1809' into wave-6
+  - f8165180 11-28 18:46 Merge remote-tracking branch 'pr/1042' into wave-2
+  - c6bb4fb0 11-28 18:46 Merge remote-tracking branch 'pr/1041' into wave-2
+  - 0c1e1056 11-28 18:46 Merge remote-tracking branch 'pr/1524' into wave-4
+  - b977dbc6 11-28 18:46 Merge remote-tracking branch 'pr/1038' into wave-2
+  - bb45e56c 11-28 18:46 Merge remote-tracking branch 'pr/1033' into wave-2
+  - d5cadc49 11-28 18:46 Merge remote-tracking branch 'pr/1517' into wave-4
+  - 23c879dd 11-28 18:46 Merge remote-tracking branch 'pr/1515' into wave-4
+  - caedf835 11-28 18:46 Merge remote-tracking branch 'pr/1514' into wave-4
+  - 56cf3e20 11-28 18:46 Merge remote-tracking branch 'pr/546' into wave-1
+  - 841d0713 11-28 18:46 Merge remote-tracking branch 'pr/510' into wave-1
+  - 8c9ad531 11-28 18:46 Merge remote-tracking branch 'pr/1226' into wave-3
+  - 2824e212 11-28 18:46 Merge remote-tracking branch 'pr/1022' into wave-2
+  - 327da4d0 11-28 18:46 Merge remote-tracking branch 'pr/1017' into wave-2
+  - e433f0a9 11-28 18:45 Merge remote-tracking branch 'pr/512' into wave-1
+  - 2d53cf8e 11-28 18:45 Merge remote-tracking branch 'pr/1014' into wave-2
+  - 7b901923 11-28 18:45 Merge remote-tracking branch 'pr/1009' into wave-2
+  - 029e252c 11-28 18:45 Merge remote-tracking branch 'pr/1006' into wave-2
+  - 218896e4 11-28 18:45 Merge remote-tracking branch 'pr/1253' into wave-3
+  - 1fd3dedc 11-28 18:45 Merge remote-tracking branch 'pr/548' into wave-1
+  - 96379a72 11-28 18:45 Merge remote-tracking branch 'pr/1686' into wave-5
+  - aec28b30 11-28 18:45 Merge remote-tracking branch 'pr/1005' into wave-2
+  - ef2a4235 11-28 18:45 Merge remote-tracking branch 'pr/538' into wave-1
+  - 0cabfe32 11-28 18:45 Merge remote-tracking branch 'pr/527' into wave-1
+  - 9ecdef22 11-28 18:45 Merge remote-tracking branch 'pr/1808' into wave-6
+  - c146c120 11-28 18:45 Merge remote-tracking branch 'pr/1805' into wave-6
+  - 87430d71 11-28 18:45 Merge remote-tracking branch 'pr/471' into wave-1
+  - cfd0f93b 11-28 18:45 Merge remote-tracking branch 'pr/1003' into wave-2
+  - 6ee15af7 11-28 18:45 Merge remote-tracking branch 'pr/1002' into wave-2
+  - f2387f02 11-28 18:45 Merge remote-tracking branch 'pr/1685' into wave-5
+  - bc964343 11-28 18:45 Merge remote-tracking branch 'pr/1268' into wave-3
+  - 8688d18f 11-28 18:45 Merge remote-tracking branch 'pr/1271' into wave-3
+  - dda28fb1 11-28 18:45 Merge remote-tracking branch 'pr/1510' into wave-4
+  - 328362e8 11-28 18:45 Merge remote-tracking branch 'pr/1684' into wave-5
+  - 56cb726d 11-28 18:45 Merge remote-tracking branch 'pr/506' into wave-1
+  - 6ed4006f 11-28 18:44 Merge remote-tracking branch 'pr/996' into wave-2
+  - 99d5c0c1 11-28 18:44 Merge remote-tracking branch 'pr/994' into wave-2
+  - 3d8c3359 11-28 18:44 Merge remote-tracking branch 'pr/993' into wave-2
+  - 355ad6b4 11-28 18:44 Merge remote-tracking branch 'pr/1804' into wave-6
+  - adf80165 11-28 18:44 Merge remote-tracking branch 'pr/1274' into wave-3
+  - 1b89654b 11-28 18:44 Merge remote-tracking branch 'pr/1509' into wave-4
+  - cc249adb 11-28 18:44 Merge remote-tracking branch 'pr/1508' into wave-4
+  - d61b5423 11-28 18:44 Merge remote-tracking branch 'pr/987' into wave-2
+  - afb129a0 11-28 18:44 Merge remote-tracking branch 'pr/981' into wave-2
+  - cd1c0637 11-28 18:44 Merge remote-tracking branch 'pr/978' into wave-2
+  - 06f9f588 11-28 18:44 Merge remote-tracking branch 'pr/1682' into wave-5
+  - 7d9bb349 11-28 18:44 Merge remote-tracking branch 'pr/1681' into wave-5
+  - f9f88c83 11-28 18:44 Merge remote-tracking branch 'pr/1679' into wave-5
+  - 7b24c580 11-28 18:44 Merge remote-tracking branch 'pr/1678' into wave-5
+  - bee419d0 11-28 18:44 Merge remote-tracking branch 'pr/1506' into wave-4
+  - 4be2e8c9 11-28 18:44 Merge remote-tracking branch 'pr/1677' into wave-5
+  - d89eb644 11-28 18:44 Merge remote-tracking branch 'pr/1803' into wave-6
+  - d38c28ee 11-28 18:44 Merge remote-tracking branch 'pr/974' into wave-2
+  - 22395d42 11-28 18:44 Merge remote-tracking branch 'pr/1802' into wave-6
+  - e8c0984c 11-28 18:44 Merge remote-tracking branch 'pr/1273' into wave-3
+  - 92d00fbf 11-28 18:44 Merge remote-tracking branch 'pr/1801' into wave-6
+  - a9ad1b85 11-28 18:44 Merge remote-tracking branch 'pr/972' into wave-2
+  - 80f43d5d 11-28 18:44 Merge remote-tracking branch 'pr/1505' into wave-4
+  - 0f0ec9d4 11-28 18:44 Merge remote-tracking branch 'pr/1504' into wave-4
+  - e15770d9 11-28 18:44 Merge remote-tracking branch 'pr/1265' into wave-3
+  - 4a6f0779 11-28 18:44 Merge remote-tracking branch 'pr/1797' into wave-6
+  - d75a0b5b 11-28 18:44 Merge remote-tracking branch 'pr/953' into wave-2
+  - 35499c4c 11-28 18:44 Merge remote-tracking branch 'pr/1246' into wave-3
+  - 43657143 11-28 18:44 Merge remote-tracking branch 'pr/1796' into wave-6
+  - da36ecbe 11-28 18:44 Merge remote-tracking branch 'pr/1240' into wave-3
+  - 2bc81df8 11-28 18:44 Merge remote-tracking branch 'pr/1224' into wave-3
+  - 39ea1386 11-28 18:44 Merge remote-tracking branch 'pr/1795' into wave-6
+  - 63e7c249 11-28 18:44 Merge remote-tracking branch 'pr/1793' into wave-6
+  - cdcbc92f 11-28 18:44 Merge remote-tracking branch 'pr/1792' into wave-6
+  - 9d35f86e 11-28 18:44 Merge remote-tracking branch 'pr/1791' into wave-6
+  - 706f8130 11-28 18:44 Merge remote-tracking branch 'pr/943' into wave-2
+  - c270955d 11-28 18:44 Merge remote-tracking branch 'pr/942' into wave-2
+  - 6c062cb4 11-28 18:44 Merge remote-tracking branch 'pr/941' into wave-2
+  - 67b26d0e 11-28 18:43 Merge remote-tracking branch 'pr/935' into wave-2
+  - dba7be68 11-28 18:43 Merge remote-tracking branch 'pr/1503' into wave-4
+  - 561fc512 11-28 18:43 Merge remote-tracking branch 'pr/1497' into wave-4
+  - 5cfc57b2 11-28 18:43 Merge remote-tracking branch 'pr/928' into wave-2
+  - 82d4004b 11-28 18:43 Merge remote-tracking branch 'pr/926' into wave-2
+  - 90a230ce 11-28 18:43 Merge remote-tracking branch 'pr/921' into wave-2
+  - 3c039eb4 11-28 18:43 Merge remote-tracking branch 'pr/1790' into wave-6
+  - 2d578023 11-28 18:43 Merge remote-tracking branch 'pr/1495' into wave-4
+  - 83e1b3b0 11-28 18:43 Merge remote-tracking branch 'pr/1493' into wave-4
+  - 26ae1a20 11-28 18:43 Merge remote-tracking branch 'pr/1491' into wave-4
+  - 834fed1f 11-28 18:43 Merge remote-tracking branch 'pr/898' into wave-2
+  - 05b5d3c0 11-28 18:43 Merge remote-tracking branch 'pr/896' into wave-2
+  - 81f69acc 11-28 18:43 Merge remote-tracking branch 'pr/894' into wave-2
+  - 147da059 11-28 18:43 Merge remote-tracking branch 'pr/891' into wave-2
+  - 357550f1 11-28 18:34 Merge remote-tracking branch 'pr/501' into wave-1
+  - b74ba2b9 11-28 18:42 Merge remote-tracking branch 'pr/1490' into wave-4
+  - f9e52e9c 11-28 18:42 Merge remote-tracking branch 'pr/1489' into wave-4
+  - f3772ed7 11-28 18:42 Merge remote-tracking branch 'pr/1488' into wave-4
+  - 9927d569 11-28 18:42 Merge remote-tracking branch 'pr/1473' into wave-4
+  - ce198bc7 11-28 18:42 Merge remote-tracking branch 'pr/1471' into wave-4
+  - 16bec2e1 11-28 18:34 Merge remote-tracking branch 'pr/479' into wave-1
+  - a914cdaa 11-28 18:33 Merge remote-tracking branch 'pr/502' into wave-1
+  - 0e68f36e 11-28 18:33 Merge remote-tracking branch 'pr/492' into wave-1
+  - 55750ca6 11-28 18:33 Merge remote-tracking branch 'pr/481' into wave-1
+  - 607738d4 11-28 18:33 Merge remote-tracking branch 'pr/477' into wave-1
+  - 7e6f9224 11-28 18:33 Merge remote-tracking branch 'pr/444' into wave-1
+  - 8c6cc8b9 11-28 18:33 Merge remote-tracking branch 'pr/1204' into wave-3
+  - 4c00367f 11-28 18:33 Merge remote-tracking branch 'pr/1220' into wave-3
+  - 395ffffb 11-28 18:33 Merge remote-tracking branch 'pr/1217' into wave-3
+  - f666a630 11-28 18:33 Merge remote-tracking branch 'pr/1215' into wave-3
+  - 7108ee33 11-28 18:33 Merge remote-tracking branch 'pr/1213' into wave-3
+  - 1429cd9c 11-28 18:33 Merge remote-tracking branch 'pr/1211' into wave-3
+  - 5cda61d6 11-28 18:33 Merge remote-tracking branch 'pr/1205' into wave-3
+  - 558d65f8 11-28 18:33 Merge remote-tracking branch 'pr/1675' into wave-5
+  - d0d7f259 11-28 18:32 Merge remote-tracking branch 'pr/1182' into wave-3
+  - 9ed6d1a4 11-28 18:32 Merge remote-tracking branch 'pr/1199' into wave-3
+  - 64683d86 11-28 18:32 Merge remote-tracking branch 'pr/1185' into wave-3
+  - b99ea2b2 11-28 18:32 Merge remote-tracking branch 'pr/1170' into wave-3
+  - c8897176 11-28 18:32 Merge remote-tracking branch 'pr/1671' into wave-5
+  - e78b7e30 11-28 18:32 Merge remote-tracking branch 'pr/1668' into wave-5
+  - 0e7a27ef 11-28 18:32 Merge remote-tracking branch 'pr/1667' into wave-5
+  - 35a479cb 11-28 18:32 Merge remote-tracking branch 'pr/1666' into wave-5
+  - 45a4024b 11-28 18:32 Merge remote-tracking branch 'pr/1665' into wave-5
+  - 4bc8c324 11-28 18:32 Merge remote-tracking branch 'pr/1664' into wave-5
+  - a908ddce 11-28 18:32 Merge remote-tracking branch 'pr/1662' into wave-5
+  - d40525c8 11-28 18:31 Merge remote-tracking branch 'pr/1661' into wave-5
+  - c9513703 11-28 18:31 Merge remote-tracking branch 'pr/884' into wave-2
+  - 12cc48b1 11-28 18:31 Merge remote-tracking branch 'pr/882' into wave-2
+  - b6563947 11-28 18:31 Merge remote-tracking branch 'pr/879' into wave-2
+  - 0ba67746 11-28 18:31 Merge remote-tracking branch 'pr/876' into wave-2
+  - ce18396e 11-28 18:31 Merge remote-tracking branch 'pr/875' into wave-2
+  - fe94aa5c 11-28 18:30 Merge remote-tracking branch 'pr/404' into wave-1
+  - 988fb313 11-28 18:30 Merge remote-tracking branch 'pr/873' into wave-2
+  - 9e27c1dd 11-28 18:30 victory-gpu: barstat is windows-only again, as #1789 has it (lost in its merge beside alias_rt)
+  - 3ef7028b 11-28 18:30 Merge remote-tracking branch 'pr/1789' into wave-6
+  - 270b2d2f 11-28 18:30 Merge remote-tracking branch 'pr/1161' into wave-3
+  - 06cd70b5 11-28 18:30 Merge remote-tracking branch 'pr/347' into wave-1
+  - 4b0ab475 11-28 18:30 Merge remote-tracking branch 'pr/869' into wave-2
+  - 880ccb56 11-28 18:29 Merge remote-tracking branch 'pr/856' into wave-2
+  - 88501a7c 11-28 18:29 Merge remote-tracking branch 'pr/1164' into wave-3
+  - 9798e53d 11-28 18:29 Merge remote-tracking branch 'pr/1788' into wave-6
+  - b9e4b03c 11-28 18:29 Merge remote-tracking branch 'pr/847' into wave-2
+  - 0cdf405b 11-28 18:29 Merge remote-tracking branch 'pr/1163' into wave-3
+  - 4dc86ef9 11-28 18:29 Merge remote-tracking branch 'pr/1162' into wave-3
+  - 1e77feae 11-28 18:29 Merge remote-tracking branch 'pr/366' into wave-1
+  - 670c9737 11-28 18:29 Merge remote-tracking branch 'pr/1787' into wave-6
+  - c4a8a3a8 11-28 18:29 Merge remote-tracking branch 'pr/1147' into wave-3
+  - ae92a8cc 11-28 18:28 Merge remote-tracking branch 'pr/1658' into wave-5
+  - bc22954f 11-28 18:28 Merge remote-tracking branch 'pr/426' into wave-1
+  - 43413f17 11-28 18:28 Merge remote-tracking branch 'pr/419' into wave-1
+  - 4633fd4a 11-28 18:28 Merge remote-tracking branch 'pr/1657' into wave-5
+  - be203aa3 11-28 18:28 Merge remote-tracking branch 'pr/1155' into wave-3
+  - 99d3a2eb 11-28 18:28 Merge remote-tracking branch 'pr/1656' into wave-5
+  - 5bd91413 11-28 18:28 Merge remote-tracking branch 'pr/392' into wave-1
+  - 39dfea3d 11-28 18:28 Merge remote-tracking branch 'pr/1154' into wave-3
+  - ec3b8fcc 11-28 18:28 Merge remote-tracking branch 'pr/1653' into wave-5
+  - 5a98b5a0 11-28 18:28 Merge remote-tracking branch 'pr/1786' into wave-6
+  - 8ca17ae9 11-28 18:28 Merge remote-tracking branch 'pr/385' into wave-1
+  - 80ca422c 11-28 18:28 Merge remote-tracking branch 'pr/1143' into wave-3
+  - d4c73298 11-28 18:28 Merge remote-tracking branch 'pr/1785' into wave-6
+  - 8c78f95a 11-28 18:28 Merge remote-tracking branch 'pr/368' into wave-1
+  - 621210ae 11-28 18:28 Merge remote-tracking branch 'pr/1784' into wave-6
+  - 6042c333 11-28 18:28 Merge remote-tracking branch 'pr/1783' into wave-6
+  - 4a4ea352 11-28 18:27 Merge remote-tracking branch 'pr/1137' into wave-3
+  - d04438d2 11-28 18:27 Merge remote-tracking branch 'pr/1782' into wave-6
+  - 427b0fd5 11-28 18:27 Merge remote-tracking branch 'pr/843' into wave-2
+  - 309137ee 11-28 18:27 Merge remote-tracking branch 'pr/842' into wave-2
+  - 0a52f7d7 11-28 18:27 Merge remote-tracking branch 'pr/841' into wave-2
+  - 6c1da78f 11-28 18:27 Merge remote-tracking branch 'pr/840' into wave-2
+  - 96a5295a 11-28 18:27 Merge remote-tracking branch 'pr/839' into wave-2
+  - 2b6eb838 11-28 18:27 Merge remote-tracking branch 'pr/838' into wave-2
+  - 39ea7543 11-28 18:27 Merge remote-tracking branch 'pr/837' into wave-2
+  - dba877a7 11-28 18:27 Merge remote-tracking branch 'pr/836' into wave-2
+  - 7a88bfcc 11-28 18:26 Merge remote-tracking branch 'pr/835' into wave-2
+  - db643f97 11-28 18:26 Merge remote-tracking branch 'pr/834' into wave-2
+  - 7328f208 11-28 18:26 Merge remote-tracking branch 'pr/825' into wave-2
+  - 73c5d26e 11-28 18:26 Merge remote-tracking branch 'pr/342' into wave-1
+  - 437b003e 11-28 18:26 Merge remote-tracking branch 'pr/1781' into wave-6
+  - a0de005e 11-28 18:26 Merge remote-tracking branch 'pr/820' into wave-2
+  - a5a511e1 11-28 18:26 Merge remote-tracking branch 'pr/815' into wave-2
+  - 391f8b75 11-28 18:26 Merge remote-tracking branch 'pr/805' into wave-2
+  - 1f191611 11-28 18:26 Merge remote-tracking branch 'pr/1652' into wave-5
+  - 642fc49e 11-28 18:26 Merge remote-tracking branch 'pr/1651' into wave-5
+  - 061470e9 11-28 18:26 Merge remote-tracking branch 'pr/799' into wave-2
+  - e40bdb29 11-28 18:26 Merge remote-tracking branch 'pr/304' into wave-1
+  - 6219a537 11-28 18:26 Merge remote-tracking branch 'pr/1649' into wave-5
+  - 703c7465 11-28 18:26 Merge remote-tracking branch 'pr/785' into wave-2
+  - b60d2894 11-28 18:26 Merge remote-tracking branch 'pr/779' into wave-2
+  - 22129d33 11-28 18:26 Merge remote-tracking branch 'pr/1645' into wave-5
+  - 7c8fbfad 11-28 18:26 Merge remote-tracking branch 'pr/1780' into wave-6
+  - 6ceb000e 11-28 18:26 Merge remote-tracking branch 'pr/1779' into wave-6
+  - 82b66f5d 11-28 18:25 Merge remote-tracking branch 'pr/1778' into wave-6
+  - 4d58a0be 11-28 18:25 Merge remote-tracking branch 'pr/1776' into wave-6
+  - daf8d41f 11-28 18:25 Merge remote-tracking branch 'pr/343' into wave-1
+  - 5ab21985 11-28 18:25 Merge remote-tracking branch 'pr/339' into wave-1
+  - c951b569 11-28 18:25 Merge remote-tracking branch 'pr/321' into wave-1
+  - dae59ac8 11-28 18:25 Merge remote-tracking branch 'pr/293' into wave-1
+  - a6eb3966 11-28 18:25 Merge remote-tracking branch 'pr/283' into wave-1
+  - 59ae74f7 11-28 18:25 Merge remote-tracking branch 'pr/1128' into wave-3
+  - dd86544d 11-28 18:25 Merge remote-tracking branch 'pr/1775' into wave-6
+  - 99ceae93 11-28 18:25 Merge remote-tracking branch 'pr/1774' into wave-6
+  - 4ca5b59a 11-28 18:25 Merge remote-tracking branch 'pr/774' into wave-2
+  - 7139a683 11-28 18:24 Merge remote-tracking branch 'pr/1470' into wave-4
+  - 6b050617 11-28 18:24 Merge remote-tracking branch 'pr/1132' into wave-3
+  - eb181546 11-28 18:24 Merge remote-tracking branch 'pr/770' into wave-2
+  - 1c147dab 11-28 18:24 Merge remote-tracking branch 'pr/1642' into wave-5
+  - d5c8861f 11-28 18:24 Merge remote-tracking branch 'pr/1133' into wave-3
+  - 6da58551 11-28 18:24 Merge remote-tracking branch 'pr/758' into wave-2
+  - a5c3b489 11-28 18:24 Merge remote-tracking branch 'pr/1131' into wave-3
+  - 22dd3580 11-28 18:24 Merge remote-tracking branch 'pr/1126' into wave-3
+  - bc1546b4 11-28 18:24 Merge remote-tracking branch 'pr/265' into wave-1
+  - 7787fe1a 11-28 18:24 Merge remote-tracking branch 'pr/1118' into wave-3
+  - aa24adcf 11-28 18:24 Merge remote-tracking branch 'pr/753' into wave-2
+  - b66e3e36 11-28 18:24 Merge remote-tracking branch 'pr/750' into wave-2
+  - d99c17f1 11-28 18:24 Merge remote-tracking branch 'pr/1640' into wave-5
+  - ae04968c 11-28 18:24 Merge remote-tracking branch 'pr/1637' into wave-5
+  - f830cc2a 11-28 18:24 Merge remote-tracking branch 'pr/747' into wave-2
+  - e9591d69 11-28 18:23 Merge remote-tracking branch 'pr/250' into wave-1
+  - 24a941a6 11-28 18:23 Merge remote-tracking branch 'pr/246' into wave-1
+  - bc7a8009 11-28 18:23 Merge remote-tracking branch 'pr/237' into wave-1
+  - 9bd8da1c 11-28 18:23 Merge remote-tracking branch 'pr/1633' into wave-5
+  - 6c9ad7cc 11-28 18:23 Merge remote-tracking branch 'pr/1124' into wave-3
+  - d1589ad5 11-28 18:23 Merge remote-tracking branch 'pr/1123' into wave-3
+  - 9c317f33 11-28 18:23 Merge remote-tracking branch 'pr/1121' into wave-3
+  - ab4ea6d2 11-28 18:23 Merge remote-tracking branch 'pr/734' into wave-2
+  - e3d6f60f 11-28 18:23 Merge remote-tracking branch 'pr/1627' into wave-5
+  - 60a1ab7f 11-28 18:23 Merge remote-tracking branch 'pr/1626' into wave-5
+  - dd8ac7f5 11-28 18:23 Merge remote-tracking branch 'pr/1772' into wave-6
+  - b816bfe5 11-28 18:23 Merge remote-tracking branch 'pr/1469' into wave-4
+  - f1a5b860 11-28 18:23 Merge remote-tracking branch 'pr/1468' into wave-4
+  - d0b33258 11-28 18:23 Merge remote-tracking branch 'pr/215' into wave-1
+  - 1a7fa58e 11-28 18:23 Merge remote-tracking branch 'pr/1467' into wave-4
+  - b1a374f5 11-28 18:23 Merge remote-tracking branch 'pr/210' into wave-1
+  - 87f283c1 11-28 18:23 Merge remote-tracking branch 'pr/1465' into wave-4
+  - a013322b 11-28 18:23 Merge remote-tracking branch 'pr/1464' into wave-4
+  - d9ec9e1c 11-28 18:23 Merge remote-tracking branch 'pr/1462' into wave-4
+  - ffe3b4b6 11-28 18:23 Merge remote-tracking branch 'pr/1461' into wave-4
+  - 5b6d31ec 11-28 18:22 Merge remote-tracking branch 'pr/1771' into wave-6
+  - 3230316e 11-28 18:22 Merge remote-tracking branch 'pr/1770' into wave-6
+  - 35b0ff2c 11-28 18:22 Merge remote-tracking branch 'pr/1625' into wave-5
+  - 8a6cfac1 11-28 18:22 Merge remote-tracking branch 'pr/1460' into wave-4
+  - d64ebdb7 11-28 18:22 Merge remote-tracking branch 'pr/1766' into wave-6
+  - 88ede907 11-28 18:22 Merge remote-tracking branch 'pr/1765' into wave-6
+  - 1d5c8779 11-28 18:22 Merge remote-tracking branch 'pr/1106' into wave-3
+  - bc4507f2 11-28 18:22 Merge remote-tracking branch 'pr/1764' into wave-6
+  - e296bec2 11-28 18:22 Merge remote-tracking branch 'pr/1763' into wave-6
+  - 3c3aed3a 11-28 18:22 Merge remote-tracking branch 'pr/1624' into wave-5
+  - 9c2ed178 11-28 18:22 Merge remote-tracking branch 'pr/139' into wave-1
+  - ab161346 11-28 18:22 Merge remote-tracking branch 'pr/1623' into wave-5
+  - 88929dab 11-28 18:22 Merge remote-tracking branch 'pr/728' into wave-2
+  - 67bf3db1 11-28 18:22 Merge remote-tracking branch 'pr/724' into wave-2
+  - a91f9b1e 11-28 18:22 Merge remote-tracking branch 'pr/1459' into wave-4
+  - 34cc4fc8 11-28 18:22 Merge remote-tracking branch 'pr/1114' into wave-3
+  - 7edf6b7a 11-28 18:22 Merge remote-tracking branch 'pr/1619' into wave-5
+  - 1389a221 11-28 18:22 Merge remote-tracking branch 'pr/1112' into wave-3
+  - 994f6ea9 11-28 18:22 Merge remote-tracking branch 'pr/1108' into wave-3
+  - c7ad22ab 11-28 18:22 Merge remote-tracking branch 'pr/1104' into wave-3
+  - bbac6154 11-28 18:21 Merge remote-tracking branch 'pr/1101' into wave-3
+  - 85964c04 11-28 18:21 Merge remote-tracking branch 'pr/1458' into wave-4
+  - 437b73e8 11-28 18:21 Merge remote-tracking branch 'pr/713' into wave-2
+  - a83daead 11-28 18:21 Merge remote-tracking branch 'pr/1450' into wave-4
+  - 63e1bcca 11-28 18:21 Merge remote-tracking branch 'pr/711' into wave-2
+  - 861c2a74 11-28 18:21 Merge remote-tracking branch 'pr/709' into wave-2
+  - 3bca1000 11-28 18:21 Merge remote-tracking branch 'pr/1762' into wave-6
+  - 474c8a17 11-28 18:21 Merge remote-tracking branch 'pr/1099' into wave-3
+  - b7165cf3 11-28 18:21 Merge remote-tracking branch 'pr/214' into wave-1
+  - 2a255a2c 11-28 18:21 Merge remote-tracking branch 'pr/1096' into wave-3
+  - b35cc854 11-28 18:21 Merge remote-tracking branch 'pr/142' into wave-1
+  - 326b59b5 11-28 18:21 Merge remote-tracking branch 'pr/1448' into wave-4
+  - 78d9ede4 11-28 18:21 Merge remote-tracking branch 'pr/1089' into wave-3
+  - 0cbaecf2 11-28 18:21 Merge remote-tracking branch 'pr/708' into wave-2
+  - 092ec054 11-28 18:21 Merge remote-tracking branch 'pr/1444' into wave-4
+  - 28791e50 11-28 18:21 Merge remote-tracking branch 'pr/1761' into wave-6
+  - 42161359 11-28 18:21 Merge remote-tracking branch 'pr/1442' into wave-4
+  - 4c919ede 11-28 18:21 Merge remote-tracking branch 'pr/1760' into wave-6
+  - fb0a48b6 11-28 18:20 Merge remote-tracking branch 'pr/1441' into wave-4
+  - 8dae57aa 11-28 18:20 Merge remote-tracking branch 'pr/1098' into wave-3
+  - 931585e6 11-28 18:20 Merge remote-tracking branch 'pr/1758' into wave-6
+  - 0d2fea1a 11-28 18:20 Merge remote-tracking branch 'pr/1097' into wave-3
+  - 2a399362 11-28 18:20 Merge remote-tracking branch 'pr/1438' into wave-4
+  - 66fbf262 11-28 18:20 Merge remote-tracking branch 'pr/705' into wave-2
+  - 6a3e77c3 11-28 18:20 Merge remote-tracking branch 'pr/1431' into wave-4
+  - d522cb21 11-28 18:20 Merge remote-tracking branch 'pr/1426' into wave-4
+  - 0ba6bf2f 11-28 18:20 Merge remote-tracking branch 'pr/704' into wave-2
+  - 33a49419 11-28 18:20 Merge remote-tracking branch 'pr/1088' into wave-3
+  - 66566be2 11-28 18:20 Merge remote-tracking branch 'pr/1425' into wave-4
+  - a700ae12 11-28 18:20 Merge remote-tracking branch 'pr/1418' into wave-4
+  - 3e104546 11-28 18:20 Merge remote-tracking branch 'pr/1417' into wave-4
+  - 2132b626 11-28 18:20 Merge remote-tracking branch 'pr/1086' into wave-3
+  - 9867c077 11-28 18:20 Merge remote-tracking branch 'pr/1085' into wave-3
+  - daec943a 11-28 18:20 Merge remote-tracking branch 'pr/1084' into wave-3
+  - 5db162cd 11-28 18:20 Merge remote-tracking branch 'pr/1080' into wave-3
+  - b5c5bbb2 11-28 18:20 Merge remote-tracking branch 'pr/1414' into wave-4
+  - a2a227f4 11-28 18:20 Merge remote-tracking branch 'pr/1411' into wave-4
+  - b9d87dfa 11-28 18:19 Merge remote-tracking branch 'pr/702' into wave-2
+  - 199b4ec2 11-28 18:19 Merge remote-tracking branch 'pr/1077' into wave-3
+  - dad57112 11-28 17:28 Shaders: VICTORY_RAW_HIGH=1 has an untracked high half in compute read memory as it stands
+  - 51e82ba8 11-27 13:43 GPU: VICTORY_MEM_PROBE times reads and writes of memory shared with the card beside plain memory
+  - bf8a6d6b 11-29 02:30 fix(gpu): track physical-page ownership for alias_rt D3D12 aliasing barriers
+  - 9b7804f3 11-29 02:06 Limit loose pipeline tracing to validated shader metadata
+  - 9f8e4cf7 11-28 18:37 Merge remote-tracking branch 'trustno1/main' into nv/same-tables
+  - 920e4eef 11-29 01:00 Translate bindless buffer address reads in ray-tracing shaders
+  - 45387403 11-28 15:45 Add live F1 percentage control for gray shadow lift
+  - 79d91fbb 11-29 00:44 Bound loose pipeline tracing to declared shader code
+  - b4e8a757 11-28 23:27 Shaders: the ray-tracing structure builder's three wave64 programs on 32-lane hosts
+  - 1ed955ca 11-29 00:25 Trace native program identities for loose pipeline requests
+  - 5e014441 11-28 23:15 perf: resolve shader dump directory once
+  - 33a9ee74 11-28 17:01 Resolve zero-length release extents and page-align GPU-RO tracking
+  - f6c29923 11-28 16:37 feat(diagnostics): trace relay stalls and memory pressure
+  - 6e0fec1f 11-28 15:35 Merge upstream main (d459907: issue forms, PR template) into rt/ambient-band-v2
+  - 5b32f482 11-28 16:27 feat(diagnostics): trace Xbox physical page backing lifetimes
+  - 539f55d3 11-28 15:16 Merge branch 'main' of https://github.com/trustno1-coder/VIctory-NVIDIA into rt/ambient-band-v2
+  - 655611b6 11-28 05:30 fix(gpu): builder compacted sizes reach the title's copies (VICTORY_BVH_SIZE_COPY=1, off by default)
+  - d6781b02 11-28 09:27 fix(kernel): a probe of a title DLL not loaded yet is not a refused host DLL
+  - 724e51fe 11-28 16:12 gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and unmapped RT reclamation
+  - 4fd7f4db 11-28 18:03 Read shader cache entries without a separate metadata probe
+  - 388714ee 11-28 09:56 Ambient: keep the traced diffuse light in a band while ray tracing runs (VICTORY_AMBIENT_RT, off by default)
+  - 14209276 11-28 21:23 Shader cache: ray tracing on and off have keys of their own
+  - 60bd360e 11-28 16:41 Add a fenced D3D12 resource retention probe
+  - c6d243fc 11-28 14:14 Merge remote-tracking branch 'upstream/main' into dlss-enabler-launcher
+  - 8763c0ca 11-28 17:32 Merge remote-tracking branch 'origin/main' into experimental/fsr4-frame-generation
+  - 958ee24a 11-28 14:06 fix(diagnostics): preserve traces and report frame and scan results accurately
+  - 2e9212d8 11-28 11:47 Bench: scripts/bench.ps1 (PR #617) with options for ray tracing, DLSS and frame generation; frame times on the frame log
+  - bc11036e 11-28 19:35 test(gpu): add bounded recovery and combined probe acceptance controls
+  - cd82f231 11-28 10:53 ci: resolve the two Clippy errors inherited from main
+  - 111c14ee 11-28 14:08 test(gpu): strict initialized DLSS-G probe with focus, pacing and DXGI cross-check
+  - 6a913beb 11-28 13:03 test(gpu): decouple probe capability lookup and record validation
+  - b2a3daba 11-28 12:21 Extract branch-state helpers to keep the lowerer within repository policy
+- 11-29 09:21 DexNom PRs updated:
+  - #223 [OPEN] loader: validate unsafe pointers and sizes in the crash handler and DLL resolution
+  - #222 [OPEN] formats: clamp xma bit counts and skip non-frame-start packets
+  - #221 [OPEN] formats: reject under-sized and overlapping texture layouts
+  - #220 [OPEN] pe: bounds-check section and TLS parsing against malformed images
+- 11-29 11:38 DexNom PRs updated:
+  - #224 [OPEN] Shaders: in a pixel loop, a helper lane's v_readfirstlane_b32 reads its own value
+- 11-29 12:23 DexNom PRs updated:
+  - #225 [OPEN] Tests: overlapping POPS fragments update their pixel in primitive order (stacked on #61)
+- 11-29 13:09 DexNom PRs updated:
+  - #226 [OPEN] Shaders: a conditional branch to the next instruction is one edge (restores upstream 1ed26e5)
+- 11-29 13:24 DexNom PRs updated:
+  - #217 [CLOSED] Shaders: lower v_cvt_off_f32_i4 (restores upstream 78c1267)
+- 11-29 14:25 DexNom PRs updated:
+  - #227 [OPEN] Shaders: LDS accesses past the program's allocation read 0 and drop writes (port of upstream eabb6b8)
+- 11-29 15:10 dgcoolfox:
+  - 56edd9f 11-29 06:30 README: credit Dathinel/victory-4gb for the 4 GB measurements and -SkipRayWork
+- 11-29 16:56 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 17:12 DexNom PRs updated:
+  - #228 [OPEN] GPU: the snapshot pool's limit can be raised with VICTORY_SNAPSHOT_POOL_MB
+- 11-29 18:12 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only

@@ -16,4 +16,5 @@ if git -C $HOME/gta/ext/victory-gta6 merge-base --is-ancestor f4b48ad "$PREF" 2>
   while IFS= read -r kv; do export "$kv"; done < <(grep -vE '^\s*(#|$)' $H/ref/cgbase_env.txt | tr -d '\r')
   ARGS=(--console "${VG6_PLAY_CONSOLE:-series-s}")
 fi
+echo $$ > $H/.slots/PLAYING   # lead 11-29: runq_stop never kills a game while the user plays (exec keeps this pid)
 exec bash $H/gamelock.sh --heavy $R/victory.exe run '%USERPROFILE%\gta\ext\victory_game\game_scarlett_master.exe' --execute "${ARGS[@]}"

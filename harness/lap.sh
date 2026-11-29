@@ -63,7 +63,7 @@ gate_env() { # the caller's VICTORY_* switches for a gate run (values without sp
     env | grep -E '^VICTORY_[A-Z0-9_]+=[^ ]*$' | grep -vE '^VICTORY_(DXIL|DATAFLOW|EMIT_DUMP|HOST_MAX_WAVE|HOST_WAVE)=' | sort | xargs || true
 }
 
-lane_of() { local l=${LAP_LANE:-${1#local/}}; l=${l//[^A-Za-z0-9._-]/-}; echo "${l:-linux-tools}"; }
+lane_of() { local l=${LAP_LANE:-${1#local/}}; l=${l//[^A-Za-z0-9._-]/-}; case "$l" in cpu|data|git|gpu|slot*) l="lane-$l";; esac; echo "${l:-linux-tools}"; }  # lead 11-29: lane names must not match the machine-wide lock files (cpu.lock self-deadlock)
 
 remote() { # remote <bash script>: run under bash on the laptop with the sandbox env and the lane's paths
     ssh "$HOST" "bash -c $(printf '%q' "cd ~/sandbox && . ./env.sh && LANE=$(printf '%q' "$LANE") && \

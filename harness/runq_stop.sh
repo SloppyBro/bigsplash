@@ -24,6 +24,8 @@ pids=$(ps -ef | grep -E "vg6_try.sh --job [0-9a-f]+ $L |vg6_run.sh ${L}[0-9]+ |v
 [ -n "$pids" ] && was_running=1 && kill $pids 2>/dev/null && echo "killed runners: $pids"
 sleep 2
 pids=$(ps -ef | grep -E "vg6_run.sh ${L}[0-9]+ " | grep -v grep | awk '{print $2}'); [ -n "$pids" ] && kill -9 $pids 2>/dev/null
+# 2026-11-29: never kill the user's play session (play_vg6.sh writes .slots/PLAYING with its pid; it killed a user game at 17:08).
+if [ -f "$HOME/gta/harness/.slots/PLAYING" ] && kill -0 "$(head -1 "$HOME/gta/harness/.slots/PLAYING")" 2>/dev/null; then was_running=0; echo "the user is playing (.slots/PLAYING): game left alone"; fi
 if [ "$was_running" = 0 ]; then echo "job was only queued: game left alone"
 elif [ -n "$(ps -ef | grep -E 'vg6_run.sh ' | grep -v grep)" ]; then echo "another vg6_run is live: NOT killing victory.exe"; ps -ef | grep -E 'vg6_run.sh ' | grep -v grep | cut -c50-120
 else

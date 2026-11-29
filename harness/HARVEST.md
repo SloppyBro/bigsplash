@@ -39,3 +39,25 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
 - **H3 translator** (T1 + T3 diffs reviewed + card tests): #3715, #3716, #1516, #1421, #1285/#3008, foxhound LDS (8). One cold cache after.
 - **H4 depth + streaming, each its own A/B**: #1541, #1111, #3647 (opt-in), dgcf e11479ae, 6ad1eff1, #1407.
 - Later, with RT: #1062; then #1014.
+
+## H5 candidates (11-29 09:00, from VIctory-NVIDIA overnight + ICONIC)
+- trustno1 9e61270f (#1579) FG "upscaled 3D scene opens the movie gate" -> sent to the FG lane (likely our FG 1.00 bug).
+- trustno1 532127a7 s_min/s_max set SCC; 17949795 constant table starts after instructions; c4cc5453 + 42aa872a quad reads in divergent flow (4c164220 was reverted); 3b864508 two-term address lowering; 9bba2a20 wave64 wave-wide fallback. Translator correctness: one batch, card tests + T3.
+- trustno1 c380bc46/437aa655 "WHAT LIMITS FPS" box (tooling idea for our speed lane).
+- neverresetbr/ICONIC-GDK-NVIDIA (new 11-29 01:27, VIctory-NVIDIA + 3 changes, squashed so no per-change diffs): missing-shader wait capped 500 -> 80 ms (no multi-second freezes), faster memory copies / less lock contention, bigger memory budget on 16 GB cards. Its preset runs the Series X profile with DLSS Performance (1080p -> 1440p): look at how the X profile gets the upscaler there (our X run had no FFX context, DLSS idle).
+- Left from H4: VIctory #3647, trustno1 #1407.
+## Open PRs worth a look (11-29 10:00)
+- RT: VIctory #3806 (guard BVH node loads, split box/triangle by node type), #3822 (divergent aggregated atomic per host half, wave64: our hit-counter class), #3818 (tests: sparse BVH reads); VIctory-NVIDIA #2049 (RT reserve settle-decay, sparse copy_stale fast path).
+- VRAM: VIctory-NVIDIA #2022 (texture queue: card sweep rule first over the line = our refill problem), #2038 (reclaim idle TEXTURES pool heaps over budget), #2015 (reclaim idle ahead buffers under pressure).
+- Picture: VIctory-NVIDIA #2043 (keep coverage exports with early depth: hair/alpha-coverage grain candidate), #2059 (v_cndmask masks with partial_active on 32-lane hosts), #2042 (VICTORY_ALIAS_TARGETS opt-in: check ours).
+- 1440p: VIctory-NVIDIA #2060, #2045 (dark blocks at native 1440p). Pacing: #1988 (present on its own queue).
+- Knobs: VIctory #3817 (title LOD / cull / shadow switches: speed at a picture cost).
+## oberon-gg/miranda (checked 11-29 17:40; VIctory-NVIDIA + foxhound base, Series X 1440p DLSS, NO RT: "slow and broken picture on this base")
+- VICTORY_KEEP_CARD_WRITES: fix for speckled skin on hands/forearms -> candidate for our speckle/blotch symptoms (RT lane: read first).
+- fix(texture): a partly mapped texture is read again the frame after a write; fix(play): temporary render targets not aliased by default -> same area as our aliased-RT-memory finding.
+- Speed switches: VICTORY_TEXSPK_PASS_MS=8, VICTORY_PASSES_HOT=1, VICTORY_HELPER_PRIORITY=1 (cutscene worst second 74.8 -> 63.8 ms), and bigger worker pools on 16+ thread CPUs (THIN 12 / UNDER 8 / LAND 6-8) -> cpu lane (we have 28 threads).
+- Tooling: a frame recorder/replayer that keeps only touched 1 MiB blocks (11.7 GB capture, 490 MiB kept) -> idea for our capsules.
+- Same FG VRAM hold-back (a fifth) as the one we found costly.
+## PastiiJay/klbf-lab (checked 11-29 18:30; 414 stars, ~121 contributors, already on our SLOW watch list)
+- A product layer more than an engine fork: launcher with save manager, start straight from a chosen save (skips menus), F10 settings in game, F11 restart, report-a-bug zip, NVIDIA/AMD/Intel upscalers (DLSS/FSR/XeSS), Linux/Proton setup. Main dev card is an RX 9070 XT; no RT ("rooms too dark ... without ray tracing").
+- Ideas for us: (1) F10 in-game settings = our T-livetoggle lane; (2) "shaders kept from one version to the next" (pipeline cache carried across builds: fewer cold-cache runs for our A/Bs); (3) a shared fps measurement method + 5-min hands-off bench from one spot with locked input (docs/klbf/MEASUREMENT.md, tools/fps-session.py, BENCH-BM-V1) -> compare with our judge; (4) Memory Light: give idle memory back to Windows sooner (out-of-memory, not fps).
