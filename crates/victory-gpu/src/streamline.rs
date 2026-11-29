@@ -1626,29 +1626,56 @@ static ESTIMATE: AtomicU64 = AtomicU64::new(0);
 static FG_EVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What of the card's `budget` the layer leaves for frame generation while
-/// it is ready and has not run yet: Streamline's estimate, a fifth of the
-/// budget until there is one (trustno1's play.rs holds back a fifth). Once it
-/// has run, its memory is in the use the system reports: nothing more.
+/// it is ready and has not run yet: Streamline's estimate once it is known
+/// (asked at the first tagged frame), nothing before. Once it has run, its
+/// memory is in the use the system reports: nothing more.
+///
+/// `VICTORY_FG_VRAM_RESERVE`: `estimate` (the default), `0` (nothing ever),
+/// `fifth` (the old rule from trustno1's play.rs: a fifth of the budget until
+/// the estimate is known). The fifth was in force through the whole load
+/// (the estimate comes with the first 3D frame): FG runs kept ~1 GB less of
+/// our memory on the card and compared ~210 MB a frame of shader-written
+/// memory back (0 without frame generation), settle/back/fetch 34/14/10 ms
+/// against 2-7/4/2 with it off (fgvr0 against prt41/fgpmA/fgpmB, 29 Nov).
+/// Streamline's estimate at 1080p was 353 MB.
 pub(crate) fn vram_reserve(budget: u64) -> u64 {
-    // `VICTORY_FG_VRAM_RESERVE=0` (a test): nothing held back. With frame
-    // generation, runs had ~1 GB less of our memory on the card and ~210 MB
-    // a frame of shader-written memory compared back (0 without it).
-    static OFF: OnceLock<bool> = OnceLock::new();
-    let off = *OFF.get_or_init(|| {
-        let off = std::env::var_os("VICTORY_FG_VRAM_RESERVE").is_some_and(|v| v == "0");
-        if off {
-            tracing::info!("frame generation: no video memory held back for it (VICTORY_FG_VRAM_RESERVE=0)");
+    static RULE: OnceLock<Reserve> = OnceLock::new();
+    let rule = *RULE.get_or_init(|| {
+        let raw = std::env::var("VICTORY_FG_VRAM_RESERVE").ok();
+        let rule = parse_reserve(raw.as_deref());
+        if framegen() {
+            tracing::info!(?rule, "frame generation: video memory held back for it before it first runs (VICTORY_FG_VRAM_RESERVE=estimate|0|fifth)");
         }
-        off
+        rule
     });
-    if off || !framegen() || FG_EVER_ON.load(Ordering::Relaxed) {
+    if !framegen() || FG_EVER_ON.load(Ordering::Relaxed) {
         return 0;
     }
-    reserve_for(budget, ESTIMATE.load(Ordering::Relaxed))
+    reserve_for(rule, budget, ESTIMATE.load(Ordering::Relaxed))
 }
 
-fn reserve_for(budget: u64, estimate: u64) -> u64 {
-    if estimate != 0 { estimate.min(budget / 2) } else { budget / 5 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reserve {
+    None,
+    Estimate,
+    Fifth,
+}
+
+fn parse_reserve(value: Option<&str>) -> Reserve {
+    match value.map(str::trim) {
+        Some("0") => Reserve::None,
+        Some("fifth") => Reserve::Fifth,
+        _ => Reserve::Estimate,
+    }
+}
+
+fn reserve_for(rule: Reserve, budget: u64, estimate: u64) -> u64 {
+    match rule {
+        Reserve::None => 0,
+        _ if estimate != 0 => estimate.min(budget / 2),
+        Reserve::Fifth => budget / 5,
+        Reserve::Estimate => 0,
+    }
 }
 
 fn format_of(t: &ID3D12Resource) -> u32 {
@@ -2590,9 +2617,15 @@ mod tests {
     #[test]
     fn memory_held_back_for_frame_generation() {
         let gib = 1u64 << 30;
-        assert_eq!(reserve_for(15 * gib, 0), 3 * gib);
-        assert_eq!(reserve_for(15 * gib, 700 << 20), 700 << 20);
-        assert_eq!(reserve_for(gib, 900 << 20), gib / 2);
+        assert_eq!(reserve_for(Reserve::Fifth, 15 * gib, 0), 3 * gib);
+        assert_eq!(reserve_for(Reserve::Fifth, 15 * gib, 700 << 20), 700 << 20);
+        assert_eq!(reserve_for(Reserve::Fifth, gib, 900 << 20), gib / 2);
+        assert_eq!(reserve_for(Reserve::Estimate, 15 * gib, 0), 0);
+        assert_eq!(reserve_for(Reserve::Estimate, 15 * gib, 700 << 20), 700 << 20);
+        assert_eq!(reserve_for(Reserve::None, 15 * gib, 700 << 20), 0);
+        assert_eq!(parse_reserve(None), Reserve::Estimate);
+        assert_eq!(parse_reserve(Some("0")), Reserve::None);
+        assert_eq!(parse_reserve(Some("fifth")), Reserve::Fifth);
         // Off, nothing is held back.
         assert_eq!(vram_reserve(15 * gib), 0);
     }
