@@ -828,9 +828,19 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12Device> {
     if let Some(set) = features.reflex_options
         && ready.framegen
     {
-        // `VICTORY_REFLEX_MODE=0|1|2` (a test): off, low latency (the
-        // default), low latency with boost.
-        let mode = std::env::var("VICTORY_REFLEX_MODE").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|m| *m <= 2).unwrap_or(1);
+        // `VICTORY_REFLEX_MODE=0|1|2`: off (the default), low latency, low
+        // latency with boost. Off: with low latency on, Reflex held the
+        // title to ~14 rendered frames a second whatever the work (sleep
+        // 69-70 ms a frame, the title's present every 71.4 ms; with the sleep
+        // not called, the same wait moved into our Present). Our frame is
+        // made by the title's thread, the line of submissions and the card
+        // in a pipeline, with the title's own 30 Hz clock; Reflex's model of
+        // one thread submitting does not fit it. Off, frame generation still
+        // shows 2 frames a rendered one and the frame costs what it does
+        // without it (fgor0, RT off: 33.2 ms/f against 32.6-33.5 without
+        // frame generation; 71.7 with low latency on). Markers and the sleep
+        // call stay (Streamline wants them whatever the mode).
+        let mode = std::env::var("VICTORY_REFLEX_MODE").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|m| *m <= 2).unwrap_or(0);
         let options = ReflexOptions {
             base: Base::new(REFLEX_OPTIONS, 1),
             mode,
@@ -842,7 +852,7 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12Device> {
         let _lock = held();
         // SAFETY: filled-in options.
         let code = unsafe { set(&options) };
-        tracing::info!(code = result_name(code), mode, "Streamline: Reflex low latency (mode 0 off, 1 on, 2 boost; VICTORY_REFLEX_MODE)");
+        tracing::info!(code = result_name(code), mode, "Streamline: Reflex options set (mode 0 off = the default, 1 low latency, 2 boost; VICTORY_REFLEX_MODE)");
     }
     let _ = FEATURES.set(features);
     let _ = READY.set(ready);
