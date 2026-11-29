@@ -88,7 +88,9 @@ pub(crate) fn format(title: u32) -> Option<Format> {
         42 => (4, 0, true),   // R32_UINT
         57 => (2, 0, true),   // R16_UINT
         62 => (1, 0, true),   // R8_UINT
-        35 => (4, 1, true),   // R16G16_UINT
+        36 => (4, 1, true),   // R16G16_UINT
+        35 => (4, 24, false), // R16G16_UNORM (was taken for R16G16_UINT: integer loads of a
+                              // UNORM view are undefined; rtcv1's rainbow face run marked an 80x320 pair)
         30 => (4, 2, true),   // R8G8B8A8_UINT
         17 => (8, 3, true),   // R32G32_UINT
         41 => (4, 10, false), // R32_FLOAT
@@ -116,7 +118,7 @@ fn typeless(format: u32) -> Option<u32> {
         41 | 42 => 39,
         54 | 56 | 57 => 53,
         61 | 62 => 60,
-        34 | 35 => 33,
+        34..=36 => 33,
         28 | 30 => 27,
         87 => 90,
         49 => 48,
@@ -177,6 +179,7 @@ uint pack(uint e, uint w) {
     case 18: return h(v.x) | (h(v.y) << 16);
     case 19: return un(v.x, 65535);
     case 20: return un(v.x, 1023) | (un(v.y, 1023) << 10) | (un(v.z, 1023) << 20) | (un(v.w, 3) << 30);
+    case 24: return un(v.x, 65535) | (un(v.y, 65535) << 16);
     case 21: return asuint(w == 0 ? v.x : w == 1 ? v.y : w == 2 ? v.z : v.w);
     case 22: return asuint(w == 0 ? v.x : v.y);
     default: return w == 0 ? un(v.x, 65535) | (un(v.y, 65535) << 16) : un(v.z, 65535) | (un(v.w, 65535) << 16);
@@ -518,16 +521,23 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64, mark: bool) -> Ve
                 continue;
             }
             spans.push((at, l.size));
+            let (size, mips, swizzle) = (l.size, l.desc.mips, l.desc.swizzle.0);
             diag::marked(r, at, r != resource);
             map.insert(r, Marked { start: at, format, layout: l, pages: BTreeMap::new(), built: None, elements: None });
             FRESH.lock().unwrap_or_else(|e| e.into_inner()).push(r);
             MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(r);
             static SAID: AtomicU32 = AtomicU32::new(0);
-            if SAID.fetch_add(1, Ordering::Relaxed) < 64 {
+            // (Every mark up to 1024: rtcv1/rtclu1, the runs with the rainbow face, marked kinds
+            // the first 64 lines of the clean runs did not show; a full list tells them apart.)
+            if SAID.fetch_add(1, Ordering::Relaxed) < 1024 {
                 tracing::info!(
                     texture = format_args!("{r:#x}"),
                     kind = ?crate::resource::texture_kind(r as crate::object::This),
                     at = format_args!("{at:#x}"),
+                    size,
+                    mips,
+                    swizzle,
+                    frame = crate::frame::current(),
                     twin = r != resource,
                     "texels by address: shaders read a texture the host writes by address; its texels go there when written"
                 );
@@ -1615,6 +1625,10 @@ mod tests {
             std::slice::from_raw_parts(data.cast::<u8>(), span as usize).to_vec()
         };
         let wrong = got.iter().zip(&want).position(|(a, b)| a != b);
+        if let Some(i) = wrong {
+            let n = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+            eprintln!("DUMP {dxgi}: wrong bytes {n} of {}; got {:02x?} want {:02x?}", want.len(), &got[i & !15..(i & !15) + 32], &want[i & !15..(i & !15) + 32]);
+        }
         assert!(
             wrong.is_none(),
             "format {dxgi} {w}x{h} mips {mips} {swizzle:?}: first wrong byte {:#x}: {:#x} vs {:#x}",
@@ -1631,6 +1645,7 @@ mod tests {
             return;
         };
         let pipes = Pipes::new(&rig.device).expect("the pass compiles");
+        let mut failed = Vec::new();
         // The kinds the walkers read (rtcw1), and their layouts (256-byte D, as the
         // title's unordered access textures), plus other non-XOR modes.
         for (dxgi, w, h, mips, swizzle) in [
@@ -1647,9 +1662,26 @@ mod tests {
             (61, 1024, 1024, 4, Swizzle(9)),
             (10, 256, 256, 1, Swizzle(2)),
             (34, 300, 200, 1, Swizzle(5)),
+            // Every other format `format` does (rtcv1, a run with the counselor's rainbow face,
+            // marked an 80x320 pair of DXGI 35 = R16G16_UNORM, which the pass had loaded as integers).
+            (35, 80, 320, 1, Swizzle(2)),
+            (36, 80, 320, 1, Swizzle(2)),
+            (56, 640, 2560, 1, Swizzle(2)),
+            (16, 64, 64, 1, Swizzle(2)),
+            (2, 512, 512, 1, Swizzle(2)),
+            (62, 1280, 720, 1, Swizzle(2)),
+            (30, 256, 256, 1, Swizzle(2)),
+            (17, 256, 256, 1, Swizzle(2)),
+            (49, 1280, 720, 1, Swizzle(2)),
+            (24, 480, 272, 1, Swizzle(2)),
+            (11, 256, 256, 1, Swizzle(2)),
         ] {
-            case(&mut rig, &pipes, dxgi, w, h, mips, swizzle);
+            // (All cases run; the failures are listed at the end.)
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&mut rig, &pipes, dxgi, w, h, mips, swizzle))).is_err() {
+                failed.push(format!("{dxgi} {w}x{h} mips {mips} {swizzle:?}"));
+            }
         }
+        assert!(failed.is_empty(), "wrong bytes for: {failed:?}");
         // The pipe and bank XOR modes (`_X`, the title's render targets) have no
         // addressing here: such a texture is left out, not given wrong bytes.
         let t = Texture::new(&TextureDesc {
