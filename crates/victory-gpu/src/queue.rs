@@ -575,6 +575,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if lists.is_null() {
         return;
     }
+    later::settle();
     let _called = crate::timeline::span("the title's ExecuteCommandLists");
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::timeline::title_thread();
@@ -717,6 +718,7 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     if fence.is_null() {
         return E_INVALIDARG;
     }
+    later::settle();
     let _called = crate::timeline::span("the title's queue Signal");
     #[cfg(windows)]
     if behind::on() && !this.is_null() {
@@ -748,6 +750,7 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
     if fence.is_null() {
         return E_INVALIDARG;
     }
+    later::settle();
     let _called = crate::timeline::span("the title's queue Wait");
     #[cfg(windows)]
     if !this.is_null() {
@@ -909,6 +912,7 @@ extern "system" fn present(
     let _ = this;
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::copystat::present_begins();
+    later::settle();
     crate::title_clock::presented();
     let called = crate::timeline::span("the title's Present");
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -1214,13 +1218,118 @@ extern "system" fn copy_page_mappings(
         }
     }
     if let Some(many) = many {
-        ok &= many(&gathered);
+        if later::on() {
+            // The ranges are checked; what is mapped where comes later, in order.
+            later::push(gathered, many);
+        } else {
+            ok &= many(&gathered);
+        }
     }
     if !ok {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| tracing::warn!(pool = format_args!("{pool:#x}"), "a page mapping failed"));
     }
     S_OK
+}
+
+/// `VICTORY_MAP_ASYNC=1` (off): the GPU's page-mapping copies are done by a
+/// thread of ours, one batch after the other in the order given, and the
+/// title's thread returns at once, as on the console, where the copy is work
+/// of the queue. Whatever could see the mapping waits for the copies given
+/// before it ([`settle`]): every submission, signal, wait and present of any
+/// queue, and the title's own mapping calls and frees (`xmem`), which may
+/// change the pool pages a copy maps from. The title's hub thread spent 10-15
+/// ms a frame in these copies in the user save's montage (lanes/stream.md).
+pub(crate) mod later {
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Condvar, LazyLock, Mutex};
+
+    use crate::resource::ManyPageMapper;
+
+    pub(crate) fn on() -> bool {
+        static ON: LazyLock<bool> = LazyLock::new(|| {
+            let on = std::env::var_os("VICTORY_MAP_ASYNC").is_some_and(|v| v == "1");
+            tracing::info!(on, "page-mapping copies on a thread of ours (VICTORY_MAP_ASYNC)");
+            on
+        });
+        *ON
+    }
+
+    /// Batches given and not done.
+    static LEFT: AtomicUsize = AtomicUsize::new(0);
+    static JOBS: Mutex<VecDeque<Vec<(u64, u64, u64)>>> = Mutex::new(VecDeque::new());
+    static MORE: Condvar = Condvar::new();
+    /// Notified, with it held, when [`LEFT`] reaches 0.
+    static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+    /// Batches done; waits that found some left and their nanoseconds.
+    static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+    pub(crate) fn push(ranges: Vec<(u64, u64, u64)>, many: ManyPageMapper) {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        STARTED.call_once(|| {
+            let started = std::thread::Builder::new().name("page-mapping copies".into()).spawn(move || work(many));
+            if started.is_err() {
+                tracing::warn!("no thread for page-mapping copies");
+            }
+        });
+        LEFT.fetch_add(1, Ordering::AcqRel);
+        JOBS.lock().unwrap_or_else(|e| e.into_inner()).push_back(ranges);
+        MORE.notify_one();
+    }
+
+    fn work(many: ManyPageMapper) {
+        loop {
+            let ranges = {
+                let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if let Some(ranges) = jobs.pop_front() {
+                        break ranges;
+                    }
+                    jobs = MORE.wait(jobs).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            if !many(&ranges) {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| tracing::warn!("a page mapping failed (on the copies' thread)"));
+            }
+            let done = COUNTS[0].fetch_add(1, Ordering::Relaxed) + 1;
+            if done.is_power_of_two() && done >= 1024 {
+                tracing::info!(
+                    done,
+                    waits = COUNTS[1].load(Ordering::Relaxed),
+                    waited_ms = COUNTS[2].load(Ordering::Relaxed) / 1_000_000,
+                    "page-mapping copies done on our thread (waits: what waited for them)"
+                );
+            }
+            if LEFT.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let _held = DONE.0.lock().unwrap_or_else(|e| e.into_inner());
+                DONE.1.notify_all();
+            }
+        }
+    }
+
+    /// Returns when every copy given so far is done. Not to be called with
+    /// anything held that a mapping change takes (the views, reads in place).
+    pub fn settle() {
+        if LEFT.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let _waiting = crate::timeline::span("waiting for page-mapping copies");
+        let mut held = DONE.0.lock().unwrap_or_else(|e| e.into_inner());
+        while LEFT.load(Ordering::Acquire) != 0 {
+            held = DONE.1.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        COUNTS[1].fetch_add(1, Ordering::Relaxed);
+        COUNTS[2].fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    }
+}
+
+/// The GPU's page-mapping copies given so far are done (`VICTORY_MAP_ASYNC`;
+/// nothing to wait for without it).
+pub fn page_mappings_settle() {
+    later::settle();
 }
 
 extern "system" fn desc(this: This, out: *mut QueueDesc) {

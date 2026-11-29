@@ -782,6 +782,7 @@ pub extern "system" fn XMemFreePhysicalPages(n: usize, pages: *const usize) -> B
     }
     // SAFETY: the title passes `n` page numbers.
     let numbers = unsafe { std::slice::from_raw_parts(pages, n) }.to_vec();
+    victory_gpu::queue::page_mappings_settle();
     let mut table = page_table_mut();
     // Dropped without the lock: the last page of a section unmaps its window.
     let gone: Vec<Slice> = numbers.iter().filter_map(|number| table.pages.remove(number)).collect();
@@ -1157,6 +1158,8 @@ pub extern "system" fn XMemMapPhysicalPages(
     n: usize,
     pages: *const usize,
 ) -> *mut c_void {
+    // The GPU's copies given before may map from these addresses (`VICTORY_MAP_ASYNC`).
+    victory_gpu::queue::page_mappings_settle();
     let _call = stats::Call::begin(stats::TITLE, n);
     let base = address as usize;
     // Read before any lock is taken: a fault in title memory may wait for
@@ -1240,6 +1243,7 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     if addresses.is_null() {
         return 0;
     }
+    victory_gpu::queue::page_mappings_settle();
     let _call = stats::Call::begin(stats::TITLE, n);
     lift_thread();
     if fast() > 0 {
@@ -2389,6 +2393,7 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         victory_gpu::title_memory_freed(address as usize, size);
     }
+    victory_gpu::queue::page_mappings_settle();
     // SAFETY: the title's own arguments.
     unsafe { VirtualFree(address, size, kind) }
 }
