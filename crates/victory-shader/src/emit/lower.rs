@@ -4149,6 +4149,22 @@ impl<'a> Lower<'a> {
         let places = k(self, MEMORY_FAULTS - 1);
         let faults = self.s.root_uav_handle(SLOT_FAULTS);
         let noting = self.begin_guarded(Some(missing));
+        // One note per page a host wave finds empty, not one per lane: the
+        // lanes of a wave walking one structure mostly miss the same page,
+        // and every note is a write across the bus (rtperf 11-29: walkers
+        // slowed 2-100x with the pages a frame that had no copy). The pages
+        // noted are the same; lanes whose page is the first lane's leave
+        // its note to it. `VICTORY_FAULT_NOTES_WAVE=0`: a note per lane.
+        let once = super::fault_notes_wave().then(|| {
+            let c = self.cur;
+            let lane = self.s.op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+            let first_lane = self.s.op(c, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[lane]);
+            let first_page = self.s.op(c, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[page]);
+            let is_first = self.s.m.cmp(c, pred::EQ, lane, first_lane);
+            let other = self.s.m.cmp(c, pred::NE, page, first_page);
+            let note = self.s.m.bin(c, Bin::Or, is_first, other);
+            self.begin_guarded(Some(note))
+        });
         let c = self.cur;
         let place = self.s.m.bin(c, Bin::URem, page, places);
         let one = k(self, 1);
@@ -4165,6 +4181,9 @@ impl<'a> Lower<'a> {
             140,
             &[faults, place, iu, page, iu, iu, iu, mask, align],
         );
+        if let Some(once) = once {
+            self.end_guarded(once, &[]);
+        }
         self.end_guarded(noting, &[]);
         let c = self.cur;
         let there = self.s.m.cmp(c, pred::NE, copy, zero);

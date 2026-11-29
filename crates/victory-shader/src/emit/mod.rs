@@ -204,6 +204,14 @@ pub fn builder_fences() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
 }
 
+/// Whether a host wave notes each page without a copy once
+/// (`VICTORY_FAULT_NOTES_WAVE`, on; `=0`: each lane its own), see
+/// `Lower::memory_entry`.
+pub fn fault_notes_wave() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FAULT_NOTES_WAVE").map_or(true, |v| v != "0"))
+}
+
 /// Whether a load by address in a program that walks the title's structures
 /// takes the copy an earlier load of the same 64 KiB page found, without a
 /// look in the directory of its own (`lower.rs` `memory_near`;
