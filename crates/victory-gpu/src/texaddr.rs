@@ -537,6 +537,9 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64, mark: bool) -> Ve
     let m = map.get_mut(&resource).expect("just made");
     if m.pages.insert(page, (copy.clone(), offset)).is_none() {
         m.built = None;
+        // (A page held after the texture's last write gets its texels now: rtcl1
+        // 267fb0000 written once at f1116, 4 of its 6 pages held later.)
+        FRESH.lock().unwrap_or_else(|e| e.into_inner()).push(resource);
         PAGES.fetch_add(1, Ordering::Relaxed);
         OWNERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(page, resource);
     }
