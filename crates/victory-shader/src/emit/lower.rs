@@ -4156,6 +4156,7 @@ impl<'a> Lower<'a> {
         // noted are the same; lanes whose page is the first lane's leave
         // its note to it. `VICTORY_FAULT_NOTES_WAVE=0`: a note per lane.
         let once = super::fault_notes_wave().then(|| {
+            self.s.flags |= flags::WAVE_OPS;
             let c = self.cur;
             let lane = self.s.op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
             let first_lane = self.s.op(c, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[lane]);
