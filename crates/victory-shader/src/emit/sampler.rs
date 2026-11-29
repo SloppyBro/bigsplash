@@ -64,11 +64,14 @@ impl StaticSampler {
             (min & 1) << 4 | (mag & 1) << 2 | u32::from(mip == 2) | reduction << 7
         };
         let lod = |v: u32| v as f32 / 256.0;
-        // Without a mip filter the base level is sampled.
+        // Without a mip filter the base level is sampled. With one, RDNA2
+        // applies the minimum after the maximum, so the minimum wins an
+        // inverted range; D3D12's order would choose the maximum instead.
         let (min_lod, max_lod) = if mip == 0 {
             (0.0, 0.0)
         } else {
-            (lod(bits(w[1], 0, 12)), lod(bits(w[1], 12, 12)))
+            let min = lod(bits(w[1], 0, 12));
+            (min, lod(bits(w[1], 12, 12)).max(min))
         };
         StaticSampler {
             filter,
