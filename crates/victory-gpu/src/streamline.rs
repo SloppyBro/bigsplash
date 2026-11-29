@@ -828,9 +828,12 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12Device> {
     if let Some(set) = features.reflex_options
         && ready.framegen
     {
+        // `VICTORY_REFLEX_MODE=0|1|2` (a test): off, low latency (the
+        // default), low latency with boost.
+        let mode = std::env::var("VICTORY_REFLEX_MODE").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|m| *m <= 2).unwrap_or(1);
         let options = ReflexOptions {
             base: Base::new(REFLEX_OPTIONS, 1),
-            mode: 1, // low latency
+            mode,
             frame_limit_us: 0,
             use_markers_to_optimize: false,
             virtual_key: 0,
@@ -839,7 +842,7 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12Device> {
         let _lock = held();
         // SAFETY: filled-in options.
         let code = unsafe { set(&options) };
-        tracing::info!(code = result_name(code), "Streamline: Reflex low latency");
+        tracing::info!(code = result_name(code), mode, "Streamline: Reflex low latency (mode 0 off, 1 on, 2 boost; VICTORY_REFLEX_MODE)");
     }
     let _ = FEATURES.set(features);
     let _ = READY.set(ready);

@@ -1086,8 +1086,16 @@ fn create() -> windows::core::Result<Host> {
         // frame generation needs); the device stays the native one.
         #[cfg(feature = "nvidia")]
         let proxy = crate::streamline::device_made(&device);
+        // `VICTORY_FG_NATIVE_QUEUE=1` (a test): the work queue made on the
+        // native device, Streamline's proxy only for the present queue.
         #[cfg(feature = "nvidia")]
-        let maker = proxy.as_ref().unwrap_or(&device);
+        let native_queue = std::env::var_os("VICTORY_FG_NATIVE_QUEUE").is_some_and(|v| v == "1");
+        #[cfg(feature = "nvidia")]
+        if native_queue && proxy.is_some() {
+            tracing::info!("Streamline: the work queue is made on the native device (VICTORY_FG_NATIVE_QUEUE=1)");
+        }
+        #[cfg(feature = "nvidia")]
+        let maker = proxy.as_ref().filter(|_| !native_queue).unwrap_or(&device);
         #[cfg(not(feature = "nvidia"))]
         let maker = &device;
         let queue: ID3D12CommandQueue = maker.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
