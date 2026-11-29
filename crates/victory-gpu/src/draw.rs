@@ -1567,6 +1567,26 @@ impl State {
     /// could not be given a view.
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let l = &list.list;
+        // `VICTORY_TEX_BY_ADDRESS`: textures written since the last program
+        // that reads title memory by address go there first; their pass
+        // replaces the list's compute bindings and view heap.
+        if crate::texaddr::armed() {
+            if p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY))
+                && crate::texaddr::flush(list)
+            {
+                self.host_pipeline = 0;
+                self.host_roots = [0; 2];
+                self.host_heaps_set = false;
+            }
+            if !compute {
+                for &t in &self.targets {
+                    list.texture_out(t);
+                }
+                if self.depth != 0 && self.depth_state & DEPTH_WRITE != 0 {
+                    list.texture_out(self.depth);
+                }
+            }
+        }
         if compute && crate::capsule_cap::wanted() {
             crate::capsule_cap::bind_root(p.root.as_raw() as usize);
         }
@@ -4988,6 +5008,7 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
             }
         }
         (View::Unordered(resource, _, _), ResourceType::Uav) => {
+            list.texture_out(*resource);
             #[cfg(feature = "diagnostics")]
             crate::capture::note_target(*resource as This);
             // Some compute-written textures are also read by the title CPU.

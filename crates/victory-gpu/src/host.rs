@@ -2471,6 +2471,9 @@ struct Deferred {
     back_wanted: Vec<crate::texback::Target>,
     /// Those copies, whose texels go to title memory once the list has run.
     texture_backs: Vec<crate::texback::Back>,
+    /// Title textures that shaders read by address ([`crate::texaddr`]) the
+    /// list wrote since their texels last went to memory by address.
+    tile_outs: Vec<usize>,
     /// `VICTORY_CAPSULE` after-readbacks: buffer, dispatch seq, copy, bytes.
     capsule_afters: Vec<(ID3D12Resource, u64, u64, u64)>,
     /// Whether the indirect-work budget is zeroed for this recording (a
@@ -6674,6 +6677,7 @@ impl HostList {
         let _closing = crate::timeline::span("closing a host list");
         self.twins_to_depth(false);
         self.textures_back();
+        crate::texaddr::flush(self);
         let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some((scratch, _)) = scratch {
             self.indirect_common(&scratch);
@@ -7011,6 +7015,24 @@ impl HostList {
         {
             crate::texture::upload(self, resource, &copy.texture);
         }
+    }
+
+    /// A draw or dispatch being prepared writes title texture `resource`
+    /// (unordered access or a target): if shaders read its memory by address
+    /// ([`crate::texaddr`]), its texels go there before the list's next
+    /// program that reads by address, or when it closes.
+    pub(crate) fn texture_out(&self, resource: usize) {
+        if crate::texaddr::marked(resource) {
+            let mut d = self.deferred();
+            if !d.tile_outs.contains(&resource) {
+                d.tile_outs.push(resource);
+            }
+        }
+    }
+
+    /// The textures [`HostList::texture_out`] noted, taken.
+    pub(crate) fn take_tile_outs(&self) -> Vec<usize> {
+        std::mem::take(&mut self.deferred().tile_outs)
     }
 
     /// Before the list closes: the textures its shaders wrote that are copied

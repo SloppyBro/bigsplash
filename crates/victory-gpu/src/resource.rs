@@ -1462,6 +1462,27 @@ impl Drop for Held {
 static TARGETS_AT: std::sync::Mutex<std::collections::BTreeMap<u64, usize>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+/// A texture the host writes (target, depth or unordered access: its texels
+/// live in its host copy, title memory never gets them) whose console layout
+/// holds the title address `address`, for [`crate::texaddr`]: the texture, the
+/// title address of its memory, its title format and the layout of its one
+/// plane. `None` for textures of several planes.
+#[cfg(windows)]
+pub(crate) fn card_texture_at(address: u64) -> Option<(usize, u64, u32, texture::Layout)> {
+    let targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
+    // (Nearest start first; a few textures may lie between.)
+    for (&start, &r) in targets.range(..=address).rev().take(8) {
+        let d = resource(r as This).desc;
+        let Some(t) = texture_layout(&d) else { continue };
+        if address >= start + t.size {
+            continue;
+        }
+        let [plane] = &t.planes[..] else { return None };
+        return Some((r, start, d.format, plane.layout.clone()));
+    }
+    None
+}
+
 /// For `this`, a texture made for a view the title placed in memory
 /// ([`texture_at`]): the title texture the host writes that lies in the
 /// same memory, if there is one of the same size, levels and layers with
@@ -3083,6 +3104,7 @@ impl Drop for Resource {
         if self.desc.dimension != BUFFER {
             let address = std::ptr::from_ref::<Resource>(self) as usize;
             crate::texback::released(address);
+            crate::texaddr::released(address);
             textures().remove(&address);
             if !fills(&self.desc) {
                 let mut targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
