@@ -89,7 +89,10 @@ fn folder() -> Option<PathBuf> {
 /// Makes the samplers of the list, in its order: called when the device is
 /// made, before anything else has a static sampler.
 pub(crate) fn prime(device: &ID3D12Device) {
-    if on() {
+    // Without the cache's folder yet (the device made before the run names
+    // it), the list is made in its order at the first root signature with
+    // a static sampler instead: [`sync`] makes every listed one first.
+    if on() && folder().is_some() {
         let began = Instant::now();
         let made = sync(device, &[]);
         tracing::info!(
