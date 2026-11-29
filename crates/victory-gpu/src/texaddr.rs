@@ -422,6 +422,8 @@ struct Marked {
     pages: BTreeMap<u64, (Arc<Shadow>, u64)>,
     /// The tables of the pages as they are now, once made.
     built: Option<Arc<Built>>,
+    /// [`elements`] of the layout, once made (pages come one by one).
+    elements: Option<Arc<Vec<u32>>>,
 }
 
 struct Built {
@@ -468,10 +470,11 @@ pub(crate) fn held(page: u64, copy: &Arc<Shadow>, offset: u64) {
             ONCE.call_once(|| tracing::info!(title_format, "texels by address: a texture of a format not done is read by address (first one; left out)"));
             return;
         };
-        if layout.size > BIGGEST {
+        // (Too big to make tables for at once, or a layout with no addressing here.)
+        if layout.size > BIGGEST || !layout.addressable() || layout.desc.block != 1 || layout.slices != 1 {
             return;
         }
-        map.insert(resource, Marked { start, format, layout, pages: BTreeMap::new(), built: None });
+        map.insert(resource, Marked { start, format, layout, pages: BTreeMap::new(), built: None, elements: None });
         MARKED_SET.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(resource);
         static SAID: AtomicU32 = AtomicU32::new(0);
         if SAID.fetch_add(1, Ordering::Relaxed) < 64 {
@@ -544,7 +547,10 @@ fn build(m: &mut Marked) -> Option<Arc<Built>> {
     }
     let host = crate::host::host()?;
     let started = std::time::Instant::now();
-    let elements = elements(&m.layout)?;
+    if m.elements.is_none() {
+        m.elements = Some(Arc::new(elements(&m.layout)?));
+    }
+    let elements = m.elements.clone()?;
     let pages: Vec<u64> = m.pages.keys().copied().collect();
     let tables = tables(&elements, m.format.bytes, m.start, &pages);
     // Pairs, grouped by arena copy.
