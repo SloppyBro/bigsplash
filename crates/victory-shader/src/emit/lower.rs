@@ -349,6 +349,8 @@ struct Lower<'a> {
     /// With `split_lds`, LDS accesses in lane branches: per IR block whether every lane runs
     /// it, and whether the host waves meet at its start and before its exit ([`lds_meetings`]).
     lds_meet: Option<(Vec<bool>, Vec<(bool, bool)>)>,
+    /// With `split_lds`, LDS atomics in loops that get a fence and no meeting ([`lds_looped`]).
+    lds_looped: HashSet<(usize, usize)>,
     /// A console wave64 program run as two host waves of 32 that exchange through LDS: the first
     /// of two exchange dwords, whether the group has no upper half (32 threads or fewer), and per
     /// IR block whether every lane runs it (exchanges need both halves there).
@@ -1072,6 +1074,117 @@ pub(super) fn wave_local(p: &Program, st: &Structured) -> Result<(), (usize, &'s
 /// `VICTORY_GROUP_SYNC=0` ([`super::group_sync`]).
 fn meeting_mode() -> u32 {
     if super::group_sync() == 0 { 8 } else { 1 | 8 }
+}
+
+/// `VICTORY_LDS_BOUNDS=1`: accesses outside a program's own shared memory are done as the
+/// console does them (reads give 0, writes are dropped); off by default: taken as inside, as
+/// before. Off because its compare and select on every LDS access cost the golden replays time
+/// (T3 of 76a41e3d, both parts on: gs2_intro 41.67 ms vs 40.78 on cgbase ffbb7d79, gs2_cell 55.24
+/// vs 53.32), and the cloud squares are the looped atomics' ([`lds_looped`]), not this.
+fn lds_bounds() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_LDS_BOUNDS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Whether LDS atomics in loops go without a meeting of the host waves ([`lds_looped`];
+/// `VICTORY_LDS_LOOP_ATOMICS=0`: they meet, as before).
+fn loop_atomics_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LDS_LOOP_ATOMICS").is_none_or(|v| v != "0"))
+}
+
+/// LDS atomics (block, instruction) in a loop that no plain LDS write or read leads into or
+/// stands in: with `split_lds` they get a shared-memory fence and no meeting of the host waves.
+///
+/// A meeting is a group barrier, and the host waves take a loop each on its own: one that
+/// makes fewer rounds stands at the barrier behind the loop while the others stand at the one
+/// inside it, the host lets them all go on, and the first reads what the others have not
+/// written yet. Seen in `CS_SortRayTiles` (the cloud pass, 256 threads): its counting and its
+/// scattering loop take 15 entries a thread, the last threads none; the host waves of those
+/// read the bins' counts while the others still counted, and of the 1,068 tiles of the sorted
+/// class 971 were left. A tile not in the list gets no ray: a square of clear sky in a cloud,
+/// 8 by 4 of the clouds' pixels, for a second or two after a cut.
+///
+/// Without the meeting the atomic's order against the accesses around the loop is kept by
+/// their own meetings and the title's barriers: what comes before the loop is asked for here
+/// (nothing but atomics, back to a barrier), and what comes behind it meets first, which every
+/// thread does only once its loop is done.
+///
+/// The program is cut at its `s_barrier`s into pieces joined by the edges between blocks.
+/// (Ported from foxhound 9f8838b `lds_order`'s `looped`, readmet3xt-lab, 2026-11-27.)
+pub(super) fn lds_looped(p: &crate::ir::Program, st: &Structured) -> HashSet<(usize, usize)> {
+    let n = st.exits.len().min(p.blocks.len());
+    // pieces: per block, the barriers' places; piece k of block b lies after its k-th barrier
+    let mut first = vec![0usize; n + 1];
+    for b in 0..n {
+        let barriers = p.blocks[b].insts.iter().filter(|i| i.name() == "s_barrier").count();
+        first[b + 1] = first[b] + barriers + 1;
+    }
+    let pieces = first[n];
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); pieces];
+    // per piece its LDS accesses: (block, instruction, an atomic)
+    let mut accesses: Vec<Vec<(usize, usize, bool)>> = vec![Vec::new(); pieces];
+    for b in 0..n {
+        let mut k = first[b];
+        for (i, inst) in p.blocks[b].insts.iter().enumerate() {
+            let name = inst.name();
+            if name == "s_barrier" {
+                k += 1;
+                continue;
+            }
+            if !matches!(inst.fields, Fields::Ds { gds: false, .. })
+                || name.starts_with("ds_swizzle")
+                || name.contains("permute")
+            {
+                continue;
+            }
+            let atomic = !(name.starts_with("ds_read") || name.starts_with("ds_write"));
+            accesses[k].push((b, i, atomic));
+        }
+        let last = first[b + 1] - 1;
+        let to: Vec<usize> = match st.exits[b] {
+            LaneExit::Jump(t) => vec![t],
+            LaneExit::Branch { taken, not_taken, .. } => vec![taken, not_taken],
+            LaneExit::End => Vec::new(),
+            // (anywhere: every access keeps its meeting)
+            LaneExit::Indirect => return HashSet::new(),
+        };
+        succ[last].extend(to.into_iter().filter(|&t| t < n).map(|t| first[t]));
+    }
+    let mut pred: Vec<Vec<usize>> = vec![Vec::new(); pieces];
+    for (a, s) in succ.iter().enumerate() {
+        for &t in s {
+            pred[t].push(a);
+        }
+    }
+    // the pieces reachable from `from` along `edges`, itself only on a cycle
+    let reach = |edges: &Vec<Vec<usize>>, from: usize| -> Vec<bool> {
+        let mut seen = vec![false; pieces];
+        let mut stack = edges[from].clone();
+        while let Some(x) = stack.pop() {
+            if !seen[x] {
+                seen[x] = true;
+                stack.extend(edges[x].iter().copied());
+            }
+        }
+        seen
+    };
+    let mut out = HashSet::new();
+    for k in 0..pieces {
+        if accesses[k].is_empty() {
+            continue;
+        }
+        let fwd = reach(&succ, k);
+        if !fwd[k] {
+            continue;
+        }
+        // (on a cycle, and nothing but atomics in it and in what leads to it)
+        let bwd = reach(&pred, k);
+        if (0..pieces).filter(|&x| x == k || bwd[x]).flat_map(|x| accesses[x].iter()).all(|a| a.2) {
+            out.extend(accesses[k].iter().map(|a| (a.0, a.1)));
+        }
+    }
+    out
 }
 
 /// LDS accesses of a console wave run as two host waves, where some sit in blocks that only
@@ -1864,6 +1977,7 @@ impl<'a> Lower<'a> {
             // console's thread indices are rebuilt from the console thread, `thread_id`).
             s.threads = Some([cs.threads.iter().product::<u32>() / 2, 1, 1]);
             s.lds_dwords = cs.lds_bytes() / 4;
+            s.title_lds_dwords = s.lds_dwords;
             scratch = s.lds_dwords;
             s.lds_dwords += 1;
             console_lanes = true;
@@ -1871,6 +1985,7 @@ impl<'a> Lower<'a> {
         } else if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
             s.lds_dwords = cs.lds_bytes() / 4;
+            s.title_lds_dwords = s.lds_dwords;
             // Code reading other lanes needs the console's wave size and
             // lane order; so do lane masks read as numbers, and LDS shared
             // within one wave, where the console compiler leaves out barriers.
@@ -2045,6 +2160,7 @@ impl<'a> Lower<'a> {
             s.prims = x.prims.clone();
             s.threads = Some([ms.threads, 1, 1]);
             s.lds_dwords = ms.lds_bytes.div_ceil(4);
+            s.title_lds_dwords = s.lds_dwords;
             s.mesh = Some(super::shader::Mesh {
                 max_vertices: ms.max_vertices,
                 max_primitives: ms.max_primitives,
@@ -2153,6 +2269,7 @@ impl<'a> Lower<'a> {
             writes_uavs,
             src0: None,
             console_lanes,
+            lds_looped: if split_lds && loop_atomics_on() { lds_looped(p, x.st) } else { HashSet::new() },
             split_lds,
             lds_meet,
             local: exchange.is_some() && LOCAL_WAVES.get(),
@@ -5803,19 +5920,40 @@ impl<'a> Lower<'a> {
             return Err("LDS the program does not allocate");
         }
         let a = self.vgprs(inst, addr.as_ref().ok_or("an LDS address")?, 1)?[0];
-        // shortcut: LDS addresses are taken as dword-aligned and in bounds
-        // (out-of-bounds console accesses read 0 and drop writes).
+        // shortcut: LDS addresses are taken as dword-aligned.
         // Paired: a lane outside EXEC accesses a scratch dword instead of going round the
         // access in a branch, so the host wave stays together (the halves' LDS order rests on
         // that); its results are dropped by the guard.
         let lds_guard = if self.paired { guard } else { None };
         let scratch = self.scratch;
-        let dword = |l: &mut Self, bytes: u32| -> V {
+        // Outside the program's shared memory the console reads 0 and drops writes; group-shared
+        // memory of the host is undefined there (and behind the program's dwords lie ours). So:
+        // the dword's place, and whether it is inside (`None`: not asked, taken as inside as
+        // before, the default; `VICTORY_LDS_BOUNDS=1` asks). A place outside is given as the last dword inside
+        // (paired: the scratch dword, so no branch is needed): reads of it are replaced by 0,
+        // writes left out. Seen in `CS_SortRayTiles`: a counting sort over 256 bins in LDS, the
+        // bin a thread clears and reads addressed by its number in the whole dispatch; of the
+        // 32 groups dispatched the 31 without entries clear and read up to 32 KiB behind their
+        // 2.5 KiB. (Ported from foxhound 9f8838b, readmet3xt-lab, 2026-11-27.)
+        let limit = if lds_bounds() { self.s.title_lds_dwords } else { 0 };
+        let paired = self.paired;
+        let dword = |l: &mut Self, bytes: u32| -> (V, Option<V>) {
             let c = l.cur;
             let o = l.s.m.i32(bytes);
             let at = l.s.m.bin(c, Bin::Add, a, o);
             let two = l.s.m.i32(2);
             let index = l.s.m.bin(c, Bin::LShr, at, two);
+            let inside = (limit > 0).then(|| {
+                let end = l.s.m.i32(limit);
+                l.s.m.cmp(c, pred::IULT, index, end)
+            });
+            let index = match inside {
+                Some(i) => {
+                    let k = l.s.m.i32(if paired { scratch } else { limit - 1 });
+                    l.s.m.select(c, i, index, k)
+                }
+                None => index,
+            };
             let index = match lds_guard {
                 Some(g) => {
                     let k = l.s.m.i32(scratch);
@@ -5824,7 +5962,29 @@ impl<'a> Lower<'a> {
                 None => index,
             };
             let lds = l.s.lds();
-            l.s.m.element(c, lds, index)
+            (l.s.m.element(c, lds, index), inside)
+        };
+        // (a lane's guard and "inside" together: what a write or an atomic runs under; paired,
+        // a place outside is the scratch dword and needs no branch)
+        let both = |l: &mut Self, guard: Option<V>, inside: Option<V>| -> Option<V> {
+            if l.paired {
+                return None;
+            }
+            match (guard, inside) {
+                (Some(g), Some(i)) => Some(l.s.m.bin(l.cur, Bin::And, g, i)),
+                (g, None) => g,
+                (None, i) => i,
+            }
+        };
+        // (what a read gives: 0 outside)
+        let read = |l: &mut Self, x: V, inside: Option<V>| -> V {
+            match inside {
+                Some(i) => {
+                    let zero = l.s.m.i32(0);
+                    l.s.m.select(l.cur, i, x, zero)
+                }
+                None => x,
+            }
         };
         let width = |n: &str| match n.rsplit('_').next() {
             Some("b64") => 2,
@@ -5858,7 +6018,7 @@ impl<'a> Lower<'a> {
                 || name.ends_with("_d16_hi")
         });
         if let Some(bits) = sub {
-            let p = dword(self, offset);
+            let (p, inside) = dword(self, offset);
             let o = self.s.m.i32(offset);
             let at = self.s.m.bin(c, Bin::Add, a, o);
             let three = self.s.m.i32(3);
@@ -5868,6 +6028,7 @@ impl<'a> Lower<'a> {
             if name.starts_with("ds_read") {
                 let reg = dst_reg.ok_or("an LDS read result")?;
                 let w = self.s.m.load(c, p);
+                let w = read(self, w, inside);
                 let x = self.s.m.bin(c, Bin::LShr, w, sh);
                 let x = if base.contains("_i") {
                     let k = self.s.m.i32(32 - bits);
@@ -5910,7 +6071,8 @@ impl<'a> Lower<'a> {
                 let ones = self.s.m.i32(u32::MAX);
                 let keep = self.s.m.bin(c, Bin::Xor, m, ones);
                 use super::bitcode::Rmw;
-                let at = self.begin_guarded(if self.paired { None } else { guard });
+                let g = both(self, guard, inside);
+                let at = self.begin_guarded(g);
                 self.s.m.atomic(self.cur, Rmw::And, p, keep);
                 self.s.m.atomic(self.cur, Rmw::Or, p, x);
                 self.end_guarded(at, &[]);
@@ -5929,8 +6091,9 @@ impl<'a> Lower<'a> {
             let mut n = 0;
             for (off, w) in elements {
                 for k in 0..w {
-                    let p = dword(self, off + 4 * k);
+                    let (p, inside) = dword(self, off + 4 * k);
                     let x = self.s.m.load(self.cur, p);
+                    let x = read(self, x, inside);
                     self.write(inst, Reg::V(reg + n), x, guard);
                     n += 1;
                 }
@@ -5954,8 +6117,11 @@ impl<'a> Lower<'a> {
             }
             let at = self.begin_guarded(if self.paired { None } else { guard });
             for (off, x) in stores {
-                let p = dword(self, off);
+                let (p, inside) = dword(self, off);
+                let inside = both(self, None, inside);
+                let here = self.begin_guarded(inside);
                 self.s.m.store(self.cur, p, x);
+                self.end_guarded(here, &[]);
             }
             self.end_guarded(at, &[]);
             return Ok(());
@@ -5990,14 +6156,27 @@ impl<'a> Lower<'a> {
             Some((_, v)) => self.i32_of(v).unwrap_or(self.s.m.i32(0)),
             None => self.s.m.i32(0),
         };
-        let p = dword(self, offset);
+        let (p, inside) = dword(self, offset);
+        // (outside the memory nothing is done; a lane that runs gets 0 back, as a read does)
+        let outside = match inside {
+            Some(i) if !self.paired => {
+                let zero = self.s.m.i32(0);
+                let missed = match guard {
+                    Some(g) => self.s.m.select(self.cur, g, zero, outside),
+                    None => zero,
+                };
+                self.s.m.select(self.cur, i, outside, missed)
+            }
+            _ => outside,
+        };
         if let Some(max) = match op.as_str() {
             "max_f32" => Some(true),
             "min_f32" => Some(false),
             _ => None,
         } {
             self.unpaired("an LDS float min or max in paired waves")?;
-            let at = self.begin_guarded(guard);
+            let g = both(self, guard, inside);
+            let at = self.begin_guarded(g);
             let r = self.lds_float_min_max(p, v0, max);
             let r = self.end_guarded(at, &[(r, outside)])[0];
             if let Some(reg) = dst_reg {
@@ -6005,7 +6184,8 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
-        let at = self.begin_guarded(if self.paired { None } else { guard });
+        let g = both(self, guard, inside);
+        let at = self.begin_guarded(g);
         let r = match rmw {
             Some(op) => self.s.m.atomic(self.cur, op, p, v0),
             // Compare with data0, store data1.
@@ -6015,6 +6195,8 @@ impl<'a> Lower<'a> {
                 .cmpxchg(self.cur, p, v0, v1.ok_or("an LDS compare")?),
         };
         let r = self.end_guarded(at, &[(r, outside)])[0];
+        // (paired: a place outside was the scratch dword; it gives 0 back, as a read does)
+        let r = if self.paired { read(self, r, inside) } else { r };
         if let Some(reg) = dst_reg {
             self.write(inst, Reg::V(reg), r, lds_guard);
         }
@@ -6178,8 +6360,10 @@ impl<'a> Lower<'a> {
             && self.lds_meet.as_ref().is_none_or(|(all, _)| all[b])
         {
             // the two host waves of a console wave meet before each LDS access: what the other
-            // half wrote is visible, and what it still reads is not overwritten
-            let mode = self.s.m.i32(meeting_mode());
+            // half wrote is visible, and what it still reads is not overwritten (an atomic in a
+            // loop: a fence, no wait, [`lds_looped`])
+            let looped = self.lds_looped.contains(&(b, i));
+            let mode = self.s.m.i32(if looped { 8 } else { meeting_mode() });
             let void = self.s.t.void;
             self.s.op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
         }
