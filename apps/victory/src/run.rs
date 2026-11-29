@@ -120,6 +120,15 @@ pub fn run(
         Console::SeriesS => victory_hle::console::Console::SeriesS,
     });
     println!("console        {}", victory_hle::console::current().name());
+    // VICTORY_OUTPUT / VICTORY_RENDER_SCALE, and the upscaler on Series X
+    // with DLSS (victory_hle::resolution); the profile and DLSS are known now.
+    if execute {
+        victory_hle::resolution::apply(
+            image.base(),
+            image.info().size_of_image as usize,
+            hash.as_ref(),
+        );
+    }
     let dlls = victory_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
         println!("title dll      {name} at {:#x}", dll.base());

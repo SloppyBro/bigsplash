@@ -18,6 +18,7 @@ pub use victory_gpu::frame_phase;
 
 pub mod modules;
 mod registry;
+pub mod resolution;
 pub mod runtime;
 
 pub use host::HostPolicy;
