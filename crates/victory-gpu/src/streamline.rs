@@ -2138,10 +2138,105 @@ static RENDERED: AtomicU64 = AtomicU64::new(0);
 static SHOWN_ALL: AtomicU64 = AtomicU64::new(0);
 static RENDERED_ALL: AtomicU64 = AtomicU64::new(0);
 
+// ---- Whether a generated frame can reach the screen at all.
+//
+// DLSS-G's pacer drops every generated frame while the console display is
+// off (the idle timeout of unattended runs) or our window is not the one in
+// front: shown per rendered is then 1.00 although frame generation is on and
+// reports eOk (same exe 89627396: 1.00 in every window of the night runs,
+// display off; 2.00 in every window of the morning runs, display on).
+
+/// The console display as Windows last told: 0 off, 1 on, 2 dimmed, -1 not known.
+static DISPLAY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+/// Presents counted while the display was on and our window in front, since the last line.
+static VISIBLE: AtomicU64 = AtomicU64::new(0);
+
+/// GUID_CONSOLE_DISPLAY_STATE.
+const CONSOLE_DISPLAY_STATE: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+#[repr(C)]
+struct NotifyParameters {
+    callback: extern "system" fn(*mut c_void, u32, *mut c_void) -> u32,
+    context: *mut c_void,
+}
+
+#[link(name = "powrprof", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn PowerSettingRegisterNotification(
+        setting: *const windows_sys::core::GUID,
+        flags: u32,
+        recipient: *mut c_void,
+        handle: *mut *mut c_void,
+    ) -> u32;
+}
+
+/// A power-setting change: the display state (POWERBROADCAST_SETTING: the
+/// setting's GUID, the data length, then the data, a DWORD).
+extern "system" fn display_changed(_: *mut c_void, kind: u32, setting: *mut c_void) -> u32 {
+    const PBT_POWERSETTINGCHANGE: u32 = 0x8013;
+    if kind == PBT_POWERSETTINGCHANGE && !setting.is_null() {
+        // SAFETY: Windows hands a POWERBROADCAST_SETTING with a DWORD of data at offset 20.
+        let state = unsafe { setting.cast::<u8>().add(20).cast::<i32>().read_unaligned() };
+        let before = DISPLAY.swap(state, Ordering::Relaxed);
+        if before != state {
+            tracing::info!(
+                display = display_name(state),
+                "frame generation: the console display changed (no generated frame reaches the screen while it is off)"
+            );
+        }
+    }
+    0
+}
+
+fn display_name(state: i32) -> &'static str {
+    match state {
+        0 => "off",
+        1 => "on",
+        2 => "dimmed",
+        _ => "unknown",
+    }
+}
+
+/// Asks Windows once for display-state changes (it answers with the
+/// current state at once). Read only: nothing about the display is changed.
+fn watch_display() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        const DEVICE_NOTIFY_CALLBACK: u32 = 2;
+        // Lives for the process: Windows keeps the pointer.
+        let params = Box::leak(Box::new(NotifyParameters { callback: display_changed, context: std::ptr::null_mut() }));
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: a static GUID, a leaked parameter block, an out handle.
+        let code = unsafe {
+            PowerSettingRegisterNotification(&CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_CALLBACK, (params as *mut NotifyParameters).cast(), &mut handle)
+        };
+        if code != 0 {
+            tracing::warn!(code, "frame generation: the display state is not known (registration refused)");
+        }
+    });
+}
+
+/// Whether the window in front belongs to this process.
+fn ours_in_front() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: plain queries; a null window gives process 0.
+    unsafe {
+        let window = GetForegroundWindow();
+        let mut process = 0u32;
+        GetWindowThreadProcessId(window, &mut process);
+        process == std::process::id()
+    }
+}
+
 fn count_shown(frame: u64) {
     let (Some(_), Some(get)) = (sl(), FEATURES.get().and_then(|f| f.dlssg_state)) else {
         return;
     };
+    watch_display();
+    let front = ours_in_front();
+    if DISPLAY.load(Ordering::Relaxed) == 1 && front {
+        VISIBLE.fetch_add(1, Ordering::Relaxed);
+    }
     let vp = Viewport::new(VIEWPORT_FG);
     // SAFETY: plain data, zero is valid for every field.
     let mut state: DlssgState = unsafe { std::mem::zeroed() };
@@ -2170,7 +2265,10 @@ fn count_shown(frame: u64) {
             status = format_args!("{:#x}", state.status),
             reflex_sleep_ms = format_args!("{:.1}", per_frame(&SLEPT_US)),
             present_ms = format_args!("{:.1}", per_frame(&PRESENT_US)),
-            "frame generation: frames shown per rendered frame (2.00 = every generated frame reached the screen)"
+            display = display_name(DISPLAY.load(Ordering::Relaxed)),
+            in_front = front,
+            visible = VISIBLE.swap(0, Ordering::Relaxed),
+            "frame generation: frames shown per rendered frame (2.00 = every generated frame reached the screen; visible = presents with the display on and our window in front)"
         );
         pacing::line(frame);
     }
