@@ -3795,6 +3795,7 @@
   - #3803 [OPEN] Shaders: honor directed rounding in v_cvt_f16_f32
 - 11-29 05:49 trustno1-coder/VIctory-NVIDIA PRs updated:
   - #1968 [OPEN] gpu: make texture pool block size configurable
+  - #1967 [OPEN] mega PR closeout, XGDK memory hints, stuttering no more.
   - #1966 [CLOSED] gpu: make texture pool block size configurable
   - #1949 [OPEN] mnk: a held mouse button counts through both GetAsyncKeyState and GetKeyState, so LT and RT can be held togeth
   - #1544 [MERGED] victory-gpu: over budget, admit a first upload only into a free range that exists now
@@ -3840,6 +3841,7 @@
 - 11-29 06:34 trustno1-coder/VIctory-NVIDIA PRs updated:
   - #1977 [OPEN] Localize the F1 menu and fix Chinese text layout
   - #1968 [OPEN] gpu: make texture pool block size configurable
+  - #1967 [OPEN] mega PR closeout, XGDK memory hints, stuttering no more.
   - #1674 [OPEN] Add inactive-lane POPS wait regression
   - #1662 [OPEN] cores: the V-Cache placement of #1093 opt-in (VICTORY_CACHE_CORES=1): on a 9950X3D it costs 28 % of the median
   - #1637 [OPEN] Shadows & watch: fused AVX2 word_runs_and_update, linear stale_pages_in, and sorted Journal::ahead

@@ -44,6 +44,7 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
 - trustno1 9e61270f (#1579) FG "upscaled 3D scene opens the movie gate" -> sent to the FG lane (likely our FG 1.00 bug).
 - trustno1 532127a7 s_min/s_max set SCC; 17949795 constant table starts after instructions; c4cc5453 + 42aa872a quad reads in divergent flow (4c164220 was reverted); 3b864508 two-term address lowering; 9bba2a20 wave64 wave-wide fallback. Translator correctness: one batch, card tests + T3.
 - trustno1 c380bc46/437aa655 "WHAT LIMITS FPS" box (tooling idea for our speed lane).
+- neverresetbr/ICONIC-GDK-NVIDIA (new 11-29 01:27, VIctory-NVIDIA + 3 changes, squashed so no per-change diffs): missing-shader wait capped 500 -> 80 ms (no multi-second freezes), faster memory copies / less lock contention, bigger memory budget on 16 GB cards. Its preset runs the Series X profile with DLSS Performance (1080p -> 1440p): look at how the X profile gets the upscaler there (our X run had no FFX context, DLSS idle).
 - Left from H4: VIctory #3647, trustno1 #1407.
 ## Open PRs worth a look (11-29 10:00)
 - RT: VIctory #3806 (guard BVH node loads, split box/triangle by node type), #3822 (divergent aggregated atomic per host half, wave64: our hit-counter class), #3818 (tests: sparse BVH reads); VIctory-NVIDIA #2049 (RT reserve settle-decay, sparse copy_stale fast path).
