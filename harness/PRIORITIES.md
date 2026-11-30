@@ -21,7 +21,10 @@ See PLAN.md (rewritten 11-30 09:10: areas A-H, play-rt9 bundle, order of work).
 | Ref | Commit | What |
 |---|---|---|
 | local/cgbase | b086a69f | base: CGBJ + H1-H4 + B2 |
-| local/play-rt8 | a0c60baa | PLAY_GTA6_RT.cmd / _FG.cmd since 11-30 07:30: play-rt7 + XMEM_RT_LOW=1 (RT heap held below 2^37: no more RT-less overbright runs). Menu FG on 45.2 ms/f rendered, 2.00 shown, packed 1017 |
+| local/play-rt11 | 200690d2 | PLAY_GTA6_RT.cmd / _FG.cmd / _SX.cmd since 11-30 23:30: play-rt10 + h6 + early depth + frame-time line + resolution switch + PRELUDE_UPLOADS=again. User save S 42.9/43.6 ms/f (p50 36, p99 114-116, 1% low ~8), X 48.5. Faces/shirt/smear clean. Fallback PLAY_GTA6_RT10.cmd |
+| local/play-rt10 | 9a94ffc3 | 11-30 16:50-23:30: play-rt9 + face fix (CARD_WRITES_KEPT with full-coverage rule) + switch defaults (minimal launcher). Faces clean 2/2, shirt clean. Fallback PLAY_GTA6_RT9.cmd |
+| local/play-rt9 | 5d4f8167 | 11-30 14:15-16:50: play-rt8 + H5 + BVH_SIZE_ANSWER=1 + list trail. User save FG off 37-47 ms/f, builder faults 8-26/f. Fallback PLAY_GTA6_RT8.cmd |
+| local/play-rt8 | a0c60baa | 11-30 07:30-14:15: play-rt7 + XMEM_RT_LOW=1 (RT heap held below 2^37: no more RT-less overbright runs). Menu FG on 45.2 ms/f rendered, 2.00 shown, packed 1017 |
 | local/play-rt7 | a7e60e9c | 11-30 05:30-07:30: play-rt6 + cg-owned + xmem-fast (MAP_FAST=2, no ASYNC) + rtc (TEX_BY_ADDRESS=0 = rebind only). User save FG off 37.8-61 ms/f, menu FG on 46.2; rainbow 0/10, boat gap 0.4-1.2 s; overbright 2/10 (open) |
 | local/play-rt6 | 345f0625 | fallback PLAY_GTA6_RT6.cmd; was the play build 11-29 19:00: play-rt5 + FG fix + cg-rtnotes |
 | local/play-rt5 | 24d30c9b | previous play build: cgbase + dlss + alias_of + cg-rt + cg-arenas + #328 + cg-rtfill; env PLACED_ORDER=1 PLACED_FILLS=1 |
@@ -29,7 +32,8 @@ See PLAN.md (rewritten 11-30 09:10: areas A-H, play-rt9 bundle, order of work).
 | local/cg-rtnotes | 66e9e99f | one fault note per page per wave (-2..3 ms on 3 walkers; user save clean) |
 | local/cg-rtsafenotes | 45b2a49f | parked: correct data past the cap; +15-25 ms, green blotch |
 | local/cg-owned | cf11eb9c | #1062 MEMORY_OWNED: write watch -2.8 ms/f prep, frame time within noise; one odd world-load window (653 ms prep) to recheck; candidate for the next play build |
-| local/res | 3a895227 | resolution switch + Series X upscaler (in test) |
+| local/res10 | 8ebbe3d7 | PLAY_GTA6_SX.cmd since 11-30 20:00: play-rt10 + resolution switch, Series X 960p->1440p (sx101 63.2 ms/f, faces/shirt clean) |
+| local/res | cfdddb9f | on play-rt9: 4K output (S auto X-sized heaps), Series X 960p->1440p fits (sxU1 46.1 ms/f user save); rebase to local/res10 on play-rt10 in progress |
 
 ## Decided (don't reopen without new evidence)
 - No rebase onto VIctory-NVIDIA v2026.11.29.01 (not faster, not more correct); port pieces (#328 done, #1062 testing).

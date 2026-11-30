@@ -13,7 +13,6 @@ tasklist /FI "IMAGENAME eq DS4Windows.exe" | find /I "DS4Windows.exe" >nul || st
 set VICTORY_CONFIG=%USERPROFILE%\gta\ext\victory_vg6.toml
 set VICTORY_KEYS=
 set VICTORY_CAPTURE=
-set VICTORY_RELAY=2
 set GAMELOCK_PRIO=0
 set VICTORY_DLSS=quality
 rem FG off by default (play-rt6: FG now costs only +4-7 ms, but rendered fps with FG is still below 20 on RT bursts). FG launcher: PLAY_GTA6_RT_FG.cmd
@@ -21,19 +20,11 @@ set VICTORY_FRAMEGEN=0
 set VICTORY_BVH_BUILDER=1
 rem The title has its own hang watchdog: a stall of 20-30 s (the ray-tracing builder right after the world loads,
 rem psmoke_fae18da_1305) made it crash. Off for this build.
-set VICTORY_TITLE_WATCHDOG=0
 rem The NVIDIA driver recompiles pipelines in the background; with ray tracing that starved our D3D12 calls
 rem right after the world loads (seconds a frame: burstprof2 4.4 s/frame, burstprof3 with it off 75 ms). Off here.
-set VICTORY_D3D12_BACKGROUND=0
 set VICTORY_STREAMLINE_DIR=%USERPROFILE%\gta\ext\sdk\streamline-v2.14.16\bin\x64
-rem Room for the ray-tracing builder's memory, reserved at start (without it: stalls of seconds, a crash on load).
-set VICTORY_ARENAS_MB=2048
-set VICTORY_PLACED_ORDER=1
-set VICTORY_PLACED_FILLS=1
-set VICTORY_TEX_BY_ADDRESS=0
-set VICTORY_MAP_FAST=2
-set VICTORY_XMEM_RT_LOW=1
-set PLAY_REF=local/play-rt8
+rem play-rt10: the fixes that used to be set here are defaults now (harness/SWITCHES.md)
+set PLAY_REF=local/play-rt11
 cd /d %USERPROFILE%\gta\ext
 echo Starting GTA VI: correct-ray-tracing build (experimental, slow).
 "C:\Program Files\Git\bin\bash.exe" $HOME/gta/harness/play_vg6.sh >> %USERPROFILE%\gta\ext\run_play_rt.log 2>&1

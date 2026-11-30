@@ -80,3 +80,35 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
 - gpu_ro.rs (extends trustno1 shadow.rs GPU_READONLY list), written.rs no-store rule, depth.rs pipeline-worker stack guard.
 - dakisback2/VIctory-Nvidia-Linux: opt-in hardware DXR ray tracing path (VICTORY_HW_RT), found via the Whiplash review 11-30. Not on our watch list yet: read for the RT speed stream (native DXR instead of emulated walkers).
 - CAUTION (user 11-30 09:20): people report the Whiplash port crashes ~2 min in and has memory issues. Treat its ideas as unproven: port only with our own gates, smokes and >=2 user-save runs past 2 min; memory-related ideas (residency.rs, GPU_RESIDENT, SPARSE_WINDOWS) are higher risk.
+## Upstream check 11-30 14:00 (since 07:00)
+- Correctness: VNV #3931 (shared bindless buffer refreshes placed in submission order: same area as play-rt9's face-colour regression via small UAV host copies), VNV #3918 (textures keep the room FG holds: no gray flicker in cutscenes), VIctory #3877 (4444 render target gets a BGRA8 stand-in), #3845 (mapping pages a range already shows changes nothing = our MAP_FAST skip).
+- CPU/memory: VIctory #3879 (write tracking guards sparse pages in 4 KiB blocks, VICTORY_WATCH_ADAPTIVE), #3878 (parallel copy-back compares), VNV #3943 (lock-free warm path in memory::ready), #3939 (placed-copy narrow barriers); mandy "next" branch findings: texture queue kept by due frame (-1.2 ms), indexed heap spans (-1.6 ms), BC7/BCn table-driven post-processing.
+- Tooling: VNV #3920 (rolling 1% low FPS in the stats panel), #3932 (replay restored-resource hashes). foxhound v0.8.2 (launcher defaults: DLSS Balanced, steady 30 fps tier by card memory).
+## foxhound v0.8.2 release (11-30 08:00) notes vs us
+- NEW for us: VICTORY_HOST_FLOAT ("heavy lighting runs much faster on NVIDIA": max/min/med3 + legacy 0*x multiply as native ops) -> speed pick (translator; after the face bug); ocean height map read back for the CPU on both consoles' layouts (PR #71, DoubleGhosty via kibagami-nc) -> correctness (boat/water physics) pick; change checks one pass per resource (VNV 330d1c27); PR #80 CPU (SUBMIT_SPLIT, ASK_FIRST, one-go guard of refreshed memory).
+- Already ours via H5: water dark blocks, terrain page table host copies; particles already translate here.
+- Series X on 12-16 GB cards: foxhound recommends Series X 1440p (4K output on a 4K monitor, DLSS Performance) for 16 GB, tested only on 12 GB -> they fit X into 12 GB somehow: res lane should read how (texture loading Auto/room).
+- Their known problems: black patches on some ground/walls (cause unknown), phone screens dark in bright scenes, 8 GB cards short of memory, no RT.
+## vktory6/VKtory (cloned to ext/vktory6_VKtory 11-30; created 11-29, 138 stars, GPL-3.0; VIctory fork) -> LATER item (Vulkan / memory study), not now
+- Linux + Wine/Proton + AMD RDNA4 (RADV) only: a direct Vulkan backend ("vkback", recorded on the Unix side of Wine as a unixlib) instead of D3D12. Shaders: console ISA -> DXIL (VIctory translator) -> SPIR-V via dxil-spirv.
+- umem: "title memory IS GPU memory at the console's addresses, no per-frame copies" (greenfield/umem, uses VK_EXT_external_memory_host / buffer device address; identity_probe/sparse_probe tests). This is the structural fix for our biggest limit (faked unified memory) - but built on Linux/AMD; study how much carries to Windows/NVIDIA (external_memory_host + BDA exist on NVIDIA Vulkan too).
+- Runs the title's own RT at the console's wave sizes (wave64 native on AMD). Claims: cell 22-23 fps steady (GPU ~35 ms, renderer CPU ~33 ms), boat 23.1 fps; their D3D12 start point ran 62-68 ms. Shaders not yet translated make the draw WAIT (overlay) instead of being dropped; shader store across runs. Known: streaming spikes, headlights cast no light, world parts turn black after 30+ min. PHILOSOPHY.md: "a crash beats a good-looking wrong run".
+## Upstream check 11-30 18:00 (since 14:00)
+- VNV main merged 494 commits (15:27). To H6: #3896/#3871 particle light atlas as local waves + lane-mask joins (indoor 4-8 -> 26-31 fps, interior stall), #3874 shadow rays without structures occluded, #3844 constant-trip loops, #3894 dword low-bit drop (vs our b1fa9e192), #3818 whole-range copy memo, #3840 deferred flips pinned. LATER: #3706 hardware RT merged (DXR 1.1 BLAS for XboxBvhBuilder, RayQuery; BLAS budget; no UNIFIED copy-back under HW RT due to DXR flicker). Judge separately: c71899d9 play-defaults bench set, 1a4c66ca SEND_BAR off (auto cost 7-8 % on 16 GB).
+- foxhound: nothing new since v0.8.2 (13:32); open PRs #107 (FG VRAM hold-back on 12 GB), #108, #109, #93, #89.
+## H6 verdicts (11-30 evening; bundle local/h6 on play-rt10 9a94ffc3; lanes/h6.md)
+- TAKEN VNV #3896 (38c1d10a) as VICTORY_WAVE_PAIRED_SKIP=lightAtlas (default): play-rt10 ran ptfx_CS_lightAtlas_Sprite/_Trail "paired lanes" (= VNV's folded; VICTORY_WAVE_WHY); now local waves (form of 11-26). fea67e03.
+- TAKEN VNV #3871 (b8f365ad/f1e2a0cd) for our paired form (VICTORY_PAIRED_JOINS, on): changes no other program of the 2,720 gate corpus. fea67e03.
+- TAKEN VNV #3844 constant-trip loops (VICTORY_LOOP_TRIPS, on): 3 pixel programs change (a467d848 PS_IntegrateEnvBRDF, 8992ac65, f9b6e272). 45a9662c.
+- TAKEN VNV #3894 dword low-bit drop (VICTORY_VMEM_ALIGN4, on): our b1fa9e192 was the retired SPIR-V path; CGBJ base had no drop (only sub-dword). Touches ~2,140 of 2,720 translations (one AND per raw dword access). 90ada11d.
+- TAKEN VNV #3840 deferred flips pinned to the uploaded record (no switch). ae54a617.
+- TAKEN foxhound #71 ocean height map SW_64KB_R_X read-back: every recent run logs "a texture copied back could not be tiled e=Unsupported". cc35c17f.
+- TAKEN foxhound 03ab739 VICTORY_HOST_FLOAT (NVIDIA host forms of max/min/med3/legacy mul; =0 off). 643abb3f.
+- NOT TAKEN: VNV #3874 shadow rays (only with BVH_MISS/NO_HIT, builder off; play runs the builder). VNV #3818 range memo
+  (shadow.rs refresh / write-watch: CPU lane's files). VNV #3931, #3918, VIctory #3877: not merged on main, no local refs.
+  miranda ce4b45d KEEP_CARD_WRITES: skips an upload on ANY card write in another list = what play-rt10's full-coverage
+  CARD_WRITES_KEPT rule forbids; play-rt10's rule is the stricter one, nothing missing. b1fa9e192 comparison: N/A (above).
+- H6 GATES/RUNS (local/h6 643abb3f): T1 PASS, T4 PASS, T3 CHANGED = gs2_water end-cut noise (same shaders replay inside
+  the baseline A/A). Game h6ut2 39.0 ms/f (play-rt10 p10db1 38.2), rainbow 0, faces/shirt = play-rt10, ocean read-back
+  warning gone. Open: office brighter (1.06 vs .73-.88 of console, n=1, HOST_FLOAT suspect); first start compiles minutes
+  (align4+HOST_FLOAT give ~2,300 programs new DXIL; ~10-13 s each uncached on the NVIDIA driver at the loading frame).

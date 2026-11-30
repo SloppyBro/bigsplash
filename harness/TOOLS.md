@@ -56,6 +56,8 @@ RT runs vary 40-60 % run to run; flipping a switch INSIDE one run compares both 
   5-s lines wholly inside, black %, luma, best real-scene scores. Left out: before world+60 s (`--live-warm S`) and
   the first 60 frames after each change (`--live-settle N`), and segment 0 if shorter than 20 s (world load).
   Also `refused/f` (card-steps "submissions refused and waited": shows a PLACED_* switch really flipped).
+  cpu lane 11-30: per side also `1-s prep` / `refreshes` (1-s preparing line: works for short segments) and, with
+  the frame-time lines' times (local/cpu10 63b355de+), p99 / 1% low / >50 / >100 ms per side. VICTORY_PASSES_HOT is live (cpu10).
 - Read the MEDIAN first: A/A on old runs (fake changes, nothing switched; rtpfill1-3, rtppo1-2) gives B-A
   ms/f mean +1.2..+6.6 / median +0.9..+2.6 with one A-B-A at f1900/f2600 (scene drift: cutscene, hint, fades);
   alternating every 96 frames mean -2.2..+5.0 / median +0.2..+0.5 (every 48: median -1.1..+0.5). Card busy
@@ -153,3 +155,9 @@ check (harness/capsule_check.sh: interp on the laptop, card replay), replay and 
   the cap is then half the free memory). It is on local/shot (b546f8d).
 - snaps.txt now ends with `line` and `stamp`: the SNAP line in events.txt and its timestamp place. Order pictures by stamp
   (snap n numbers follow recording order, not the card's).
+## shot_trigger additions (verify lane 11-30; notes lanes/goldens.md)
+- `--ref` / env `VG6_SHOT_REF` (default all = video 380-940 s): `video:940-1240` recognises the user-save scenes added to
+  ref/scenes.tsv after `alley` (arrest, station, lucia, counselor, montage, bridge, montage2, boat). `--lead` / env
+  `VG6_SHOT_LEAD` (default 0.02): how far the target must lead the next scene (0.15 for counselor/bridge).
+- Latency: it now waits only for frames younger than 0.3 s and polls every 0.25 s (it was 0.3 s per frame plus a 1 s poll,
+  which put it 5 s behind the game).

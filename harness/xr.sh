@@ -1,5 +1,5 @@
 #!/bin/bash
-echo "Copilot is disabled (user decision 2026-11-25); use Fable/Claude agents"; exit 1
+# re-enabled 2026-11-30 by user request ("you can run all of those at once")
 # Launch a Copilot CLI research agent in its own sandbox folder (outside the project; no project context).
 #   usage: xr.sh <name> <prompt-file>     -> %USERPROFILE%\xresearch\<name>\{REPORT.md, session.log}
 # Model runs remotely; local footprint is one light process. Shell commands are OS-sandboxed (--sandbox).

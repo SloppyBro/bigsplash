@@ -16,6 +16,9 @@ starts). Then it exits.
   --event loading-end   the first bright frame (mean luma > 25) after a black one (< 8) after the world started
                  (the frame after a skip's loading screen; vg6_judge.scene_step's rule).
   --replay       offline check on a finished run: go through the saved frames in order, print where it would trigger.
+  --ref R        the reference set (default env VG6_SHOT_REF, else all = video 380-940 s). The user-save scenes after
+                 940 s (station, lucia, counselor, montage, bridge, montage2, boat; golden frames gs2_counsel/bridge/boat)
+                 need --ref video:940-1240 (vg6_run passes the env through).
 Prints "shot_trigger: take at frame N (...)" (vg6_run.sh keeps it in <log>.trigger)."""
 import argparse
 import glob
@@ -38,12 +41,14 @@ class SceneRule:
     MARGIN for K frames in a row."""
     MARGIN = 0.02
 
-    def __init__(self, name, k, start=None):
+    def __init__(self, name, k, start=None, ref='all', lead=None):
         names = [n for _, _, n in S.SCENES]
         for n in (name, start):
             if n is not None and n not in names:
                 sys.exit(f'shot_trigger: unknown scene {n} (ref/scenes.tsv: {", ".join(names)})')
-        refs, fr, sr, hr = S.library('all')
+        refs, fr, sr, hr = S.library(ref)
+        if not any(r[2] == name for r in refs):
+            sys.exit(f'shot_trigger: scene {name} has no reference frames in {ref} (use --ref / VG6_SHOT_REF)')
         lo = names.index(start) if start else 0   # a list's next target starts from the previous one
         keep = [i for i, r in enumerate(refs) if r[2] in names[lo:names.index(name) + 1]]
         self.scenes = [c for c in dict.fromkeys(refs[i][2] for i in keep)]
@@ -51,6 +56,8 @@ class SceneRule:
         lab = [refs[i][2] for i in keep]
         self.idx = {c: np.array([j for j, l in enumerate(lab) if l == c]) for c in self.scenes}
         self.name, self.k, self.floor, self.last, self.run = name, k, 0, None, 0
+        if lead is not None:
+            self.MARGIN = lead
         self.last_scores = str()
 
     def __call__(self, im):
@@ -120,6 +127,14 @@ def main():
     ap.add_argument('--event', choices=('loading-end',))
     ap.add_argument('--replay', action='store_true')
     ap.add_argument('--file', default='take', help='the trigger file dropped into <shot dir> (default take; CGBJ records: go)')
+    ap.add_argument('--ref', default=os.environ.get('VG6_SHOT_REF') or 'all',
+                    help="the reference set the scenes are recognised in (scene_score.ref_set; default env VG6_SHOT_REF, "
+                         "else 'all' = video 380-940 s, the prologue from save_menu_v1). User-save scenes (after 940 s: "
+                         "station, counselor, bridge, boat): video:940-1240")
+    ap.add_argument('--lead', type=float, default=float(os.environ.get('VG6_SHOT_LEAD') or SceneRule.MARGIN),
+                    help='how far the target scene must lead the next one, per frame (default env VG6_SHOT_LEAD, else '
+                         '0.02). User-save goldens use 0.1: true counselor/bridge frames lead by 0.2-0.4, the two false '
+                         'fires seen offline (p9us1 f1133, brlc3 f4271) by 0.02-0.06')
     a = ap.parse_args()
     if not a.scene and not a.event:
         sys.exit('shot_trigger: --scene or --event')
@@ -127,7 +142,7 @@ def main():
     ti = 0
 
     def make(i):
-        return SceneRule(targets[i], a.frames, targets[i - 1] if i else None) if a.scene else LoadingEnd()
+        return SceneRule(targets[i], a.frames, targets[i - 1] if i else None, a.ref, a.lead) if a.scene else LoadingEnd()
 
     def shots_done():
         return len(glob.glob(os.path.join(a.shot_dir, 'shot-*', 'done')))
@@ -154,8 +169,12 @@ def main():
             for n, p in frames_in(a.capture_dir):
                 if n in seen or n <= w:
                     continue
-                if not a.replay:
-                    time.sleep(0.3)   # let the writer finish the PNG
+                if not a.replay:   # let the writer finish the PNG: wait only for a file younger than 0.3 s
+                    # (verify 11-30: a fixed 0.3 s per frame, with frames saved every ~0.3 s, put the trigger 5 s
+                    # behind the game by f1657 of gs2_counsel1, and the record missed a 3-s shot)
+                    age = time.time() - os.path.getmtime(p)
+                    if age < 0.3:
+                        time.sleep(0.3 - age)
                 im = cv2.imread(p)
                 if im is None:
                     continue
@@ -182,7 +201,7 @@ def main():
         if a.replay and waiting is None and all(n in seen or n <= (w or 0) for n, _ in frames_in(a.capture_dir)):
             print(f'shot_trigger: never ({targets[ti] or a.event}; {len(seen)} world frames looked at)')
             return
-        time.sleep(1.0 if not a.replay else 0)
+        time.sleep(0.25 if not a.replay else 0)   # poll (was 1 s; verify 11-30: latency for short shots)
 
 if __name__ == '__main__':
     main()

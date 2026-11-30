@@ -122,8 +122,12 @@ def parse_log(path):
             elif 'frame times (VICTORY_FRAME_HIST)' in line:
                 m = re.search(r'(\d+) frames, p50 ([\d.]+) p90 ([\d.]+) p99 ([\d.]+) worst ([\d.]+) ms; buckets ([\d,]+)', line)
                 if m:
-                    r.setdefault('hist', []).append(dict(t=t, n=int(m.group(1)), p99=float(m.group(4)), worst=float(m.group(5)),
-                                                         b=[int(x) for x in m.group(6).split(',')]))
+                    h = dict(t=t, n=int(m.group(1)), p99=float(m.group(4)), worst=float(m.group(5)),
+                             b=[int(x) for x in m.group(6).split(',')])
+                    mt = re.search(r'; times ([\d.,]+)', line)   # every present-to-present time (cpu lane 11-30 builds)
+                    if mt:
+                        h['times'] = [float(x) for x in mt.group(1).split(',') if x]
+                    r.setdefault('hist', []).append(h)
             elif ' live: ' in line:   # in-run switch changes (VICTORY_LIVE_AT / VICTORY_LIVE_FILE, victory-gpu live.rs)
                 m = re.search(r'live: frame=(\d+) (VICTORY_\w+) (\S+)->(\S+)', line)
                 if m:
@@ -133,7 +137,15 @@ def parse_log(path):
             elif "the card's clock per frame" in line:   # ~1 s lines (the live split's card busy)
                 r.setdefault('sec', []).append(dict(t=t, kind='card', idle=num(r'nothing of ours queued ([\d.]+) ms', line)))
             elif 'preparing per frame, the submitting thread' in line:
-                r.setdefault('sec', []).append(dict(t=t, kind='prep', wait=num(r'([\d.]+) waiting for flights', line)))
+                # (prep1 = the line's own parts summed; refr = refreshes inside the lists' steps: cpu lane 11-30)
+                parts = [num(x, line) for x in (r': ([\d.]+) ms asking the write watch', r'\), ([\d.]+) putting the title',
+                                                 r'([\d.]+) in the lists. steps', r'([\d.]+) snapshots', r'([\d.]+) for copies in the card',
+                                                 r'([\d.]+) sending the lists', r'([\d.]+) waiting for the submission lock',
+                                                 r'([\d.]+) planning steps', r'([\d.]+) waiting for flights',
+                                                 r'([\d.]+) the heaps. records', r'([\d.]+) waiting for the heaps. records')]
+                r.setdefault('sec', []).append(dict(t=t, kind='prep', wait=num(r'([\d.]+) waiting for flights', line),
+                                                    refr=num(r'\(refreshes ([\d.]+) in', line),
+                                                    prep1=sum(x for x in parts if x is not None)))
             elif 'steps done on the card instead of waiting for flights' in line:   # refused = waited (e.g. BEHIND_PLACED)
                 r.setdefault('sec', []).append(dict(t=t, kind='steps', refused=num(r'([\d.]+) submissions refused and waited', line)))
             elif 'submissions sent ahead per frame' in line:
@@ -457,6 +469,13 @@ def live_split(r, L, files):
     for _, _, s in segs:
         sides.setdefault(tuple(sorted(s.items())), chr(ord('A') + len(sides)))
     sec = L.get('sec') or []
+    # every frame's present time (end) and length from the 5-s frame-time lines ('; times'): line time = last frame's end
+    ends = []
+    for h in L.get('hist') or []:
+        te = h['t']
+        for x in reversed(h.get('times') or []):
+            ends.append((te, x))
+            te -= x / 1000
 
     def stats(parts):
         """parts: lists of saved frames [(n, t)], one per segment -> dict."""
@@ -476,12 +495,20 @@ def live_split(r, L, files):
         d['refused'] = st.mean(refused) if refused else None
         d['card'] = d['ms'] - st.mean(idle) if idle else None
         d['waits'] = st.mean(wait) if wait else None
+        for k in ('prep1', 'refr'):
+            v = [x[k] for x in sec if x['kind'] == 'prep' and x.get(k) is not None and inside(x['t'], 1.0)]
+            d[k] = st.mean(v) if v else None
         fl = [f for f in L['frames'] if inside(f['t'], 5.0)]
         if fl:
             tot = sum(f['fps'] for f in fl) or 1
             for k in ('prep', 'gpu', 'back', 'settle', 'watch'):
                 d[k] = sum(f['fps'] * (f.get(k) or 0) for f in fl) / tot
         d['n5'] = len(fl)
+        ts_ = sorted(x for te, x in ends if any(p[0][1] <= te <= p[-1][1] for p in parts))
+        if len(ts_) >= 20:
+            k = max(1, -(-len(ts_) // 100))
+            d.update(tn=len(ts_), tp99=ts_[round((len(ts_) - 1) * 0.99)], tlow=1000 * k / sum(ts_[-k:]),
+                     t50=sum(1 for x in ts_ if x > 50), t100=sum(1 for x in ts_ if x > 100))
         ns = [n for p in parts for n, _ in p]
         pick = ns[::max(1, len(ns) // 12)][:12]
         ims = [im for im in (load(files[n]) for n in pick if n in files) if im is not None]
@@ -502,8 +529,10 @@ def live_split(r, L, files):
         def g(k, f='.1f'):
             return '-' if d.get(k) is None else format(d[k], f)
         s = (f"{g('ms')} ms/f (med {g('med')} p90 {g('p90')}, {d['frames']} frames {d['secs']:.0f}s) | card {g('card')} "
-             f"waits {g('waits')} refused/f {g('refused', '.2f')} | prep {g('prep')} gpu {g('gpu')} back {g('back')} settle {g('settle')} watch {g('watch')} "
+             f"waits {g('waits')} refused/f {g('refused', '.2f')} | 1-s prep {g('prep1')} refreshes {g('refr')} | prep {g('prep')} gpu {g('gpu')} back {g('back')} settle {g('settle')} watch {g('watch')} "
              f"({d['n5']} 5-s lines) | black {g('black', '.2f')}% luma {g('luma')}")
+        if d.get('tn'):
+            s += f" | frames {d['tn']}: p99 {d['tp99']:.1f} ms, 1% low {d['tlow']:.1f} fps, >50ms {d['t50']} >100ms {d['t100']}"
         if d['scn']:
             s += ' | scn ' + ' '.join(f"{k}:{v:.3f}" for k, v in sorted(d['scn'].items()))
         return s
@@ -532,7 +561,8 @@ def live_split(r, L, files):
         def dd(k):
             return '-' if a.get(k) is None or b.get(k) is None else f"{b[k] - a[k]:+.1f}"
         lines.append(f"LIVE {r['label']} B-A: ms/f {dd('ms')} med {dd('med')} p90 {dd('p90')} card {dd('card')} "
-                     f"waits {dd('waits')} refused/f {dd('refused')} prep {dd('prep')} gpu {dd('gpu')} black {dd('black')} luma {dd('luma')}")
+                     f"waits {dd('waits')} refused/f {dd('refused')} prep {dd('prep')} gpu {dd('gpu')} black {dd('black')} luma {dd('luma')} "
+                     f"p99 {dd('tp99')} 1%low {dd('tlow')} 1-s prep {dd('prep1')} refreshes {dd('refr')}")
     r['live_sides'] = {k: {kk: (round(vv, 2) if isinstance(vv, float) else vv) for kk, vv in v.items()}
                        for k, v in res.items() if v}
     r['live_lines'] = lines
@@ -661,6 +691,14 @@ def judge_run(label):
             return edges[-1]
         r['perf'].update(hn=n, hp50=q(0.5), hp99=q(0.99), hworst=max(h['worst'] for h in hs),
                          h100=sum(k for e, k in zip(edges, tot) if e > 100))
+        # exact, from the times themselves (lines with '; times'): avg fps, p99, 1% low (fps over the slowest 1%)
+        ts_ = sorted(x for h in hs for x in h.get('times', []))
+        if len(ts_) >= 20:
+            k = max(1, -(-len(ts_) // 100))
+            r['perf'].update(tn=len(ts_), tavg=round(1000 * len(ts_) / sum(ts_), 2),
+                             tp50=ts_[round((len(ts_) - 1) * 0.5)], tp99=ts_[round((len(ts_) - 1) * 0.99)],
+                             tlow=round(1000 * k / sum(ts_[-k:]), 2), tworst=ts_[-1],
+                             t50=sum(1 for x in ts_ if x > 50), t100=sum(1 for x in ts_ if x > 100))
     # resources (vg6_run.sh samplers): from the perf window start (anchor) to the end
     res, gpu = load_resources(label, L['start'])
     if res or gpu:
@@ -900,7 +938,10 @@ def line(r):
               f" | prep {p['prep']} gpu {p['gpu']} back {p['back']} settle {p['settle']} fetch {p['fetch']}"
               f" watch {p['watch']} snap {p['snap']} moves {p['moves']} guards {p['guards']} dropped {p['dropped']:.0f}"
               f" | priv {p['priv']:.0f}MB vram {p['vram']:.0f}MB")
-        if p.get('hn'):
+        if p.get('tn'):
+            s += (f" | frames {p['tn']}: avg {p['tavg']} fps, p50 {p['tp50']} p99 {p['tp99']} worst {p['tworst']} ms,"
+                  f" 1% low {p['tlow']} fps, >50ms {p['t50']} >100ms {p['t100']}")
+        elif p.get('hn'):
             s += f" | frames {p['hn']}: p50<={p['hp50']} p99<={p['hp99']} worst {p['hworst']} ms, >100ms {p['h100']}"
     q = r.get('res')
     if q:

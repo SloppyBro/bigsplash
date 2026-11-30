@@ -65,3 +65,29 @@ Base local/builder a8ed6b17. Branch local/xlate (worktree ext/wt-xlate).
   gs2_intro, see above). Worktrees ext/wt-xlate, ext/wt-xsize.
 - Open: 5062bc7a vertex reads unbacked (not size-related on the menu run), 23 GPU-heap structures still with garbage
   headers, walker cost up with answers on (needs per-dispatch timing to tell work from slow mode).
+
+## Early depth (11-30 evening, smear hand-over from zero): local/xlate-ez 22255b2a on play-rt10 9a94ffc3 (ext/wt-ez)
+- Mask writers 85ed05c1914e0874 / 5436c45060d74ebe / 8ba01719b71d1d35: DB_SHADER_CONTROL 0x1450 = Z_ORDER early-then-late,
+  KILL, EXEC_ON_NOOP, DEPTH_BEFORE_SHADER (bit 12). The console tests depth BEFORE them; we ran them late (no flag emitted).
+- Corpus (examples/ps_dbctl.rs, scratchpad ez/psctl_*.tsv): memory-writing PS: shaders_all 919 of 1546 have bit 12, every
+  other one is LATE_Z + EXEC_ON_HIER_FAIL (clean split; no z-export with bit 12). Run dumps: 196 of 253. All PS with
+  bit 12: shaders_all 3009 of 12056 (incl. 1710 non-writing with KILL: early depth also means depth is written for
+  discarded pixels, as on the console).
+- Change: ShaderFlags bit 3 (ForceEarlyDepthStencil) when bit 12 set and no Z export. Per shader (stage data), no
+  pipeline key needed. VICTORY_EARLY_DEPTH=1 (default) | uav | 0 (old); in the shader cache key. Unit test
+  depth_before_shader_declares_early_depth.
+- Smear scene = MENU save (resE1 f5686-5894 S, sxB1, zsm1); the user save is on the boat there (no smear scene).
+  Run ezm1 (menu save, play-rt10 minimal env, S, world+280) queued p2; T3 rgate-22255b2a6 queued; T1, T4 running.
+- Gates 22255b2a: T1 PASS (2717/2720 validate, as play-rt10; regress/dataflow as before). T4 PASS (157 s).
+  T3 CHANGED all 4 frames (play-rt10 was CHANGED on water only): no refusals, debug layer clean, LEDGER PASS, contracts as
+  base; retranslate differs 419/1419 cell (base 110); first changed textures 480x272 f41 / 640x360 f34 / 1280x720 f16
+  (cell: zero 95.7 -> 99.8%: fewer mask-like pixels set, fits the hypothesis); timing intro 45.30 ms (A/A 45.36-45.99),
+  water 66.13 (A/A 65.55-66.88). Needs a sign-off as an expected change if the run confirms.
+- Run ezm1 (22255b2a, MENU save, S, play-rt10 minimal env, world+280; alive, last f5709, 52.3 ms/f; world at 85 s vs
+  ~43 s in p10 runs: translator hash changed -> cold shader cache, so ms/f not comparable; based on play-rt10, no
+  frame-time line). SMEAR GONE in the hint-box shot: hair continuous across the x<=0.275 / y 0.333-0.5 rectangle in all
+  45 frames f5357-5709 (zoom: scratchpad ez/zoom1.jpg vs resE1 f5726-5894, where the flat banded block is plain).
+  Prior menu runs reaching the shot: 4/4 had it (resE1, sxB1, resC1, zsm1). n=1 on the fix side.
+  Window/cell shots within the p10m1/p10mb1/p10fm1 spread (w_p10.jpg). Indoor shed effects: past every menu run's end.
+- Open: T3 CHANGED needs the lead's sign-off; a 2nd run (or reach a 2nd smear scene) before it goes in a play build;
+  VICTORY_EARLY_DEPTH=uav for an A/B if any KILL-shader depth change shows up (foliage/alpha-tested holes).

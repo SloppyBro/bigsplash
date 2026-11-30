@@ -1,11 +1,11 @@
 # LEAD_BACKLOG (lead). Re-sorted 2026-11-30 09:15 by PLAN.md areas. History: archive/LEAD_BACKLOG_until_11-30.md.
 
 ## A. RT correctness
-1. Builder BLAS header garbage (offset field) -> compaction/size read-back? -> VNV #718 BVH_SIZE_ANSWER (+#1413), Whiplash VICTORY_PRIORITY_READBACK idea. (xlate lane, running)
+1. DONE 11-30: builder BLAS header garbage fixed by VNV #718 BVH_SIZE_ANSWER (default since play-rt10).
 2. Office flicker / warm light comes and goes (pre-existing; base blinks too).
 3. Rainbow face source (rebind hides it; NaN meter idea from Whiplash; miranda KEEP_CARD_WRITES needs a design port).
 4. TEX_BY_ADDRESS (by-address texel copies): correct data but darker luma in some runs; parked until A1 lands.
-5. Dark blocky wall patch, dark faces: re-check after A1.
+5. Dark blocky wall patch, dark faces, blotchy indoor clothes (zero-data class): re-check on play-rt10 (A1 + face fix landed); add a read-before-write meter.
 
 ## B. RT speed
 1. Re-measure walker cost and the slow mode after A1.
@@ -22,7 +22,7 @@
 2. gate-full on the 26k corpus after each translator change; VICTORY_HOST_FLOAT (foxhound) later.
 
 ## E. Upstream
-1. H5 (running): VNV #3780, foxhound 39e33eb, VIctory #3871, foxhound water 85b56b9, VNV #3776.
+1. DONE (play-rt9) H5: VNV #3780, foxhound 39e33eb, VIctory #3871, foxhound water 85b56b9, VNV #3776.
 2. Next pass ~12-02: VIctory #3487/#3484/#3396 (CPU), VNV input replay, VNV XMem placement #3767, foxhound CARD_BATCH/SUBMIT_SPLIT.
 
 ## F. Resolution / Series X (next big item, user 11-30)
@@ -39,3 +39,13 @@
 ## H. Final stage
 Jason's beard (boat), the yellow-cap shirt, colour saturation/contrast vs console, hair/glass grain, Series X RT misses.
 - C verdict 11-30 10:00 (xmem lane): MAP_ASYNC=2 (local/xmem-async ed31f705, GPU-timeline model) 0 device loss in 12 runs, but the boat gap (0.5-2.9 s) doesn't beat play-rt8's MAP_FAST alone -> NOT in play-rt9. Take into play-rt9: the list trail breadcrumbs (VICTORY_LIST_TRAIL, cheap) if smoke-neutral. Open for the memory-model study: we still change the CPU-side mapping on CopyPageMappings (console changes GPU tables only).
+- G 11-30 15:10 (switches lane): cg-defaults' slowdown = dropping VICTORY_TEX_BY_ADDRESS=0. "=0" ARMS texture marking (pass off), which changes how builder structures land (menu packed 1749 vs ~1500) and is 10+ ms faster; unset = marking off. For play-rt10: make "marking on, pass off" the code default on local/cg-defaults, recheck 2 menu + 2 user-save runs, then ship the defaults bundle with the minimal launcher. Inventory: harness/SWITCHES.md (467: PLAY 177, EXPERIMENT 24, DIAG 140, DEAD 126); retire DEAD in a reviewed pass.
+- Research 11-30 (xresearch/*/REPORT.md, Copilot, generic): (1) vk_guestmem_win: one imported guest region as a Vulkan BDA buffer + VRAM-resident 64 KiB page table; textures/RTs always VRAM, buffers zero-copy with promotion after N GPU uses; delete per-frame dirty copies; D3D12 fallback = OpenExistingHeapFromAddress1 + placed buffers; risks: import limits, PCIe-heavy titles, stale entries -> TDR. (2) dirty_tracking_win: ranked: software dirty bits on host writes, GPU-owned data with lazy readback, stop per-frame remaps, write-watch only on GPU-referenced ranges, coalesce/lazy re-arm traps, one memory-manager thread at the frame boundary. (3) dxil_limits: D3D12 = reserved-buffer mirror instead of a per-access page directory + SM 6.10 Variable Group Shared Memory (64 KB) when drivers have it; Vulkan = BDA + 48 KB shared on NVIDIA. (4) fg_emulator_pacing: one SL frame per guest flip, dedicated present thread with a 1-deep mailbox, markers on the same token, slReflexSleep with Reflex mode Off + frameLimitUs=0, +4-7 ms over no-FG is near-optimal (= what we have).
+- play-rt10 open items (11-30 16:55): menu FG-on +3-5 ms vs play-rt9 (n=2); builder fault pages 46.4/f in p10db1 (play-rt9 8-26); faces' remaining uncovered path (levels-on-demand / sync bake uploads, lanes/faces.md); T3 rgate-9a94ffc3c pending.
+- Res verdict 11-30 20:00: local/res10 8ebbe3d7 (res on play-rt10) T1/T4 PASS; Series X 960p->1440p user save sx101 63.2 ms/f gpu 18.9 (vs sxU1 46.1 on play-rt9 env; n=1 each, not read), 0 VRAM-over, faces/shirt clean -> PLAY_GTA6_SX.cmd. X 4K not viable (1652 VRAM-over, rainbow shirt). resF used 0.3333 -> 1279x719: use 0.33334.
+- Smear rectangle: PRE-EXISTING (stock S 720p->1080p resE1 has it), fixed frame fraction (x<=0.275, y 0.333-0.5), shows before the hint box; title passes NO reactive/T&C masks, render size constant. Open: one dump run (local/res10-dump a4aaadec, world+280, 4 frames in the scene) splits colour vs motion vectors vs DLSS. Zero-data class candidate.
+- play-rt10 faces: p10db1 f5894 black/green Jason face (res lane spotted): faces fix not complete -> faces' uncovered path (levels-on-demand / sync bake uploads).
+- Speed verdict 11-30 20:30 (local/walkwhy d8bc105a, wwhy1): post-load long walks (f1278-1333, f22a 15-46x per group) = CORRECTNESS: builder stages read uncommitted pages (GPU-heap range 0x1e8bc10000.., read as zeros; 5062bc7a vertex stage 100-200/f + past cap, TLAS 190fbf0e ~40, refit 5279ae36 ~200 near 0) until the title's rebuild at f1333. Next: who should write those pages (write-fault + mapping history), then card-side backing for them (~50-100 lines memory.rs, switch). Same class as the zero-data lane -> hand to it. Cut spike f2168 = console-equal ray count (38x groups). Texture bursts: mostly real streaming; ~1/3 whole-texture re-sends around new pages.
+- Cleanup 11-30 20:30 (user OK): 473 items (play-rt8 gs2 recordings, unreferenced shots/capsules >1 day, stale builds) -> C: 48 -> 162 GB free. List: archive/cleanup_1130_evening.txt.
+- Early depth 11-30 21:00 (local/xlate-ez 22255b2a, VICTORY_EARLY_DEPTH=1 default, =uav, =0): translator now honours DB_SHADER_CONTROL bit 12 (DEPTH_BEFORE_SHADER) -> [earlydepthstencil] when the shader exports no depth (3009/12056 PS; 196/253 UAV-writing PS). Smear gone in ezm1 (menu save, n=1; 4/4 earlier runs had it). T1/T4 PASS; T3 CHANGED on all 4 frames = expected for a translator change touching ~3000 PS (lead sign-off 21:00: intended change, debug layer clean, ledger PASS, timing in A/A). Watch: KILL shaders with bit 12 now write depth before discard (console-like): alpha-tested holes -> A/B =uav.
+- play-rt11 bundle (lead plan): play-rt10 + h6 (pending HOST_FLOAT office check h6hf0) + xlate-ez + faces fix (fc10a pending) + cpu10 frame-time line. Smokes: menu (smear, FG on), user save x2 to past f6470 (Jason face, counselor, shirt), office luma.

@@ -932,3 +932,91 @@
   - #241 [OPEN] Shaders: v_cmp_f and v_cmp_tru are the constants false and true (restores upstream 77053a0)
 - 11-30 11:09 DexNom PRs updated:
   - #242 [OPEN] Perf/opt 01 card reserve
+- 11-30 15:27 trustno1:
+  - 9a427c14 11-30 05:11 No UNIFIED copy-back under HW RT (DXR flicker), panel RT label, port arrange log lines
+  - 09b7e913 11-30 04:13 Ray_queries field in stack9 test initializers (#3706 merge)
+  - ffdc55fa 11-30 04:09 Merge PR #3706 (dyshay): [GPU][HLE] Hardware ray tracing: DXR 1.1 structures for XboxBvhBuilder and traversal loops lifted to RayQuery (VICTORY_HW_RT, off)
+  - 121d0dc8 11-30 12:39 hwrt: BLAS memory budget, least recently named out, fence-safe (#3706)
+  - cfb308ea 11-30 03:39 Merge PR #3896 (nyxctura): Shaders: run the particle light atlas programs as local waves, not folded (indoor 4-8 fps -> 26-31 fps on NVIDIA)
+  - d7ff6cb6 11-30 03:39 Merge PR #3874 (stasadance): Shadow rays without structures are occluded, not lit: no grid of white dots in the shade
+  - 1d82aac6 11-30 03:39 Merge PR #3871 (Still-Cam): fix(shader): folded light-atlas lane-mask joins (24/7 interior stall, #3835)
+  - 38c1d10a 11-30 11:43 Shaders: the particle light atlas programs run as local waves, not folded
+  - a950fae3 11-30 10:15 hwrt: per-frame BLAS budget, FIFO backlog, not-ready instances masked, chunks with DRED markers (#3706)
+  - 7bbd5e56 11-30 09:52 hwrt: VICTORY_HW_RT_LIFT=0 diagnostic, no traversal loop lifted (#3706)
+  - 8e53c2c5 11-30 07:46 Shadow rays without structures are occluded, not lit: no grid of white dots in the shade
+  - 3496e742 11-29 23:39 Merge PR #3780 (Mikey970): 1D, 3D and cube slots waiting for their texture show a gray stand-in of their kind, not black (VICTORY_NEUTRAL_ALL_KINDS)
+  - 41c11df7 11-30 07:12 Hardware RT: loops left on the software walk always miss with VICTORY_HW_RT=1; DRED markers on the structure builds
+  - b4c33f1b 11-30 01:07 1D, 3D and cube slots waiting for their texture show a gray stand-in of their kind, not black (VICTORY_NEUTRAL_ALL_KINDS, on)
+  - c835a45b 11-29 20:36 Merge PR #2108 (Ondra97): Skip page faults for unread BVH nodes
+  - f98b0d67 11-30 04:37 Docs: hardware ray tracing (VICTORY_HW_RT=1, off) in fork-ray-tracing.md
+  - 1a9c96e4 11-30 04:28 Hardware ray tracing: the light stand-ins stand aside when its rays are real
+  - c7ec53a8 11-30 04:28 Host side of hardware ray tracing: DXR 1.1 structures for XboxBvhBuilder (VICTORY_HW_RT, off)
+  - 1f07fbe3 11-30 04:28 Shader side of hardware ray tracing: traversal loops lifted to RayQuery (VICTORY_HW_RT, off)
+  - 35c0730e 11-29 18:50 Revert "Merge PR #1995 (Yoshi-233): gpu: fade unusually bright diffuse probes on dim surfaces"
+  - 9727c6cf 11-29 15:12 Merge PR #1949 (SXM081115): mnk: a held mouse button counts through both GetAsyncKeyState and GetKeyState, so LT and RT can be held together
+  - ed8bb2e0 11-29 15:09 Merge PR #2608 (nidea1): gpu: gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - 1c933158 11-29 15:05 Merge PR #2577 (steven-seagull27): Deduplicate LIVE pipeline tracking and honor VICTORY_LIBRARY_DIR + writer lock in compact()
+  - 1f1ef68c 11-29 11:47 Merge PR #2591 (yanggx98): victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - ac848749 11-29 10:50 Merge PR #2497 (fuzeofficlal): Shaders: require EXEC coverage when tracing VALU address operands
+  - 4408399e 11-29 10:50 Merge PR #2491 (fuzeofficlal): Shaders: track SGPR origins across cancelling s_xor_b32/b64 swaps
+  - a1c22505 11-29 10:50 Merge PR #2522 (fuzeofficlal): Shaders: decode cube-array slice and face in image lowering
+  - a26b120b 11-29 10:50 Merge PR #2487 (fuzeofficlal): Shaders: track s_add_u32 with src_scc in address high halves
+  - 87dd67e1 11-29 10:45 Revert "Merge PR #1939": main already makes an atomic subtraction on group memory a compare-exchange loop (f1e81b43), and the bitcode pass needs the Rmw::Sub main removed
+  - 7dd053ef 11-29 10:43 Merge PR #2665 (yumaste): GPU: reduce submit-thread work tracking pending refreshes
+  - 2bbbccda 11-29 10:43 Merge PR #2387 (FIocker): shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - ae53fb15 11-29 10:43 Merge PR #2305 (Wazzabeee): draw: clear the host tracking when the host list or its epoch changed
+  - 448a0e7e 11-29 10:43 Merge PR #2266 (FIocker): Resolve descriptor-derived shader addresses once per stage
+  - f85d65a9 11-29 10:43 Merge PR #1995 (Yoshi-233): gpu: fade unusually bright diffuse probes on dim surfaces
+  - d611fccb 11-29 10:42 Merge PR #1773 (Remorc-e): Water and Light Probe Shader Fix (Wave32 LDS Safety Proofs)
+  - d62c7d55 11-29 10:42 Merge PR #1939 (futurepro62): Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA (port of Marvisak/VIctory#3619)
+  - 51db545d 11-29 16:44 GPU: track only pending refreshes during flight checks
+  - d17fd452 11-29 22:42 victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - 01a01ee7 11-29 17:38 fix(gpu): gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - 9f46c04c 11-29 15:32 Deduplicate live pipeline tracking and honor shared dir/writer lock in compact()
+  - bb81cda3 11-29 22:49 Shaders: decode cube-array slice and face in image lowering
+  - a1f619d0 11-29 22:39 Shaders: require EXEC coverage when tracing VALU address operands
+  - 8e64da13 11-29 22:33 Shaders: track SGPR origins across cancelling s_xor_b32/b64 swaps
+  - bf2350bd 11-29 22:31 Shaders: track s_add_u32 with src_scc in address high halves
+  - 8c6744aa 11-29 15:42 tests(gpu): verify expected_raw guard and slot unpinning for dead RT eviction
+  - 1799baa6 11-29 00:00 shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - deee533a 11-29 12:38 draw: clear the host tracking when the host list or its epoch changed
+  - 9057375f 11-29 14:03 Present queue: VICTORY_PRESENT_TRACE=<file> writes when each frame was handed over and presented
+  - e6e27f16 11-29 17:46 Merge remote-tracking branch 'origin/main' into HEAD
+  - 371b6fb6 11-29 10:33 Skip page faults for unread BVH nodes
+  - d6d755ea 11-29 10:17 Resolve descriptor-derived shader addresses once per stage
+  - ceacb436 11-29 17:18 gpu: keep the traced radiance bound when filtering dim untraced probes
+  - 9c3c0652 11-28 11:10 Preserve ordinary bytes in partially tracked texture memory
+  - f4665d33 11-29 10:26 fix(gpu): make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC tracking is verified
+  - 188a96ea 11-29 14:23 gpu: fade unusually bright diffuse probe samples on dim surfaces
+  - b6ce5d7e 11-27 16:32 Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+- 11-30 15:57 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+- 11-30 17:13 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 17:43 DexNom PRs updated:
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+- 11-30 17:58 DexNom PRs updated:
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+  - #242 [OPEN] Perf/opt 01 card reserve
+  - #236 [OPEN] Linux: profiling the runtime under Proton without perf or root
+- 11-30 18:44 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 18:59 DexNom PRs updated:
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+- 11-30 19:14 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+- 11-30 19:29 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+- 11-30 19:45 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+  - #237 [OPEN] docs: what was found running under Linux and Proton
+- 11-30 20:45 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile

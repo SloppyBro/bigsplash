@@ -26,10 +26,12 @@ set VICTORY_FRAMEGEN=0
 rem Ray tracing with the game's own BVH builder: 1 on, 0 off.
 set VICTORY_BVH_BUILDER=1
 set VICTORY_STREAMLINE_DIR=%USERPROFILE%\gta\ext\sdk\streamline-v2.14.16\bin\x64
+rem Keep until arming is a default of its own (swmt1: without it 55-67 ms/f, with it 43.9).
+set VICTORY_TEX_BY_ADDRESS=0
 set PLAY_REF=local/play-rt9
 ```
 Dropped (now code defaults, or already were): RELAY, TITLE_WATCHDOG, D3D12_BACKGROUND, ARENAS_MB, PLACED_ORDER,
-PLACED_FILLS, TEX_BY_ADDRESS, MAP_FAST, XMEM_RT_LOW. Old explicit lines still work if left in.
+PLACED_FILLS, MAP_FAST, XMEM_RT_LOW. Old explicit lines still work if left in.
 cgbase_env.txt: keep as is while any launcher points at play-rt8 or older (play_vg6.sh and vg6_try.sh apply it to
 every cgbase ref). Once all play builds carry these defaults it can shrink to VICTORY_CACHE_DIR (or play_vg6.sh/vg6_try.sh
 skip it for refs that contain 76412e1b: owner port).
@@ -42,4 +44,8 @@ skip it for refs that contain 76412e1b: owner port).
 - Diff of effective settings (run env + start lines, psbr_menu_fg1 vs swmb1): every defaulted value logged equal; code
   reads of each switch match (one read site each, or the same rule). Left over: TEX_BY_ADDRESS armed (texture marking:
   held()/unmark() in memory.rs's fault and hold paths) and VICTORY_SHADER_SAVE (baseline only, extra work there).
-- Confirm run swmt1 = swmb env + VICTORY_TEX_BY_ADDRESS=0 (queued 12:33).
+- swmt1 = swmb env + VICTORY_TEX_BY_ADDRESS=0 (14:10): 43.9 ms/f, gpu 8.3, packed 1749 first (= psbr_menu_fg1 45.2,
+  gpu 8.3, 1739). => the cost is the lost ARMING of TEX_BY_ADDRESS (n=1 armed vs 3 unarmed runs at 55-67 ms/f, packed
+  1482-1569 / 930 first): the texture marking (texaddr::held/unmark in memory.rs) is not timing-only bookkeeping, it
+  changes how the builder's structures land. Next (not done, lead's call): on cg-defaults make unset = armed (pass off),
+  =1 pass, and a new explicit off; or keep TEX_BY_ADDRESS=0 in the launcher. Then 2 menu + 2 user runs.

@@ -33,7 +33,8 @@ Read first: README.md. Plan: PRIORITIES.md. Symptoms: SCORECARD.md. Backlog: LEA
   not R/B alone; RT runs vary 40-60% run to run (>= 2 a side, or live toggles).
 - T3 is blind to host memory-path/descriptor changes: their gate is T4 + game runs.
 - Evidence before claims: quote the log line or number; report each result once.
-- Disk floor 40 GB free on C:. No ambient/gamma hacks; no decryption/protection workarounds; never touch gameos.xvd;
+- Disk floor 40 GB free on C:. Laptop: ~/sandbox only; the lead prunes sandbox tgt/gate dirs older than 2 days when / passes 95 % (11-30 19:30: full disk blocked every lap gate; 144 stale dirs removed, 91 GB free). Never touch anything outside ~/sandbox. No ambient/gamma hacks; no decryption/protection workarounds; never touch gameos.xvd;
   never commit game data, keys or SDKs. Saves: copies only, under harness/ref.
 - No OS/system settings changes without the user's OK.
 - 11-30 08:19: user opened a browser for a while: ms/f from runs starting now until the user says done are approximate (picture checks fine).
+- EFFICIENCY RULE (user 11-30 15:05, "re-running things 4 times is killing our progress"): judge fixes by a MECHANISM counter (the log line that counts the bug's cause) wherever one exists, not by symptom frequency. Base evidence already on disk is reused, not re-run. Symptom A/Bs only when no counter exists: 2 runs a side, more only if 2 disagree. Shorter runs (VG6_STOP_AT just past the scene) when the scene is early.

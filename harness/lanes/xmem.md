@@ -125,3 +125,23 @@ VERDICT (n=6 on ed31f705 + 4 on a029c5d6 + 2 ASYNC=1, all user save world+280): 
 Open: (a) the CPU mapping of destinations changes too (console: GPU tables only); (b) VICTORY_THIN record-time readers see
   the old mapping in ASYNC=2 (not waited, by design); (c) a resolve_aliases unit test (pool remapped between resolve and
   apply); (d) SMOKE START before ASYNC=2 reaches the user (log lines "VICTORY_MAP_ASYNC) level=2", "list trail on").
+
+## 11-30 night: who should back the pages the RT builder reads as uncommitted (memory-correctness worker)
+Branch local/xmemwhy (worktree ext/wt-xmemwhy) = local/walkwhy d8bc105a + diag 5d1c74fe. Baseline wwhy1 (ext/vg6_wwhy1.log).
+- Read (wwhy1 + ISA): 5062bc7a faults are at 0x204/0x598 = the index-format-53 path (packed index buffer: header at
+  desc+8, data at ib + 4*prim + ((hdr<<4)&0x1ffff0|12), within ~2 MB of ib). Geometry descs (32 B: +0 vb, +8 ib, +16
+  transform, +24 stride, +28 vfmt, +30 ifmt 42/57/53) come from the builder's upload table. The "bvh call" pages-with-a-copy
+  count skipped format 53 (only 57/42 counted), so "228/228 at the call" does not cover these buffers.
+- 5279ae36 refit "low": record = its UAV slot 0 at +52 (dwords 13/14 = node/leaf offsets of the structure header);
+  base 0 = the structure's header read as zeros (the structure's page has no copy), not a null descriptor of ours.
+- Mapping history so far covered XMemMap*/commits/VirtualFree only, NOT CopyPageMappingsBatchX (map_aliases never calls
+  note_title_mapping): "uncommitted" GPU-heap pages could be ones the copies mapped, nulled or never touched.
+- No queue method missing (no "method not implemented"); only CopyPageMappingsBatchX is used.
+- 5d1c74fe diag: cpm history per page (map/null/skip/alt = where the no-advance reading would place it), "cpm batches="
+  totals by range type, "bfault_unc" per program every 200 f (place x last cpm op x named vb/ib<fmt>), bvh call index
+  formats + packed-ib first pages with a copy. Run xmw1 queued (user save, wwhy1 env, world+60).
+- b5349686: bfault_unc labels also ":buf" (page inside a title buffer object: its card copy is written by views, but
+  by-address `possible()` refuses any uncommitted page before looking for a buffer) and ":free" (address space free).
+- 7a30c01b (switches, off): VICTORY_MEMORY_UNBACKED=buffers|reserved (by-address place for uncommitted pages in title
+  buffers / reserved space, zeros first, card stores stay; 10-s line "pages no title memory backs given a place"),
+  VICTORY_CPM_SKIP=stay (skip range does not advance the destination). xmw1 job retargeted to 7a30c01b (switches off).
