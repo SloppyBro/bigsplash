@@ -12,44 +12,37 @@ RDNA2 GPU programs and command streams to Direct3D 12.
 **Goal:** an Xbox-accurate picture that is playable, not a faster picture with work cut out. Correctness first
 (the title's own ray tracing, its own lighting and grading), then speed.
 
-## Where it stands (30 Nov 2026)
+## Where it stands (30 Nov 2026, late)
 
-Measured on one PC: Intel i7-14700K, 64 GB RAM, NVIDIA RTX 4080 SUPER 16 GB, 4K monitor, Series S profile
-(the title renders 1280x720, DLSS Quality outputs 1920x1080).
+Measured on one PC: Intel i7-14700K, 64 GB RAM, NVIDIA RTX 4080 SUPER 16 GB, 4K monitor. Ray tracing on, frame
+generation off, a mid-game save; p50/p99 and 1% low come from the per-frame timing line added in play-rt11.
 
-| Build | Frame time (rendered) | Shown with frame generation |
-|---|---|---|
-| Base, ray tracing off | ~33-35 ms (the title's 30 fps cap) | - |
-| **Correct ray tracing** (`main` = `play/rt` = play-rt8) | ~45 ms menu save; ~46-56 ms a mid-game save | ~44 fps (menu save) |
+| Build / profile | Average | p50 frame | p99 frame | 1% low |
+|---|---|---|---|---|
+| `main` = `play/rt` = play-rt11, Series S (720p -> 1080p, DLSS Quality) | ~23 fps (43 ms) | 36 ms | ~115 ms | ~8 fps |
+| play-rt11, Series X (960p -> 1440p, DLSS Quality) | ~21 fps (48.5 ms) | 39 ms | ~154 ms | ~6 fps |
 
-play-rt8 adds, over the earlier RT builds: ordered fills (no random 100+ ms runs), frame generation that costs
-4-7 ms instead of 30-40 (VRAM hold-back and Reflex pacing fixed), the walker rebind (rare rainbow faces), merged
-XMem page mapping (the loading gap before a cutscene ~1 s instead of 3-6 s), VIctory-NVIDIA #1062 and #328, and the
-title's RT heap held below 2^37 (no more runs without ray tracing). Launcher switches: see `launchers/PLAY_GTA6_RT.cmd`
-on the `harness` branch.
-
-What is new here, as far as we know not in any other public fork:
-- **The title's own ray tracing, verified.** The BVH builder's bottom-level structures (91%, the rest edge
-  numerics) and the top level (604 instances, none dropped) were checked against brute-force rays.
-- **The ray-tracing hit-counter fix.** A wave-aggregated atomic in the hit allocator undercounted on 32-lane hosts
-  (1,770 hits against 3,703), so rays overwrote each other's hits and rooms went black. Fixed by preferring the
-  exact paired-lane translation (now the default).
-- **The "GIF colours" banding narrowed down.** In banded runs, the colour-grading table's blend chain stops being
-  issued: the title's CPU decides it from GPU results it reads back, and complete copy-back removes the latch.
-- **An offline verification ladder**: corpus validation, an independent decoder oracle (AMD's machine-readable ISA,
-  8.68M instructions agree), wave interpretation against the card, golden-frame replay gates with noise masks,
-  host-memory coherence scenarios (including Neptune's witnesses), and a smoke start before any build is played.
+play-rt11 adds, over play-rt8:
+- Face texture corruption fixed (title uploads no longer land over card-written bake textures; full-coverage rule;
+  remade pool copies upload in list order).
+- RT builder garbage fixed (compacted size answered before it is read: VIctory-NVIDIA #718).
+- Early depth honoured for pixel shaders the console runs depth-first (DB_SHADER_CONTROL): removes a fixed smear
+  rectangle and other hidden-pixel writes (~3,000 pixel shaders).
+- Upstream batch: particle light atlas as local waves (#3896/#3871), constant-trip loops (#3844), dword low-bit drop
+  (#3894), pinned flips (#3840), foxhound ocean height read-back and native float ops.
+- Resolution switch (Series S at higher output, Series X profile fits 16 GB at 1440p) and switch defaults
+  (launchers only set real choices; see `launchers/` on the `harness` branch).
 
 ## Open problems
 
-1. **RT builder header garbage** on dynamic structures (the compacted size is read before it lands): fixed by
-   VIctory-NVIDIA #718 (`VICTORY_BVH_SIZE_ANSWER`), -70 % builder faults and ~25 fps rendered on a mid-game save; held
-   back from the next build by a face-colour regression under investigation.
-2. **Office flicker / warm light** that comes and goes; rare rainbow faces (the rebind hides the cause).
-3. **Video memory** at 14-15 GB of 15; **resolution** 720p internal; **Series X** profile needs ~17.5 GB (next work).
-4. Look differences vs the console: colour saturation, hair grain, some facial hair.
+1. Stutters (p99 ~115 ms): for ~55 frames after world load the RT builder reads unbacked pages (zeros), making walks
+   15-46x longer; texture streaming bursts re-send whole textures around a few new pages.
+2. Speed: the submitting thread spends ~15 of ~31 ms/frame refreshing card copies of title memory; RT walkers are
+   ~40 % of card time. Next experiments: a different memory model (software dirty tracking, GPU-owned data) and
+   hardware DXR for the title's BVH.
+3. Indoor/office flicker that comes and goes; a dark wall patch; Series X reads indoor scenes too bright.
 
-Fixed since 28 Nov: see `harness/SCORECARD.md` on the `harness` branch.
+Fixed so far: see `harness/SCORECARD.md` on the `harness` branch.
 
 ## Branches
 
