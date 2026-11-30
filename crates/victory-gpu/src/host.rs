@@ -6074,6 +6074,9 @@ impl Host {
             }
             lists.push(list.list.cast().ok());
         }
+        if crate::fillcheck::on() {
+            crate::fillcheck::tick();
+        }
         #[cfg(feature = "diagnostics")]
         split.part(2);
         stage.next("submit: snapshots");
@@ -7199,9 +7202,20 @@ impl HostList {
         let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, bool)> =
             std::mem::take(&mut self.deferred().late_uploads)
                 .into_iter()
-                .filter(|(staging, _, resource, kind)| {
-                    (*kind & crate::texture::LATE_UPLOAD_MADE != 0 || staging.take_late())
-                        && !crate::texture::upload_left_out(*resource, staging)
+                .filter(|(staging, copy, resource, kind)| {
+                    let made = *kind & crate::texture::LATE_UPLOAD_MADE != 0;
+                    let taken = made || staging.take_late();
+                    let keep = taken && !crate::texture::upload_left_out(*resource, staging);
+                    if crate::fillcheck::on() {
+                        if keep {
+                            crate::fillcheck::into_other(*resource, copy);
+                        } else if made {
+                            crate::fillcheck::dropped(&copy.texture, "left out (covered by copies)");
+                        } else if taken {
+                            crate::fillcheck::dropped(&copy.texture, "late, left out (covered by copies)");
+                        }
+                    }
+                    keep
                 })
                 .map(|(staging, copy, _, kind)| (staging, copy, kind == crate::texture::LATE_UPLOAD_FIRST))
                 .collect();
@@ -7310,6 +7324,9 @@ impl HostList {
                 }
                 for (staging, copy, _) in &late {
                     staging.record_copies(list, &copy.texture);
+                    if crate::fillcheck::on() {
+                        crate::fillcheck::filled(&copy.texture, "an upload in a prelude");
+                    }
                 }
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);

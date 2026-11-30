@@ -3230,6 +3230,12 @@ impl HostHeap {
         let Some(slot) = self.kept.get(index as usize) else {
             return;
         };
+        if !self.sampler
+            && crate::fillcheck::on()
+            && let Some(resource) = resource.as_ref()
+        {
+            crate::fillcheck::shown(resource, "a slot");
+        }
         let old = {
             use windows::core::Interface;
             let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());

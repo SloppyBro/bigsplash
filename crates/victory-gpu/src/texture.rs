@@ -295,6 +295,9 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
         return false;
     };
     let Some(host) = host() else { return false };
+    if crate::fillcheck::on() {
+        crate::fillcheck::filled(to, "texels of the texture it aliases");
+    }
     // SAFETY: live textures.
     let (of_from, of_to) = unsafe { (from.GetDesc(), to.GetDesc()) };
     let through = {
@@ -818,6 +821,11 @@ pub(crate) fn card_writes_submitted(writes: Vec<(usize, Option<(u32, bool)>)>) {
     let mut map = COVERED.lock().unwrap_or_else(|e| e.into_inner());
     let map = map.get_or_insert_with(Default::default);
     for (texture, sub) in writes {
+        if crate::fillcheck::on()
+            && let Some(copy) = crate::resource::made_copy(texture as This)
+        {
+            crate::fillcheck::filled(&copy.texture, "a copy of the card's");
+        }
         let c = map.entry(texture).or_default();
         match sub {
             None => c.all = true,
@@ -1153,6 +1161,9 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         let kind = if staging.uploaded.load(Relaxed) { LATE_UPLOAD_MADE } else { LATE_UPLOAD_FIRST };
         list.note_late_upload(staging.clone(), copy.clone(), resource as usize, kind);
         crate::facetrace::upload(list, resource, "in its prelude");
+        if crate::fillcheck::on() {
+            crate::fillcheck::noted(&copy.texture);
+        }
     } else {
         record_upload(list, resource, texture, &staging, &staging.buffer, staging.base);
         crate::facetrace::upload(list, resource, "in the list");
@@ -1287,6 +1298,9 @@ fn record_upload(
         unsafe { list.list.ResourceBarrier(&[aliasing]) };
     }
     crate::list::ensure_state(list, resource, COPY_DEST);
+    if crate::fillcheck::on() {
+        crate::fillcheck::filled(texture, "an upload in a list");
+    }
     // The staging/plane upload buffer lives until the list is reset.
     for (i, footprint) in staging.footprints.iter().enumerate() {
         #[cfg(feature = "diagnostics")]
@@ -1413,6 +1427,9 @@ pub(crate) fn zeros(list: &HostList, host: &crate::host::Host, texture: &ID3D12R
     };
     // SAFETY: a mapped buffer of `bytes` bytes, just made.
     unsafe { std::ptr::write_bytes(data, 0, bytes as usize) };
+    if crate::fillcheck::on() {
+        crate::fillcheck::filled(texture, "zeros");
+    }
     for (i, footprint) in footprints.iter().enumerate() {
         let to = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.

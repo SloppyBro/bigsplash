@@ -1849,6 +1849,9 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             KINDS[5].fetch_add(host.bytes, Relaxed);
         }
         KINDS[6].fetch_add(1, Relaxed);
+        if host.filled && crate::fillcheck::on() {
+            crate::fillcheck::made(&host.texture, host.serial, r.host.gone.load(Relaxed));
+        }
         *made = Some((std::sync::Arc::new(host), twin));
         // Slots the title wrote with views of it while it had no host copy
         // are made before the next submission runs.
