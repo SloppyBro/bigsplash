@@ -202,10 +202,24 @@ fn surface_bytes((w, h): (u32, u32)) -> u64 {
     u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * (64 << 10)
 }
 
+/// The title's UI targets for `output`: the biggest 16:9 picture inside it
+/// (trustno1-coder/VIctory-NVIDIA 33e9fed2, 0ba02ea2: 2560x1440 at a 3440x1440
+/// output; 1920x1200 and 2560x1600 outputs made smaller ones than a pool
+/// sized from the output and stopped at the check, +0x247af2d).
+pub fn ui_targets((w, h): (u32, u32)) -> (u32, u32) {
+    if u64::from(w) * 9 >= u64::from(h) * 16 {
+        ((u64::from(h) * 16 / 9) as u32, h)
+    } else {
+        (w, (u64::from(w) * 9 / 16) as u32)
+    }
+}
+
 /// The UI pool for `output`: two legacy surfaces and two targets, rounded
-/// up to 2 MiB (the title's check: under 2 MB left over).
+/// up to 2 MiB (the title's check: under 2 MB left over; VIctory-NVIDIA
+/// #3774: 1920x1080 needs 82 MiB).
 pub fn ui_pool_bytes(output: (u32, u32)) -> u32 {
-    ((surface_bytes(LEGACY_UI) + surface_bytes(output)) * 2).next_multiple_of(2 << 20) as u32
+    ((surface_bytes(LEGACY_UI) + surface_bytes(ui_targets(output))) * 2).next_multiple_of(2 << 20)
+        as u32
 }
 
 /// `rel32` from the end of an instruction at `next` to `to`.
@@ -365,6 +379,54 @@ pub fn heap_writes(console: Console, mb: u64) -> Vec<(&'static Site, Vec<u8>)> {
     ]
 }
 
+/// The scene pool's unit counts (64 KiB units): `mov eax, <Series S>; mov
+/// esi, <Series X>` (+0x1d488ac; the reservation at +0x5eb2780, its check's
+/// `int3` at +0x2473e88). The per-unit array in the title's data is sized
+/// for the Series X count, so Series S may grow up to it without moving the
+/// array (trustno1 heap_budget.rs moves it for more than that on Series X).
+pub const SCENE_POOL: Site = Site {
+    at: 0x1d488ac,
+    what: "scene pool unit counts",
+    stock: &[0xb8, 0x90, 0x12, 0x00, 0x00, 0xbe, 0x60, 0x2c, 0x00, 0x00],
+};
+const POOL_UNITS_S: u32 = 0x1290;
+const POOL_UNITS_X: u32 = 0x2c60;
+
+/// `VICTORY_SCENE_POOL_MB=<MB>` on Series S: its pool that size (more than
+/// the stock 297 MB, at most the Series X's 710 MB). Nothing on Series X.
+pub fn scene_pool_writes(console: Console, mb: u32) -> Vec<(&'static Site, Vec<u8>)> {
+    let units = mb.saturating_mul(16);
+    if console != Console::SeriesS || units <= POOL_UNITS_S || units > POOL_UNITS_X {
+        return Vec::new();
+    }
+    let mut c = SCENE_POOL.stock.to_vec();
+    c[1..5].copy_from_slice(&units.to_le_bytes());
+    vec![(&SCENE_POOL, c)]
+}
+
+/// The budgets a size bigger than the profile's own needs, if the switches
+/// do not name them: (render-target heap MB, scene pool MB). Series S asked
+/// for more than its 1280x720 scene or 1920x1080 output gets the Series X's
+/// (2199 MB, 710 MB), whose stock 2560x1440 scene and 3840x2160 output fit
+/// them; beyond that the switches must say (`false`: beyond).
+pub fn auto_budget(
+    console: Console,
+    out: (u32, u32),
+    render: (u32, u32),
+) -> Option<(u64, u32, bool)> {
+    let px = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+    if console != Console::SeriesS || (px(out) <= px((1920, 1080)) && px(render) <= px((1280, 720)))
+    {
+        return None;
+    }
+    let within = px(out) <= px((3840, 2160)) && px(render) <= px((2560, 1440));
+    Some((
+        u64::from_le_bytes(HEAP2_X.stock.try_into().unwrap_or([0; 8])) >> 20,
+        POOL_UNITS_X / 16,
+        within,
+    ))
+}
+
 /// The output and render sizes `plan` gives on `console` (the stock output
 /// if none is asked: 1920x1080 on Series S, 3840x2160 on Series X).
 pub fn sizes(console: Console, plan: &Plan) -> ((u32, u32), (u32, u32)) {
@@ -405,19 +467,70 @@ pub fn apply(base: usize, size: usize, hash: &str) {
         println!("resolution     refused: {why}");
     }
     let mut writes = writes(&plan);
-    if let Some(v) = env("VICTORY_RT_HEAP_MB") {
-        let heap = v
-            .trim()
-            .parse::<u64>()
-            .map(|mb| heap_writes(console, mb))
-            .unwrap_or_default();
-        if heap.is_empty() {
+    let (out, render) = sizes(console, &plan);
+    let auto = (!writes.is_empty())
+        .then(|| auto_budget(console, out, render))
+        .flatten();
+    if let Some((heap_mb, pool_mb, within)) = auto {
+        if !within {
             tracing::warn!(
-                value = v,
-                "resolution: VICTORY_RT_HEAP_MB wants MB above the profile's stock heap 2 (S 1277, X 2199), at most 24576"
+                "resolution: bigger than the Series X's 2560x1440 scene / 3840x2160 output; its budgets may not fit (VICTORY_RT_HEAP_MB, VICTORY_SCENE_POOL_MB)"
             );
         }
-        writes.extend(heap);
+        tracing::info!(
+            heap_mb,
+            pool_mb,
+            "resolution: Series S budgets for the bigger size (unless the switches name them)"
+        );
+    }
+    let mut budget = String::new();
+    match env("VICTORY_RT_HEAP_MB") {
+        Some(v) => {
+            let heap = v
+                .trim()
+                .parse::<u64>()
+                .map(|mb| heap_writes(console, mb))
+                .unwrap_or_default();
+            if heap.is_empty() {
+                tracing::warn!(
+                    value = v,
+                    "resolution: VICTORY_RT_HEAP_MB wants MB above the profile's stock heap 2 (S 1277, X 2199), at most 24576"
+                );
+            } else {
+                budget += &format!("; render-target heap {} MB", v.trim());
+            }
+            writes.extend(heap);
+        }
+        None => {
+            if let Some((mb, _, _)) = auto {
+                writes.extend(heap_writes(console, mb));
+                budget += &format!("; render-target heap {mb} MB");
+            }
+        }
+    }
+    match env("VICTORY_SCENE_POOL_MB") {
+        Some(v) => {
+            let pool = v
+                .trim()
+                .parse::<u32>()
+                .map(|mb| scene_pool_writes(console, mb))
+                .unwrap_or_default();
+            if pool.is_empty() {
+                tracing::warn!(
+                    value = v,
+                    "resolution: VICTORY_SCENE_POOL_MB is for Series S, above its stock 297 MB, at most 710"
+                );
+            } else {
+                budget += &format!("; scene pool {} MB", v.trim());
+            }
+            writes.extend(pool);
+        }
+        None => {
+            if let Some((_, mb, _)) = auto {
+                writes.extend(scene_pool_writes(console, mb));
+                budget += &format!("; scene pool {mb} MB");
+            }
+        }
     }
     if writes.is_empty() {
         return;
@@ -463,7 +576,6 @@ pub fn apply(base: usize, size: usize, hash: &str) {
             );
         }
     }
-    let (out, render) = sizes(console, &plan);
     let upscaler = if plan.force_ffx || (console == Console::SeriesS && serving) {
         "FidelityFX path, served by DLSS"
     } else if console == Console::SeriesS {
@@ -480,10 +592,11 @@ pub fn apply(base: usize, size: usize, hash: &str) {
         own_scale = ?plan.own_scale,
         upscaler,
         places = writes.len(),
+        budget = budget.trim_start_matches("; "),
         "resolution: title patched"
     );
     println!(
-        "resolution     {}x{} -> {}x{} ({upscaler}; {} places)",
+        "resolution     {}x{} -> {}x{} ({upscaler}; {} places{budget})",
         render.0,
         render.1,
         out.0,
@@ -518,6 +631,12 @@ mod tests {
         assert_eq!(ui_pool_bytes((1920, 1080)), 0x520_0000);
         assert_eq!(ui_pool_bytes((2560, 1440)), 0x5e0_0000);
         assert_eq!(ui_pool_bytes((3840, 2160)), 0x800_0000);
+        // VIctory-NVIDIA #3774: 1920x1080 82 MiB; other shapes: 16:9 targets.
+        assert_eq!(ui_pool_bytes((1920, 1080)), 82 << 20);
+        assert_eq!(ui_targets((3440, 1440)), (2560, 1440));
+        assert_eq!(ui_targets((1920, 1200)), (1920, 1080));
+        assert_eq!(ui_targets((2560, 1600)), (2560, 1440));
+        assert_eq!(ui_pool_bytes((3440, 1440)), 0x5e0_0000);
         assert_eq!(
             (surface_bytes((3840, 2160)) * 2).next_multiple_of(2 << 20),
             0x400_0000
@@ -656,6 +775,32 @@ mod tests {
             8572 + 6144 - 1277
         );
         assert!(heap_writes(Console::SeriesX, 2000).is_empty());
+    }
+
+    #[test]
+    fn series_s_budgets() {
+        use Console::*;
+        // Stock sizes: nothing; 4K output or a bigger scene: the Series X's.
+        assert_eq!(auto_budget(SeriesS, (1920, 1080), (1280, 720)), None);
+        assert_eq!(
+            auto_budget(SeriesS, (3840, 2160), (2560, 1440)),
+            Some((2199, 710, true))
+        );
+        assert_eq!(
+            auto_budget(SeriesS, (3840, 2160), (1280, 720)),
+            Some((2199, 710, true))
+        );
+        assert_eq!(
+            auto_budget(SeriesS, (3840, 2160), (3840, 2160)),
+            Some((2199, 710, false))
+        );
+        assert_eq!(auto_budget(SeriesX, (3840, 2160), (2560, 1440)), None);
+        // The pool: Series S only, up to the Series X's count.
+        let w = scene_pool_writes(SeriesS, 710);
+        assert_eq!(w[0].1, [0xb8, 0x60, 0x2c, 0, 0, 0xbe, 0x60, 0x2c, 0, 0]);
+        assert!(scene_pool_writes(SeriesS, 711).is_empty());
+        assert!(scene_pool_writes(SeriesS, 297).is_empty());
+        assert!(scene_pool_writes(SeriesX, 710).is_empty());
     }
 
     /// Two writes never overlap (the scaled load reads inside the native
