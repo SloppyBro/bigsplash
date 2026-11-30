@@ -1496,7 +1496,8 @@ pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
 
 /// `VICTORY_MAP_FAST`: how the title's mapping calls and the GPU's
 /// page-mapping copies ask the host.
-/// - 0 (default): as before (a page at a time at `VICTORY_MAP_THREADS=1`).
+/// - 0: as before (a page at a time at `VICTORY_MAP_THREADS=1`).
+/// - unset: 2 (the play setting; 0 until 11-30).
 /// - 1: the caller alone, the locks taken once for up to [`GROUP`] pages; a
 ///   page already shown where it is to be is left alone (no unmap and map
 ///   again, no word to the GPU side: nothing it noted changed), and so is an
@@ -1516,7 +1517,9 @@ fn fast() -> u8 {
         return if on { 2 } else { 0 };
     }
     static LEVEL: LazyLock<u8> = LazyLock::new(|| {
-        let level = std::env::var("VICTORY_MAP_FAST").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0).min(2);
+        // Unset: 2, the play launchers' setting (a default since 11-30); a value
+        // that is not a number: 0, as before.
+        let level = std::env::var("VICTORY_MAP_FAST").map_or(2, |v| v.trim().parse::<u8>().unwrap_or(0)).min(2);
         tracing::info!(level, "title page mapping (VICTORY_MAP_FAST)");
         level
     });
