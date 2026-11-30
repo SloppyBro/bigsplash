@@ -686,6 +686,11 @@ impl PlacedFootprint {
         (self.width, self.height)
     }
 
+    /// The format.
+    pub(crate) fn format(&self) -> u32 {
+        self.format
+    }
+
     /// The bytes it spans in a buffer: every row pitched but the last.
     pub(crate) fn bytes(&self) -> Option<u64> {
         let (element, block) = element(self.format)?;
