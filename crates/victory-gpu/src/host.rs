@@ -2706,7 +2706,8 @@ fn relay_exact() -> bool {
 /// may be in what is fetched, as before.
 fn relay_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_none_or(|v| v == "1"))
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
