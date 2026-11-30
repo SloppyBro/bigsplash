@@ -1837,6 +1837,53 @@ mod bfaults {
         sections: Vec<Section>,
         from: u64,
         frames: u64,
+        instances_at: u64,
+    }
+
+    /// `n` instance descriptions of 64 bytes at `at`: the structure each
+    /// names (dword 14-15, if its mask, the top byte of dword 12, is not 0),
+    /// by kind of address, with examples, and how many of them shifted left
+    /// by 3 would be held memory.
+    fn instances(frame: u64, at: u64, n: usize) {
+        let mut bytes = vec![0u8; n * 64];
+        if !crate::texture::committed(at as *const u8, bytes.len()) {
+            tracing::info!(target: "bfault", "bfault_instances frame={frame} at={at:#x} n={n}: not readable");
+            return;
+        }
+        crate::host::copy_mapped(bytes.as_mut_ptr(), at as *const u8, bytes.len(), false);
+        let (mut masked, mut null, mut heap, mut shifted, mut other, mut shifted_there) = (0, 0, 0, 0, 0, 0);
+        let mut some: Vec<String> = Vec::new();
+        for d in bytes.chunks_exact(64) {
+            let w12 = u32::from_le_bytes(d[48..52].try_into().unwrap_or_default());
+            let blas = u64::from_le_bytes(d[56..64].try_into().unwrap_or_default());
+            if w12 >> 24 == 0 {
+                masked += 1;
+                continue;
+            }
+            if blas == 0 {
+                null += 1;
+            } else if (0x1_0000_0000..1 << 37).contains(&blas) && crate::texture::committed(blas as *const u8, 64) {
+                heap += 1;
+            } else if (0x3_0000_0000..0x4_0000_0000).contains(&blas) {
+                shifted += 1;
+                if crate::texture::committed((blas << 3) as *const u8, 64) {
+                    shifted_there += 1;
+                }
+                if some.len() < 6 {
+                    some.push(format!("{blas:#x}(<<3 {:#x})", blas << 3));
+                }
+            } else {
+                other += 1;
+                if some.len() < 10 {
+                    some.push(format!("other:{blas:#x}"));
+                }
+            }
+        }
+        tracing::info!(
+            target: "bfault",
+            "bfault_instances frame={frame} at={at:#x} n={n} masked={masked} null={null} readable={heap} in_0x3xxxxxxxx={shifted} (<<3 readable {shifted_there}) other={other} e.g. [{}]",
+            some.join(",")
+        );
     }
 
     impl Bf {
@@ -1897,6 +1944,11 @@ mod bfaults {
                 }
             };
             self.sections[section].uses += 1;
+            // The top-level stage 190fbf0e: what its instances name (title memory as the CPU has it).
+            if self.sections[section].name == "190fbf0e" && frame >= self.instances_at && constants.len() > 7 {
+                self.instances_at = frame + EVERY;
+                instances(frame, u64::from(constants[2]) | u64::from(constants[3]) << 32, constants[7].max(constants[6]).min(8192) as usize);
+            }
             section
         }
 

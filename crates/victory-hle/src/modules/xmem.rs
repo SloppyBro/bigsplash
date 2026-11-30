@@ -1345,6 +1345,11 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     if addresses.is_null() {
         return 0;
     }
+    for i in 0..n {
+        // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
+        let (to, page) = unsafe { (*addresses.add(i) as u64, if pages.is_null() { 0 } else { *pages.add(i) }) };
+        victory_gpu::note_title_mapping(to, 1, page != 0);
+    }
     victory_gpu::queue::page_mappings_settle();
     let _call = stats::Call::begin(stats::TITLE, n);
     lift_thread();
