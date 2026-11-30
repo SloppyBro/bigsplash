@@ -173,6 +173,7 @@ pub(crate) fn title_mapped(at: u64, pages: usize, mapped: bool) {
 }
 
 /// `VICTORY_FAULT_SITE` (translation): fault notes carry their instruction.
+#[cfg(feature = "diagnostics")]
 pub(crate) fn site_on() -> bool {
     victory_shader::emit::fault_site()
 }
