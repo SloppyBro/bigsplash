@@ -1231,6 +1231,9 @@ pub(crate) struct HostTexture {
     pub(crate) holds: std::sync::Arc<Holds>,
     /// Who makes its first upload (`crate::texture::ahead`).
     pub(crate) ahead: std::sync::atomic::AtomicU8,
+    /// Made again after the sweep let the texture's last one go
+    /// (`VICTORY_PRELUDE_UPLOADS=again`, `crate::fillcheck`).
+    pub(crate) again: bool,
     /// The texture's flags (asked once: the runtime takes 100 ns to say, and
     /// every texture of every draw is asked about).
     flags: u32,
@@ -1844,11 +1847,15 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             KINDS[0].fetch_add(1, Relaxed);
             KINDS[1].fetch_add(host.bytes, Relaxed);
         }
+        host.again = r.host.gone.load(Relaxed);
         if r.host.gone.load(Relaxed) {
             KINDS[4].fetch_add(1, Relaxed);
             KINDS[5].fetch_add(host.bytes, Relaxed);
         }
         KINDS[6].fetch_add(1, Relaxed);
+        if host.filled && crate::fillcheck::on() {
+            crate::fillcheck::made(&host.texture, host.serial, r.host.gone.load(Relaxed));
+        }
         *made = Some((std::sync::Arc::new(host), twin));
         // Slots the title wrote with views of it while it had no host copy
         // are made before the next submission runs.
@@ -2763,6 +2770,7 @@ impl HostTexture {
             grown: Default::default(),
             holds: Default::default(),
             ahead: crate::texture::ahead::fresh(),
+            again: false,
             flags,
         }
     }
@@ -2788,6 +2796,7 @@ impl HostTexture {
             grown: Default::default(),
             holds: Default::default(),
             ahead: crate::texture::ahead::fresh(),
+            again: false,
             flags,
         }
     }

@@ -317,6 +317,10 @@ fn finish(jobs: Vec<Arc<Job>>) {
         job.staging.note_held();
         job.copy.ahead.store(DONE, Relaxed);
         crate::facetrace::ahead_done(job.copy.serial);
+        if crate::fillcheck::on() {
+            let (first, count) = job.staging.subresources();
+            crate::fillcheck::filled_subs(&job.copy.texture, first, count, "an upload ahead");
+        }
         BYTES.fetch_sub(job.staging.read as u64, Relaxed);
     }
     for job in &jobs {
