@@ -109,7 +109,7 @@ pub fn poke_title(base: usize, size: usize, hash: &str) {
 /// bytes are read or written, and gets its own protection back (one call
 /// over a range that crosses pages gave every page the first one's).
 #[cfg(windows)]
-fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
     const PAGE: usize = 4096;
     let end = at + bytes.len();
@@ -145,7 +145,7 @@ fn restore(pages: &[(usize, u32)]) {
 }
 
 #[cfg(not(windows))]
-fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     // SAFETY: as above.
     let before = unsafe { std::slice::from_raw_parts(at as *const u8, bytes.len()) }.to_vec();
     // SAFETY: as above.
