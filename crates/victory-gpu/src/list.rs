@@ -979,6 +979,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             // ahead of this list (`crate::tiles`).
             crate::texture::card_writes(list, dst, to, None);
             crate::texture::host_written(dst);
+            crate::texaddr::diag::copied(list, dst as usize);
             if same {
                 SELF_COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 static ONCE: std::sync::Once = std::sync::Once::new();
@@ -1182,6 +1183,7 @@ extern "system" fn copy_texture_region(
         // a copy into a level without memory is dropped.
         crate::texture::card_writes(list, dst.resource, to, Some(dst.footprint.offset as u32));
         crate::texture::host_written(dst.resource);
+        crate::texaddr::diag::copied(list, dst.resource as usize);
         if same {
             SELF_COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return;
@@ -1343,6 +1345,7 @@ extern "system" fn resolve(
         ensure_state(list, dst, RESOLVE_DEST);
         ensure_state(list, src, RESOLVE_SOURCE);
         crate::texture::host_written(dst);
+        crate::texaddr::diag::copied(list, dst as usize);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| format!("resolve {src:?} to {dst:?} format {format}"));
         // SAFETY: an open list and live textures; the region is inside both.
@@ -1415,6 +1418,9 @@ extern "system" fn clear_rtv(
         });
         const RENDER_TARGET: u32 = 0x4;
         let rtv = host.rtv(Some(texture), record.desc().as_ref());
+        // A clear writes the texture too (`crate::texaddr`: texels by address).
+        list.texture_out(record.resource as usize);
+        crate::texaddr::diag::cleared(list, record.resource as usize);
         // SAFETY: an open list, a fresh view of a live texture.
         unsafe {
             if let Some((_, before)) = list.transition(record.resource, RENDER_TARGET) {

@@ -2471,6 +2471,21 @@ struct Deferred {
     back_wanted: Vec<crate::texback::Target>,
     /// Those copies, whose texels go to title memory once the list has run.
     texture_backs: Vec<crate::texback::Back>,
+    /// Title textures that shaders read by address ([`crate::texaddr`]) the
+    /// list wrote since their texels last went to memory by address.
+    tile_outs: Vec<usize>,
+    /// `VICTORY_RTC_ORDER` (`crate::texaddr::diag`): what the list did with
+    /// marked textures and walkers, in order (kind, program, texture, times),
+    /// and the number its close was logged with.
+    rtc: Vec<(u8, u32, u64, u32)>,
+    rtc_seq: u64,
+    /// The descriptor heaps the title's bindings last set on the list (view
+    /// heap, sampler heap; `crate::draw::State::bind`), set again after an
+    /// internal pass replaced them ([`HostList::bindings_replaced`]).
+    title_heaps: Vec<ID3D12DescriptorHeap>,
+    /// When an internal pass last replaced the list's bindings (a number of
+    /// [`next_epoch`]; 0: never).
+    replaced: u64,
     /// `VICTORY_CAPSULE` after-readbacks: buffer, dispatch seq, copy, bytes.
     capsule_afters: Vec<(ID3D12Resource, u64, u64, u64)>,
     /// Whether the indirect-work budget is zeroed for this recording (a
@@ -5873,6 +5888,7 @@ impl Host {
         // and the ranges shaders write are per host copy, not per submission.
         let mut stage = crate::timeline::span("submit: the submission lock");
         let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        crate::texaddr::diag::submitted(runs, late);
         let was_working = working(true);
         submitting(1, runs.len());
         #[cfg(feature = "diagnostics")]
@@ -6674,6 +6690,8 @@ impl HostList {
         let _closing = crate::timeline::span("closing a host list");
         self.twins_to_depth(false);
         self.textures_back();
+        crate::texaddr::flush(self);
+        crate::texaddr::diag::closed(self);
         let scratch = self.indirect_args.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some((scratch, _)) = scratch {
             self.indirect_common(&scratch);
@@ -7011,6 +7029,82 @@ impl HostList {
         {
             crate::texture::upload(self, resource, &copy.texture);
         }
+    }
+
+    /// A draw or dispatch being prepared writes title texture `resource`
+    /// (unordered access or a target): if shaders read its memory by address
+    /// ([`crate::texaddr`]), its texels go there before the list's next
+    /// program that reads by address, or when it closes.
+    pub(crate) fn texture_out(&self, resource: usize) {
+        if crate::texaddr::marked(resource) {
+            let mut d = self.deferred();
+            if !d.tile_outs.contains(&resource) {
+                d.tile_outs.push(resource);
+            }
+            drop(d);
+            crate::texaddr::diag::wrote(self, resource);
+        }
+    }
+
+    /// `crate::texaddr::diag`: an event of the list's, the same as the last
+    /// one counted with it.
+    pub(crate) fn rtc_note(&self, kind: u8, program: u32, texture: u64) {
+        let mut d = self.deferred();
+        if let Some(last) = d.rtc.last_mut()
+            && (last.0, last.1, last.2) == (kind, program, texture)
+        {
+            last.3 += 1;
+            return;
+        }
+        d.rtc.push((kind, program, texture, 1));
+    }
+
+    /// The events [`HostList::rtc_note`] noted, taken, and the number of the
+    /// close is set.
+    pub(crate) fn rtc_close(&self, seq: u64) -> Vec<(u8, u32, u64, u32)> {
+        let mut d = self.deferred();
+        d.rtc_seq = seq;
+        std::mem::take(&mut d.rtc)
+    }
+
+    /// The number of the list's logged close, taken (0: none).
+    pub(crate) fn rtc_seq(&self) -> u64 {
+        std::mem::take(&mut self.deferred().rtc_seq)
+    }
+
+    /// The textures [`HostList::texture_out`] noted, taken.
+    pub(crate) fn take_tile_outs(&self) -> Vec<usize> {
+        std::mem::take(&mut self.deferred().tile_outs)
+    }
+
+    /// The title's bindings set `heaps` (view heap, sampler heap) on the list.
+    pub(crate) fn title_heaps_set(&self, heaps: &[Option<ID3D12DescriptorHeap>]) {
+        let mut d = self.deferred();
+        d.title_heaps.clear();
+        d.title_heaps.extend(heaps.iter().flatten().cloned());
+    }
+
+    /// An internal pass recorded into the list replaced its bindings
+    /// (descriptor heaps, a root signature, the pipeline, root arguments):
+    /// the title's heaps, both of them, are set again here, and the title's
+    /// next draw or dispatch sets its root signature, pipeline and root
+    /// arguments again ([`HostList::bindings_replaced_at`]).
+    pub(crate) fn bindings_replaced(&self) {
+        let heaps: Vec<Option<ID3D12DescriptorHeap>> = {
+            let mut d = self.deferred();
+            d.replaced = next_epoch();
+            d.title_heaps.iter().cloned().map(Some).collect()
+        };
+        if !heaps.is_empty() {
+            // SAFETY: an open list; the heaps are the ones the title's
+            // bindings set on it, which it keeps.
+            unsafe { self.list.SetDescriptorHeaps(&heaps) };
+        }
+    }
+
+    /// When an internal pass last replaced the list's bindings (0: never).
+    pub(crate) fn bindings_replaced_at(&self) -> u64 {
+        self.deferred().replaced
     }
 
     /// Before the list closes: the textures its shaders wrote that are copied

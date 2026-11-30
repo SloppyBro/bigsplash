@@ -117,6 +117,26 @@ fn faults_all() -> usize {
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
 
+/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT=1`, diagnostics, and
+/// with `VICTORY_TEX_BY_ADDRESS` set at all): the
+/// structure builder notes in the first, the programs that only read in the
+/// second, so the memory line tells their pages apart (rtc lane: of 540-590
+/// pages a frame, 95% were the builder's).
+fn halves() -> usize {
+    // (Texels by address are only for pages the readers found empty.)
+    if crate::texaddr::armed() {
+        return 2;
+    }
+    #[cfg(feature = "diagnostics")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SPLIT").is_ok_and(|v| v == "1")) {
+            return 2;
+        }
+    }
+    1
+}
+
 /// What a draw or dispatch does with title memory by address.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Use {
@@ -184,6 +204,9 @@ struct Memory {
     heaps: HashMap<usize, (u32, u32)>,
     /// The frame the faults were last read in.
     frame: u64,
+    /// Pages are being made ready for the structure builder: none of them is
+    /// given a texture's texels ([`crate::texaddr`]).
+    building: bool,
     /// Pages asked for this frame that are not the title's memory (or that found no place while
     /// no arena could be added).
     refused: std::collections::HashSet<u64>,
@@ -205,6 +228,8 @@ struct Stats {
     from: Option<(std::time::Instant, u64)>,
     uses: [u64; 2],
     faults: u64,
+    /// Of them, noted by programs that only read (`VICTORY_FAULT_SPLIT`).
+    read_faults: u64,
     unknown: u64,
     back: u64,
     /// Pages looked at, bytes that changed, packed structures sent.
@@ -264,10 +289,10 @@ impl Memory {
         // Ours alone to write ([`fill`]): its writes are told, not asked for.
         crate::watch::own(entries, bytes as usize);
         crate::host::name(&directory.buffer, || "title memory by address: directory".into());
-        let (faults, data) = host.shared_buffer(u64::from(MEMORY_FAULTS) * 4)?;
+        let (faults, data) = host.shared_buffer(u64::from(MEMORY_FAULTS) * 4 * halves() as u64)?;
         crate::host::name(&faults, || "title memory by address: faults".into());
         // SAFETY: a fresh mapping of at least that many bytes.
-        unsafe { std::ptr::write_bytes(data, 0, MEMORY_FAULTS as usize * 4) };
+        unsafe { std::ptr::write_bytes(data, 0, MEMORY_FAULTS as usize * 4 * halves()) };
         // SAFETY: a live buffer.
         let gpu = unsafe { faults.GetGPUVirtualAddress() };
         tracing::info!("title memory by address: a shader reads or writes through raw addresses");
@@ -290,6 +315,7 @@ impl Memory {
             heaps: HashMap::new(),
             frame: u64::MAX,
             refused: Default::default(),
+            building: false,
             full: Full::default(),
             stats: Stats::default(),
             #[cfg(feature = "diagnostics")]
@@ -474,6 +500,11 @@ impl Memory {
 
     /// `page` is held at `at` in the arena that is `copy`.
     fn hold(&mut self, page: u64, at: usize, copy: usize) {
+        // A page of a texture whose texels go to memory by address (`VICTORY_TEX_BY_ADDRESS`).
+        if !self.building && crate::texaddr::armed() {
+            let shadow = &self.copies[copy];
+            crate::texaddr::held(page, shadow, at as u64 - shadow.span().0, false);
+        }
         self.pages.insert(page, Held { at, copy, taken: 0, looked: u64::MAX, born: self.frame, owners: 0, theirs: false });
         self.order.push(page);
         fill(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
@@ -487,6 +518,10 @@ impl Memory {
             let Some(held) = self.pages.get_mut(&page) else { continue };
             held.owners = held.owners.saturating_sub(1);
             if held.owners == 0 && held.theirs {
+                // (Its place goes to other pages: no texture's texels go there.)
+                if crate::texaddr::armed() {
+                    crate::texaddr::unmark(page, page + 1);
+                }
                 self.free.push((held.copy, held.at));
                 self.pages.remove(&page);
                 // SAFETY: an entry of the directory, under the mutex.
@@ -567,6 +602,10 @@ impl Memory {
         while end * PAGE < address + len && self.map(end) {
             end += 1;
         }
+        // The builder stores there: no texture's texels go over its pages.
+        if self.building && crate::texaddr::armed() {
+            crate::texaddr::unmark(first, end);
+        }
         self.bring(first, end);
     }
 
@@ -643,11 +682,17 @@ impl Memory {
     /// yet: the title's queue waits for its streaming. (Nothing is asked of
     /// the write watch here: the submission's asking stands.)
     fn land(&mut self, address: u64) {
+        // (The builder's: no texture's texels go to these pages.)
+        self.building = true;
         let page = address / PAGE;
         if !crate::texture::committed((page * PAGE) as *const u8, PAGE as usize) {
             return;
         }
         let Some((len, header)) = self.packed_at(address) else {
+            // (No texture's texels go over what the builder reads and writes here.)
+            if crate::texaddr::armed() {
+                crate::texaddr::unmark(page, (address + VIEW - 1) / PAGE + 1);
+            }
             // Anything else: what came since its page was first taken.
             for page in page..=(address + VIEW - 1) / PAGE {
                 if self.pages.get(&page).is_some_and(|h| h.born + YOUNG >= self.frame) {
@@ -667,6 +712,12 @@ impl Memory {
             }
         }
         let last = (address + len - 1) / PAGE;
+        // A texture's pass writing its texels over a structure the builder
+        // unpacks there would spoil it for good (rtc lane: rainbow faces that
+        // stay once they come).
+        if crate::texaddr::armed() {
+            crate::texaddr::unmark(page, last + 1);
+        }
         if !self.packed.contains_key(&address) {
             self.packed.insert(address, Packed { frame: self.frame, len, header });
             self.packed_order.push(address);
@@ -737,7 +788,8 @@ impl Memory {
     /// The pages shaders found empty since the last frame.
     fn take_faults(&mut self) {
         let mut pages = Vec::new();
-        for i in 1..MEMORY_FAULTS as usize {
+        let mut read = std::collections::HashSet::new();
+        for i in (1..MEMORY_FAULTS as usize * halves()).filter(|i| i % MEMORY_FAULTS as usize != 0) {
             // SAFETY: inside the faults' mapping; the GPU may be writing,
             // a number missed now is written again next frame.
             let at = unsafe { self.faults.1.add(i) };
@@ -745,6 +797,9 @@ impl Memory {
             let page = unsafe { at.read_volatile() };
             if page != 0 {
                 pages.push(u64::from(page));
+                if i >= MEMORY_FAULTS as usize {
+                    read.insert(page);
+                }
                 // SAFETY: as above.
                 unsafe { at.write_volatile(0) };
             }
@@ -755,13 +810,53 @@ impl Memory {
         pages.sort_unstable();
         let mut made = 0;
         for &page in &pages {
-            if made < FAULTS && self.faulted < faults_all() && self.copy_of(page).is_none() && self.map(page) {
+            // Past the cap: a page of a texture the card writes, whose texels
+            // will go there (`VICTORY_TEX_BY_ADDRESS`).
+            // (Noted by a program that only reads: the builder's pages, and the
+            // many it finds through null pointers, are not marked.)
+            let by_reader = read.contains(&(page as u32));
+            let texels = || by_reader && crate::texaddr::on() && crate::texaddr::pages_left() && crate::resource::card_texture_at(page * PAGE).is_some();
+            if made < FAULTS
+                && (self.faulted < faults_all() || texels())
+                && self.copy_of(page).is_none()
+                && self.map(page)
+            {
                 made += 1;
                 self.faulted += 1;
                 self.bring(page, page + 1);
+                // A page of a texture the card writes, read by address: its texels
+                // go there whenever the texture is written (`VICTORY_TEX_BY_ADDRESS`).
+                if by_reader
+                    && crate::texaddr::armed()
+                    && let Some(held) = self.pages.get(&page)
+                {
+                    let shadow = &self.copies[held.copy];
+                    let spans = crate::texaddr::held(page, shadow, held.at as u64 - shadow.span().0, true);
+                    // The pages of the textures marked now that are held already,
+                    // but not those a packed structure of the builder's holds: the
+                    // pass would write texels over it, and it is not taken again
+                    // while it stays the same (`land`).
+                    for (start, len) in spans {
+                        for p in start / PAGE..(start + len).div_ceil(PAGE) {
+                            if let Some(h) = self.pages.get(&p) {
+                                if h.owners > 0 {
+                                    static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                                    let n = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                                    if n <= 8 || n.is_power_of_two() {
+                                        tracing::info!(n, page = format_args!("{:#x}", p * PAGE), frame = self.frame, "texels by address: a page of a texture marked now holds a structure of the builder's; left out");
+                                    }
+                                    continue;
+                                }
+                                let shadow = &self.copies[h.copy];
+                                crate::texaddr::held(p, shadow, h.at as u64 - shadow.span().0, false);
+                            }
+                        }
+                    }
+                }
             }
         }
         self.stats.faults += pages.len() as u64;
+        self.stats.read_faults += read.len() as u64;
         // Each is an access that read 0 or was dropped.
         static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let said = SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -842,7 +937,7 @@ impl Memory {
         let s = std::mem::take(&mut self.stats);
         tracing::info!(
             "title memory by address: {} pages ({} MB) in {} arenas, {} copies in all; per frame {:.0} dispatches that read, {:.0} that build, \
-             {:.1} pages that had no copy, {:.1} pages turned down, {:.1} results brought back; {:.0} pages looked at, {:.1} KB changed, \
+             {:.1} pages that had no copy ({:.1} by programs that only read), {:.1} pages turned down, {:.1} results brought back; {:.0} pages looked at, {:.1} KB changed, \
              {:.1} packed structures ({} there), {:.2} ms; {} windows; since the last line {} KB of packed structures came and {} of them went, \
              and pages for constants {}, views written {}, others {}, upload memory {}, faults in all {}; \
              no arena could be added {:.1} times a frame, pages left without a place for that {:.1}",
@@ -853,6 +948,7 @@ impl Memory {
             s.uses[0] as f64 / frames,
             s.uses[1] as f64 / frames,
             s.faults as f64 / frames,
+            s.read_faults as f64 / frames,
             s.unknown as f64 / frames,
             s.back as f64 / frames,
             s.looked as f64 / frames,
@@ -991,6 +1087,7 @@ pub(crate) fn ready(
         *guard = Memory::new();
     }
     let m = guard.as_mut()?;
+    m.building = false;
     let frame = crate::frame::current();
     if m.frame != frame {
         m.frame = frame;
@@ -1013,6 +1110,7 @@ pub(crate) fn ready(
         crate::capsule_cap::directory(words);
     }
     let builds = use_ != Use::Reads;
+    m.building = builds;
     if builds && sizes_wait() && asks_size(written, constants, threads) {
         list.first_use(SIZES);
     }
@@ -1155,7 +1253,7 @@ pub(crate) fn ready(
     let directory = &m.directory.1;
     Some(Ready {
         directory: directory.gpu(directory.span().0),
-        faults: m.faults.2,
+        faults: m.faults.2 + if use_ == Use::Reads && halves() > 1 { u64::from(MEMORY_FAULTS) * 4 } else { 0 },
         base,
     })
 }
