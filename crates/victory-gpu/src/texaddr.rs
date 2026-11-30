@@ -1243,13 +1243,17 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
     /// `all` (default), `reset` (only the list's bindings set again after the first
     /// walker's bind, nothing recorded), `states` (only every marked texture made a
     /// shader resource in that list, nothing else), `nocheck` (the probed pair's copies,
-    /// passes and read-back, without the check of every marked texture).
+    /// passes and read-back, without the check of every marked texture), `locks` (none of
+    /// it: only the bookkeeping the probe switch turns on, global mutexes on hot paths).
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Parts {
         All,
         Reset,
         States,
         NoCheck,
+        /// Only the bookkeeping `probing()` turns on (global mutexes in
+        /// `wrote`, `flushed`, `marked`): no rebind, no reads.
+        Locks,
     }
 
     fn parts() -> Parts {
@@ -1259,6 +1263,7 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
                 Ok("reset") => Parts::Reset,
                 Ok("states") => Parts::States,
                 Ok("nocheck") => Parts::NoCheck,
+                Ok("locks") => Parts::Locks,
                 _ => Parts::All,
             };
             tracing::info!(parts = ?p, "rtc_probe: parts (VICTORY_RTC_PROBE_PARTS)");
@@ -1272,6 +1277,7 @@ void main(uint3 g : SV_GroupID, uint3 t : SV_GroupThreadID) {
             return false;
         }
         match parts() {
+            Parts::Locks => return false,
             Parts::Reset => return true,
             Parts::States => {
                 let mg = MARKED.lock().unwrap_or_else(|e| e.into_inner());
