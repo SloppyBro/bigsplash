@@ -380,6 +380,8 @@ fn batches() -> u8 {
     *ON.get_or_init(|| match std::env::var("VICTORY_INDIRECT_BATCH").as_deref() {
         Ok("0") => 0,
         Ok("2") => 2,
+        // Unset: 2 (the play setting, cgbase_env.txt; a default since 11-30).
+        Err(_) => 2,
         _ => 1,
     })
 }
