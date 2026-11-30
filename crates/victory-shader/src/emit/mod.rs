@@ -205,6 +205,33 @@ pub fn builder_fences() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
 }
 
+/// `VICTORY_FAULT_SITE=1` (diagnostics, part of the translation: the shader
+/// cache keys on it): a fault note carries, above the page number's 21 bits,
+/// bits 2-12 of the byte offset of the console instruction that found the
+/// page empty, so the host tells which load it was (builder lane, `bfault_site`).
+pub fn fault_site() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SITE").is_ok_and(|v| v == "1"))
+}
+
+/// `VICTORY_FAULT_PROBE=<native code bytes>@<offset>,<offset>...` (diagnostics, with
+/// `VICTORY_FAULT_SITE=1`; part of the translation): in the program whose native code is
+/// that long, the loads by address at those console byte offsets (hex) note every page they
+/// look for, with or without a copy, so the host sees where they read (`bfault_probe`).
+pub fn fault_probe(code_len: usize, offset: u32) -> bool {
+    static ON: std::sync::OnceLock<Option<(usize, Vec<u32>)>> = std::sync::OnceLock::new();
+    let probe = ON.get_or_init(|| {
+        let spec = std::env::var("VICTORY_FAULT_PROBE").ok()?;
+        let (len, offsets) = spec.split_once('@')?;
+        let offsets = offsets
+            .split(',')
+            .filter_map(|o| u32::from_str_radix(o.trim().trim_start_matches("0x"), 16).ok())
+            .collect();
+        Some((len.trim().parse().ok()?, offsets))
+    });
+    probe.as_ref().is_some_and(|(len, offsets)| *len == code_len && offsets.contains(&offset))
+}
+
 /// Whether a host wave notes each page without a copy once
 /// (`VICTORY_FAULT_NOTES_WAVE`, on; `=0`: each lane its own), see
 /// `Lower::memory_entry`.
