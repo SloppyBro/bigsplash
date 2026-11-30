@@ -696,6 +696,13 @@ fn host_texture(list: &HostList, resource: usize, m: &Marked) -> Option<(ID3D12R
     Some((texture.clone(), desc.MipLevels))
 }
 
+/// Whether a walker's bind sets all its bindings again (`VICTORY_TEX_REBIND`,
+/// default on; `crate::draw::State::bind`).
+pub(crate) fn rebind_walkers() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_TEX_REBIND").map_or(true, |v| v != "0"))
+}
+
 /// The pass's programs, made once.
 fn pipes(device: &ID3D12Device) -> Option<&'static Pipes> {
     static PIPES: OnceLock<Option<Pipes>> = OnceLock::new();

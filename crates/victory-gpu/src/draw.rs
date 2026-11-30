@@ -1578,12 +1578,21 @@ impl State {
             if by_address {
                 crate::texaddr::flush(list);
             }
-            // (Diagnostics: a walker, not the builder.)
+            // A walker (reads by address, not the builder): its bindings are all
+            // set again (`VICTORY_TEX_REBIND=0`: not). rtc lane 11-30: with the
+            // rebind at the frame's first walker the rainbow face came in 0 of 6
+            // user-save runs, without it in 5 of 11 and 1 of 4 with only the
+            // probe's locks; what leaves a walker's bindings stale is not found yet.
             if by_address
                 && !crate::pipeline::is_builder(self.pipeline as This)
                 && !p.stages.iter().any(|s| s.translated().stores_by_address)
             {
                 crate::texaddr::diag::walker(list);
+                if crate::texaddr::rebind_walkers() {
+                    self.host_pipeline = 0;
+                    self.host_roots = [0; 2];
+                    self.host_heaps_set = false;
+                }
             }
             if !compute {
                 for &t in &self.targets {
