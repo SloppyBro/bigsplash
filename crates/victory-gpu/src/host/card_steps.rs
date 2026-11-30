@@ -79,6 +79,8 @@ pub(super) fn stage() -> u32 {
     *STAGE.get_or_init(|| match std::env::var("VICTORY_CARD_STEPS").ok().as_deref() {
         Some("1") => 1,
         Some("2") => 2,
+        // Unset: 2 (the play setting, cgbase_env.txt; a default since 11-30).
+        None => 2,
         _ => 0,
     })
 }
