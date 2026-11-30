@@ -143,15 +143,16 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         asked = g.x;
         // A grid whose product fits the same bound runs whole; one past it
         // keeps the x-only fallback.
-        // (An empty y or z is an empty grid, as before: upstream ran x then.)
-        uint flat = g.x;
+        // An empty y or z is an empty grid, as before (upstream ran x then);
+        // a record emptied above stays (0, 0, 0).
         if (g.y == 0 || g.z == 0) {
-            flat = 0;
+            g = uint3(g.x, min(g.y, 1u), min(g.z, 1u));
         } else if (g.x <= 65535u / g.y && g.x * g.y <= 65535u / g.z) {
-            flat = g.x * g.y * g.z;
+            g = uint3(g.x * g.y * g.z, 1u, 1u);
+        } else {
+            g = uint3(g.x, 1u, 1u);
         }
-        g = uint3(flat, 1u, 1u);
-        cost = g.x * 128u;
+        cost = g.x * g.y * g.z * 128u;
         groups = g;
     }
     costs[gi] = cost;
@@ -2359,6 +2360,12 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
                 src[at..at + 4].copy_from_slice(&word.to_le_bytes());
             }
         }
+        // A (3, 4, 2) grid after them: runs whole, as one row of 24 groups (#3871).
+        const GRID: usize = 3;
+        for (w, word) in [3u32, 4, 2, 0xAB03].into_iter().enumerate() {
+            let at = GRID * STRIDE as usize + w * 4;
+            src[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
         for ahead in [true, false] {
             let (src_buf, src_ptr, _) = warp.shared_buffer(total as u64);
             let (_budget_buf, budget_ptr, budget_gpu) = warp.shared_buffer(256);
@@ -2403,9 +2410,10 @@ void main(uint3 g : SV_GroupID, uint i : SV_GroupIndex) {
                 let rec = &out[i * 8..i * 8 + 4];
                 assert_eq!(rec, [groups, u32::from(groups > 0).max(1).min(1), 1, 0xAB00 + i as u32], "filled record {i}, ahead {ahead}");
             }
-            let charged_filled = (5 + 519) * 128;
+            assert_eq!(out[GRID * 8..GRID * 8 + 4], [24, 1, 1, 0xAB03], "a grid runs whole, ahead {ahead}");
+            let charged_filled = (5 + 519 + 24) * 128;
             // As one window ahead of its draws and one by one alike.
-            for i in filled.len()..RECORDS as usize {
+            for i in GRID + 1..RECORDS as usize {
                 assert_eq!(out[i * 8..i * 8 + 3], [0, 0, 0], "unfilled slot {i} must come out empty");
                 assert_eq!(out[i * 8 + 3], u32::MAX, "the words after the record are copied as they are");
             }
