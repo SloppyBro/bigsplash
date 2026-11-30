@@ -3332,7 +3332,9 @@ pub(crate) fn joins() -> (usize, usize) {
 fn joins_asked() -> (usize, usize) {
     static MOST: OnceLock<(usize, usize)> = OnceLock::new();
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
-    let (parts, lists) = *MOST.get_or_init(|| (of("VICTORY_JOIN_PARTS").unwrap_or(1).max(1), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
+    // `VICTORY_JOIN_PARTS` unset: 8 (the play setting, cgbase_env.txt; a default since 11-30).
+    let parts = || std::env::var_os("VICTORY_JOIN_PARTS").map_or(8, |_| of("VICTORY_JOIN_PARTS").unwrap_or(1)).max(1);
+    let (parts, lists) = *MOST.get_or_init(|| (parts(), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
     // In the in-run A/B (diagnostics builds), `VICTORY_JOIN_MORE`: four
     // times the parts (of at least 8) and the lists joined, to see whether
     // fewer, larger submissions spare the submitting thread its work per
