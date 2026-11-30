@@ -979,6 +979,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             // ahead of this list (`crate::tiles`).
             crate::texture::card_writes(list, dst, to, None);
             crate::texture::host_written(dst);
+            crate::facetrace::card_write(list, dst, "copy resource");
             crate::texaddr::diag::copied(list, dst as usize);
             if same {
                 SELF_COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1183,6 +1184,7 @@ extern "system" fn copy_texture_region(
         // a copy into a level without memory is dropped.
         crate::texture::card_writes(list, dst.resource, to, Some(dst.footprint.offset as u32));
         crate::texture::host_written(dst.resource);
+        crate::facetrace::card_write(list, dst.resource, "copy region");
         crate::texaddr::diag::copied(list, dst.resource as usize);
         if same {
             SELF_COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1345,6 +1347,7 @@ extern "system" fn resolve(
         ensure_state(list, dst, RESOLVE_DEST);
         ensure_state(list, src, RESOLVE_SOURCE);
         crate::texture::host_written(dst);
+        crate::facetrace::card_write(list, dst, "resolve");
         crate::texaddr::diag::copied(list, dst as usize);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| format!("resolve {src:?} to {dst:?} format {format}"));

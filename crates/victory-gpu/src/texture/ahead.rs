@@ -315,6 +315,7 @@ fn finish(jobs: Vec<Arc<Job>>) {
         job.staging.dirty.store(false, Relaxed);
         job.staging.note_held();
         job.copy.ahead.store(DONE, Relaxed);
+        crate::facetrace::ahead_done(job.copy.serial);
         BYTES.fetch_sub(job.staging.read as u64, Relaxed);
     }
     for job in &jobs {
@@ -347,6 +348,12 @@ fn finish(jobs: Vec<Arc<Job>>) {
         LANDED.notify_all();
     }
     crate::descriptor::host::flip_now();
+}
+
+/// Whether an upload ahead into `resource`'s host copy is on its way
+/// (`crate::facetrace`).
+pub(crate) fn pending(resource: This) -> bool {
+    crate::resource::made_copy(resource).is_some_and(|copy| copy.ahead.load(Relaxed) == PENDING)
 }
 
 /// Whether `resource`'s host copy was filled here: no list still brings what

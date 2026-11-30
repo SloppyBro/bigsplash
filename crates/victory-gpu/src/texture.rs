@@ -752,6 +752,13 @@ pub(crate) fn host_wrote(resource: usize) -> bool {
         .is_some_and(|set| set.contains(&resource))
 }
 
+/// The texture the host copied into whose title memory holds `address`
+/// ([`host_written`]), for `crate::facetrace`.
+pub(crate) fn host_written_at(address: u64) -> Option<usize> {
+    let map = HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner());
+    map.range(..=address).next_back().filter(|(at, d)| address < **at + d.0).map(|(_, d)| d.5)
+}
+
 /// The title released a resource.
 pub(crate) fn forget(resource: usize) {
     let mut map = STAGING.lock().unwrap_or_else(|e| e.into_inner());
@@ -960,6 +967,7 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         // console, not one list late.
         if late_uploads() && !staging.on_demand && !staging.movie_plane() {
             list.note_late_upload(staging.clone(), copy.clone());
+            crate::facetrace::upload(list, resource, "in its prelude, if found written");
         }
         list.defer_texture(staging);
         return;
@@ -974,6 +982,7 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         staging.expected.store(there, Relaxed);
     }
     record_upload(list, resource, texture, &staging, &staging.buffer, staging.base);
+    crate::facetrace::upload(list, resource, "in the list");
     // When the list is submitted, its copy takes what the staging buffer
     // holds by then: noted before the check below, which sets `dirty`
     // again if it detiles (the next list then uploads once more).
