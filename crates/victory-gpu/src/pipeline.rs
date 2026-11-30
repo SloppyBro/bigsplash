@@ -339,6 +339,16 @@ pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
 }
 
+/// The first 8 hex digits of the first shader's hash of the title's pipeline
+/// `this` (as the timing lines name programs; diagnostics).
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) fn short_hash(this: This) -> String {
+    if this.is_null() {
+        return "none".into();
+    }
+    pipeline(this).shaders.first().map(|s| s.hash.chars().take(8).collect()).unwrap_or_default()
+}
+
 /// A stage of the builder was dropped after all: none runs for the rest of
 /// this frame and the next (what it fed is not there).
 #[cfg(windows)]

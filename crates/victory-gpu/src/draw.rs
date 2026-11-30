@@ -1449,7 +1449,7 @@ impl State {
                 addresses.push(self.view_address(compute, u.slot, u.dword));
             }
         }
-        crate::memory::ready(list, heap, &addresses, &written, &constants, use_, t.threads)
+        crate::memory::ready(list, heap, &addresses, &written, &constants, use_, t.threads, self.pipeline)
     }
 
     /// The bound heap holding `handle`.
