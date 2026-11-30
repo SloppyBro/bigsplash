@@ -82,6 +82,10 @@ fn build() -> [u8; 32] {
             "VICTORY_LDS_BOUNDS",
             "VICTORY_MEMORY_NEAR",
             "VICTORY_FAULT_NOTES_WAVE",
+            // The water programs' host forms (`victory_shader::emit::host_form`).
+            "VICTORY_WATER_TILE_SLOTS",
+            "VICTORY_WATER_LOCAL_PLAIN",
+            "VICTORY_WATER_ALL_WRITE",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
