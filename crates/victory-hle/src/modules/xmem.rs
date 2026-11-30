@@ -282,6 +282,9 @@ pub extern "system" fn XMemVirtualAlloc(
             "XMemVirtualAlloc"
         );
     }
+    if !at.is_null() && kind & MEM_COMMIT != 0 {
+        victory_gpu::note_title_mapping(at as u64, size.div_ceil(PAGE), true);
+    }
     if !at.is_null() && !placeholder {
         victory_gpu::title_memory_allocated(at as usize, size);
     }
@@ -2499,6 +2502,9 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     // Splitting and joining placeholders changes nothing they show.
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         victory_gpu::title_memory_freed(address as usize, size);
+        if size > 0 {
+            victory_gpu::note_title_mapping(address as u64, size.div_ceil(PAGE), false);
+        }
     }
     victory_gpu::queue::page_mappings_settle();
     // SAFETY: the title's own arguments.
