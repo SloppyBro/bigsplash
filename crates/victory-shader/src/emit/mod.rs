@@ -122,7 +122,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use sampler::StaticSampler;
-pub use lower::{host_settings, set_host_max_wave, set_host_rdna};
+pub use lower::{host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna};
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
@@ -304,6 +304,46 @@ pub fn rdna_float() -> u32 {
     })
 }
 
+/// On an NVIDIA host ([`set_host_nvidia`]): which of [`rdna`]'s forms are written all the
+/// same, each kept only where it gives the console's result to the bit on the
+/// card (`valu_tests::host_forms_give_what_the_spelled_out_ones_give`); the
+/// legacy product then asks its factors whether one is 0 even where they are
+/// bounded ([`rdna::ZERO_SIGN`]), so its zeros are the hardware's. Never
+/// [`rdna::FRACT`] (hosts that give 1.0). `VICTORY_HOST_FLOAT`: a set of those
+/// bits; unset: [`HOST_FLOAT_DEFAULT`], `0` none (as before).
+///
+/// Measured on an RTX 4070 SUPER (city1, the night drive, replayed turn by
+/// turn with the CPU's writes as recorded, `--no-merge`; the replay is 2 GB
+/// over the card's budget, as the game runs near it). In two of four replays
+/// the title's pipelines took 50.7 -> 40.3 and 44.4 -> 36.5 ms with all four
+/// bits: `CS_GatherRaymarchedLocalLightsClassified30` (`1ac5f63486c4698b`)
+/// 5.0 -> 1.2 and 3.3 -> 0.9 ms (MAX_MIN and MED3 alone: 4.6 -> 0.8), the
+/// tiled lighting `TL_PS_NoDir` (`48e74d16cbfa45e3`) 4.1 -> 0.2 and 2.6 ->
+/// 0.2 ms (LEGACY with ZERO_SIGN, its own code alone); in the other two the
+/// old forms ran fast too (30.8 -> 31.5 and 32.1 -> 30.7 ms, no pipeline off
+/// by more than its noise): the cost of the old forms depends on where the
+/// system put memory, as a spilling program's would. The outputs of both
+/// differ between translations no more than between two runs of one with a
+/// full wait after every command (`--wait-all`); without it the faster
+/// lighting read unfinished inputs in two of five replays (a band without
+/// light), the capture lacking the frame's 80 enhanced barriers. (An
+/// earlier ZERO_SIGN that turned a -0 product to +0 also turned an underflow
+/// of two numbers to +0; one replay of the lighting had 18 texels of 2,300.)
+///
+/// Part of the translation: the shader cache keys on it ([`host_settings`]).
+pub fn host_float() -> u32 {
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let value = std::env::var("VICTORY_HOST_FLOAT").ok();
+        parse_set(value.as_deref(), HOST_FLOAT_DEFAULT, HOST_FLOAT_ALL)
+    })
+}
+
+/// What [`host_float`] may hold.
+pub const HOST_FLOAT_ALL: u32 = rdna::MAX_MIN | rdna::LEGACY | rdna::MED3 | rdna::ZERO_SIGN;
+/// [`host_float`] when unset.
+pub const HOST_FLOAT_DEFAULT: u32 = HOST_FLOAT_ALL;
+
 /// The bits of [`rdna_float`].
 pub mod rdna {
     /// `v_max_f32` and the like: the host's FMax and FMin, without the code
@@ -319,6 +359,10 @@ pub mod rdna {
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
     pub const ALL: u32 = 15;
+    /// With [`LEGACY`], +0 where a factor is 0 (as the hardware's zero), and
+    /// the product as it rounds elsewhere: no plain product of bounded
+    /// factors (only [`super::host_float`]).
+    pub const ZERO_SIGN: u32 = 16;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for
@@ -765,7 +809,7 @@ fn emit_once(
                 }
                 // `VICTORY_WAVE_PAIRED_FIRST=1`: the paired form (exact) before the approximate
                 // ones (each half-wave giving its own results), which it otherwise follows.
-                if paired_first() && paired_on() {
+                if paired_first() && paired_on() && !paired_skipped(c) {
                     paired_tried = true;
                     let again = paired_form();
                     report("paired lanes (before the approximate forms)", &again);
@@ -879,6 +923,36 @@ fn emit_once(
 fn paired_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_none_or(|v| v != "0"))
+}
+
+/// `VICTORY_WAVE_PAIRED_SKIP=<text>,<text>...`: containers holding one of the texts (a
+/// program name) are not tried paired before the approximate local-wave forms
+/// ([`paired_first`]); paired stays their last resort. Unset, the list is
+/// [`UNPAIRED_FIRST_BY_DEFAULT`]; set empty (`VICTORY_WAVE_PAIRED_SKIP=`), nothing is skipped.
+///
+/// Port of VIctory-NVIDIA #3896 (nyxctura 38c1d10a, merged cfb308ea; there the "folded"
+/// form, here the paired one): the particle light atlas programs (`ptfx_CS_lightAtlas_Sprite`
+/// 2561af9577c47289 and `_Trail` c06aa62112ffba4c) are clustered-lighting loops: the wave
+/// takes the min and max of its lanes' light-grid cells, ORs its lanes' light masks one
+/// 32-light word at a time and walks the set bits (`s_ff1`), each lane taking only the
+/// lights of its own mask. Every wave operation is a union, so each 32-lane half doing it on
+/// its own (local waves) gives every lane the same lights: exact, though our idiom check
+/// calls the form approximate. Paired (play-rt10 runs them so) each host lane holds both
+/// halves' registers (past the 255 an NVIDIA thread has, so they spill) and walks the
+/// 64-lane union with both halves' work in every step: upstream measured 13-135 ms a frame
+/// of card time indoors (indoor 4-8 fps -> 26-31 fps on an RTX 5070).
+const UNPAIRED_FIRST_BY_DEFAULT: &[&str] = &["lightAtlas"];
+
+fn paired_skipped(c: &Container) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let skip = SKIP.get_or_init(|| match std::env::var("VICTORY_WAVE_PAIRED_SKIP") {
+        Ok(v) => v.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect(),
+        Err(_) => UNPAIRED_FIRST_BY_DEFAULT.iter().map(|t| t.to_string()).collect(),
+    });
+    skip.iter().any(|t| {
+        let t = t.as_bytes();
+        c.parts.iter().any(|p| p.data.windows(t.len()).any(|w| w == t))
+    })
 }
 
 fn paired_on() -> bool {
