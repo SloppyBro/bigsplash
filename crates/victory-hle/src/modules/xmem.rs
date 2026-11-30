@@ -1917,6 +1917,8 @@ fn asked_threads() -> Option<usize> {
     static ASKED: LazyLock<Option<usize>> = LazyLock::new(|| {
         match std::env::var("VICTORY_MAP_THREADS") {
             Ok(v) if v.trim() == "auto" => None,
+            // Unset: 1 (the play setting, cgbase_env.txt; a default since 11-30; 8 before).
+            Err(_) => Some(1),
             v => Some(v.ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8).clamp(1, 32)),
         }
     });
