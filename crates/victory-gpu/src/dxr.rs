@@ -428,6 +428,16 @@ extern "system" fn batched(this: *mut c_void, list: *mut c_void, n: u32, descs: 
     } else {
         Vec::new()
     };
+    {
+        // How many batched calls and answers so far (one line every 256 calls).
+        static CALLS: AtomicU64 = AtomicU64::new(0);
+        static ANSWERS: AtomicU64 = AtomicU64::new(0);
+        let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+        let all = ANSWERS.fetch_add(answered.len() as u64, Ordering::Relaxed) + answered.len() as u64;
+        if calls % 256 == 1 {
+            tracing::info!(calls, answers = all, elements = n, "BVH sizes answered at the builder's call (VICTORY_BVH_SIZE_ANSWER)");
+        }
+    }
     let real = REAL[BATCHED].load(Ordering::Relaxed);
     if real != 0 {
         // SAFETY: the method the title imported, with the title's arguments.
@@ -462,6 +472,7 @@ pub fn hook(symbol: &str, real: usize) -> Option<usize> {
     }
     let (which, wrapper) = wrapper_of(symbol)?;
     REAL[which].store(real, Ordering::Relaxed);
+    tracing::info!(which, "a builder method is watched for compacted sizes (VICTORY_BVH_SIZE_ANSWER)");
     Some(wrapper)
 }
 
