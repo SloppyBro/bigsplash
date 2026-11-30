@@ -2449,6 +2449,9 @@ struct Deferred {
     /// lists that run after it once its prelude is made
     /// ([`crate::texture::card_writes_submitted`]).
     card_writes: Vec<(usize, Option<(u32, bool)>)>,
+    /// `crate::fillcheck` (on only): the uploads the list records, counted
+    /// once its prelude is made.
+    fill_uploads: Vec<crate::fillcheck::Upload>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -7281,8 +7284,26 @@ impl HostList {
             (real != *first)
                 .then(|| transition(&copy.texture, host_state(real), host_state(*first)))
         }));
+        // `crate::fillcheck`: this list's uploads (its prelude's and its
+        // own) and the textures it uses, counted in the order lists run.
+        let fill_check = crate::fillcheck::on().then(|| {
+            let in_list = std::mem::take(&mut self.deferred().fill_uploads);
+            let reads: Vec<usize> = states
+                .values()
+                .map(|(_, _, copy)| windows::core::Interface::as_raw(&copy.texture) as usize)
+                .collect();
+            let late: Vec<crate::fillcheck::Upload> = late.iter().map(|(s, c, _)| (s.clone(), c.clone())).collect();
+            (late, in_list, reads)
+        });
+        let me = std::ptr::from_ref(self) as usize;
         if barriers.is_empty() && syncs.is_empty() && late.is_empty() {
+            if let Some((_, in_list, reads)) = fill_check {
+                crate::fillcheck::prelude(me, false, Vec::new(), in_list, reads);
+            }
             return None;
+        }
+        if let Some((late, in_list, reads)) = fill_check {
+            crate::fillcheck::prelude(me, true, late, in_list, reads);
         }
         let Some((allocator, list)) = self
             .prelude
@@ -7324,9 +7345,6 @@ impl HostList {
                 }
                 for (staging, copy, _) in &late {
                     staging.record_copies(list, &copy.texture);
-                    if crate::fillcheck::on() {
-                        crate::fillcheck::filled(&copy.texture, "an upload in a prelude");
-                    }
                 }
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);
@@ -7911,6 +7929,15 @@ impl HostList {
     /// submitted, keeping it alive until the list is reset.
     pub(crate) fn defer_texture(&self, staging: std::sync::Arc<crate::texture::Staging>) {
         self.deferred().copies.push(Step::Texture(staging));
+    }
+
+    /// See [`Deferred::fill_uploads`].
+    pub(crate) fn note_fill_upload(
+        &self,
+        staging: std::sync::Arc<crate::texture::Staging>,
+        copy: std::sync::Arc<crate::resource::HostTexture>,
+    ) {
+        self.deferred().fill_uploads.push((staging, copy));
     }
 
     /// See [`Deferred::card_writes`].

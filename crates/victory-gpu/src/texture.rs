@@ -296,7 +296,7 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     };
     let Some(host) = host() else { return false };
     if crate::fillcheck::on() {
-        crate::fillcheck::filled(to, "texels of the texture it aliases");
+        crate::fillcheck::filled_all(to, "texels of the texture it aliases");
     }
     // SAFETY: live textures.
     let (of_from, of_to) = unsafe { (from.GetDesc(), to.GetDesc()) };
@@ -787,7 +787,44 @@ pub(crate) fn before_card_write(list: &HostList, dst: This, sub: Option<(u32, bo
     if let Some(copy) = crate::resource::made_copy(dst) {
         ahead::listed(&copy);
     }
+    if prelude_uploads() == PRELUDE_BAKE {
+        EVER_COPIED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(dst as usize);
+    }
     list.note_card_write(dst as usize, sub);
+}
+
+/// Title textures a copy or resolve was ever recorded into
+/// (`VICTORY_PRELUDE_UPLOADS=bake`; never forgotten).
+static EVER_COPIED: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
+
+const PRELUDE_ALL: u8 = 0;
+const PRELUDE_BAKE: u8 = 1;
+const PRELUDE_AGAIN: u8 = 2;
+
+/// Which list uploads [`upload_in_prelude`] makes in the list's prelude
+/// (`VICTORY_PRELUDE_UPLOADS`, with [`card_writes_kept`]): `all` (unset:
+/// every one, as 784d2d5a); `bake`: only into textures a copy was ever
+/// recorded into before the upload is (the decoration bake outputs), every
+/// other one in its list in order, as before 11-30; `again`: all but those
+/// into a host copy made again after the sweep let one go (those in their
+/// list). Faces lane 11-30: with `all` Jason's face turns dark in the late
+/// boat shot in 7 of 16 runs, after a sweep.
+fn prelude_uploads() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = match std::env::var("VICTORY_PRELUDE_UPLOADS").as_deref() {
+            Ok("bake") => PRELUDE_BAKE,
+            Ok("again") => PRELUDE_AGAIN,
+            _ => PRELUDE_ALL,
+        };
+        if card_writes_kept() {
+            tracing::info!(
+                mode = ["all", "bake", "again"][mode as usize],
+                "list uploads made in the list's prelude (VICTORY_PRELUDE_UPLOADS)"
+            );
+        }
+        mode
+    })
 }
 
 /// What copies and resolves submitted so far wrote of a title texture
@@ -824,7 +861,7 @@ pub(crate) fn card_writes_submitted(writes: Vec<(usize, Option<(u32, bool)>)>) {
         if crate::fillcheck::on()
             && let Some(copy) = crate::resource::made_copy(texture as This)
         {
-            crate::fillcheck::filled(&copy.texture, "a copy of the card's");
+            crate::fillcheck::card_copy(&copy.texture, sub);
         }
         let c = map.entry(texture).or_default();
         match sub {
@@ -918,8 +955,19 @@ pub(crate) const LATE_UPLOAD_FIRST: u8 = 3;
 /// itself records no upload after that write (`host_written`). Not: a bake's
 /// (run at once, `BAKING`), levels on demand (their tiles are given in the
 /// list's steps), movie planes.
-fn upload_in_prelude(staging: &Staging, baking: bool) -> bool {
-    card_writes_kept() && !baking && !staging.on_demand && !staging.movie_plane()
+fn upload_in_prelude(staging: &Staging, baking: bool, copy: &crate::resource::HostTexture, resource: usize) -> bool {
+    if !(card_writes_kept() && !baking && !staging.on_demand && !staging.movie_plane()) {
+        return false;
+    }
+    match prelude_uploads() {
+        PRELUDE_BAKE => EVER_COPIED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|set| set.contains(&resource)),
+        PRELUDE_AGAIN => !copy.again,
+        _ => true,
+    }
 }
 
 /// The texture the host copied into whose title memory holds `address`
@@ -1123,6 +1171,9 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
             return;
         };
         record_upload(list, resource, texture, &staging, &source, 0);
+        if crate::fillcheck::on() {
+            crate::fillcheck::filled_all(texture, "a movie plane's upload");
+        }
         staging.uploaded.store(true, Relaxed);
         return;
     }
@@ -1155,7 +1206,10 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         };
         staging.expected.store(there, Relaxed);
     }
-    if upload_in_prelude(&staging, baking) {
+    if crate::fillcheck::on() {
+        crate::fillcheck::asked(&copy.texture);
+    }
+    if upload_in_prelude(&staging, baking, &copy, resource as usize) {
         // (A first one into a texture cut from a block gets the aliasing
         // barrier `record_upload` gives it.)
         let kind = if staging.uploaded.load(Relaxed) { LATE_UPLOAD_MADE } else { LATE_UPLOAD_FIRST };
@@ -1167,6 +1221,9 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
     } else {
         record_upload(list, resource, texture, &staging, &staging.buffer, staging.base);
         crate::facetrace::upload(list, resource, "in the list");
+        if crate::fillcheck::on() {
+            list.note_fill_upload(staging.clone(), copy.clone());
+        }
     }
     // When the list is submitted, its copy takes what the staging buffer
     // holds by then: noted before the check below, which sets `dirty`
@@ -1298,9 +1355,6 @@ fn record_upload(
         unsafe { list.list.ResourceBarrier(&[aliasing]) };
     }
     crate::list::ensure_state(list, resource, COPY_DEST);
-    if crate::fillcheck::on() {
-        crate::fillcheck::filled(texture, "an upload in a list");
-    }
     // The staging/plane upload buffer lives until the list is reset.
     for (i, footprint) in staging.footprints.iter().enumerate() {
         #[cfg(feature = "diagnostics")]
@@ -1428,7 +1482,7 @@ pub(crate) fn zeros(list: &HostList, host: &crate::host::Host, texture: &ID3D12R
     // SAFETY: a mapped buffer of `bytes` bytes, just made.
     unsafe { std::ptr::write_bytes(data, 0, bytes as usize) };
     if crate::fillcheck::on() {
-        crate::fillcheck::filled(texture, "zeros");
+        crate::fillcheck::filled_all(texture, "zeros");
     }
     for (i, footprint) in footprints.iter().enumerate() {
         let to = D3D12_TEXTURE_COPY_LOCATION {
@@ -1600,6 +1654,50 @@ impl Staging {
     /// refresh detiles anew, whether the memory changed or not.
     fn forget(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Last::default();
+    }
+
+    /// The host subresources its upload writes: the first and how many
+    /// (`crate::fillcheck`).
+    pub(crate) fn subresources(&self) -> (u32, u32) {
+        (self.first - self.level0, self.footprints.len() as u32)
+    }
+
+    /// `crate::fillcheck`: whether the staging buffer holds what title
+    /// memory detiled now gives (each subresource's rows; padding not
+    /// looked at), and whether title memory is still what the staging
+    /// buffer was last detiled from (`None`: not known, the write watch
+    /// said when). `None`: not compared (levels on demand, nothing read).
+    pub(crate) fn compare_with_title(&self) -> Option<(bool, Option<bool>)> {
+        if self.on_demand {
+            return None;
+        }
+        let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let mut linear = Vec::new();
+        with_read(self.read, |read| {
+            if crate::host::read_there(self.memory, read) == 0 {
+                return None;
+            }
+            let unchanged = last.hash.map(|hash| digest(read) == hash);
+            for (i, (footprint, &rows)) in self.footprints.iter().zip(&self.rows).enumerate() {
+                let (mip, slice) = self.part(i);
+                let f = footprint.Footprint;
+                let pitch = f.RowPitch as usize;
+                let len = (pitch * rows as usize * f.Depth as usize)
+                    .min(self.bytes.saturating_sub(footprint.Offset) as usize);
+                // SAFETY: the subresource's part of the mapped staging buffer.
+                let have = unsafe { std::slice::from_raw_parts(self.data.add(footprint.Offset as usize), len) };
+                // (Padding between rows as the staging buffer has it.)
+                linear.clear();
+                linear.extend_from_slice(have);
+                if self.layout.detile(read, mip, slice, &mut linear, pitch, pitch * rows as usize).is_err() {
+                    return None;
+                }
+                if linear != have {
+                    return Some((false, unchanged));
+                }
+            }
+            Some((true, unchanged))
+        })
     }
 
     /// The title memory the texture is read from: address and bytes.

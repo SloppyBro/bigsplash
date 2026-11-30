@@ -1628,6 +1628,9 @@ impl State {
         if compute && crate::capsule_cap::wanted() {
             crate::capsule_cap::bind_root(p.root.as_raw() as usize);
         }
+        if crate::fillcheck::on() {
+            crate::fillcheck::program(&p.name);
+        }
         // Textures picked by index, before anything asks for them.
         self.early_textures(list, p, compute);
         if crate::facetrace::on() {
