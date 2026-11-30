@@ -117,24 +117,72 @@ fn faults_all() -> usize {
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
 
-/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT=1`, diagnostics, and
-/// with `VICTORY_TEX_BY_ADDRESS` set at all): the
+/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT`: unset or `1`; any
+/// other value: one buffer, unless textures are marked, `texaddr::armed`): the
 /// structure builder notes in the first, the programs that only read in the
 /// second, so the memory line tells their pages apart (rtc lane: of 540-590
-/// pages a frame, 95% were the builder's).
+/// pages a frame, 95% were the builder's) and the builder's faults do not take
+/// the readers' room. The play builds had it through `VICTORY_TEX_BY_ADDRESS=0`
+/// (play-rt7, play-rt8); a default of its own since 11-30 (before: diagnostics
+/// builds with `=1` only).
 fn halves() -> usize {
     // (Texels by address are only for pages the readers found empty.)
     if crate::texaddr::armed() {
         return 2;
     }
-    #[cfg(feature = "diagnostics")]
-    {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SPLIT").is_ok_and(|v| v == "1")) {
-            return 2;
-        }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SPLIT").map_or(true, |v| v == "1")) { 2 } else { 1 }
+}
+
+/// `VICTORY_MEMORY_ZERO=1` (off): pages shaders reach by address that cannot
+/// be title memory (below 4 GiB, past the directory) or that no memory backs
+/// (not committed, in no title buffer) read from one page of zeros of ours,
+/// read-only, instead of no copy at all: the same zeros and dropped stores,
+/// but no fault note (a store over the bus by every wave that finds the page
+/// empty, and the page asked about again at every frame's start). The
+/// builder lane (11-30, runs bfm/bfw on play-rt8): most of the 100-600 pages
+/// a frame noted are such pages (null pointers plus offsets, vertex and node
+/// addresses of memory no longer or never mapped). An unbacked page is
+/// looked at again in turn ([`ZERO_SWEEP`] a frame) and as soon as the title
+/// maps pages there; once backed it has no copy again and is noted as before.
+/// A live switch (`VICTORY_LIVE_AT`): off again empties every entry on the
+/// page of zeros at the next frame's start.
+fn zero_pages() -> bool {
+    if let Some(on) = crate::live::on(crate::live::Live::MemoryZero) {
+        return on;
     }
-    1
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_MEMORY_ZERO").is_ok_and(|v| v == "1"))
+}
+/// Unbacked pages on the zero page looked at again a frame.
+const ZERO_SWEEP: usize = 256;
+
+/// Pages the title mapped since the last frame (`VICTORY_MEMORY_ZERO`).
+static MAPPED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// The title mapped `pages` 64 KiB pages at `at` (or unmapped them).
+pub(crate) fn title_mapped(at: u64, pages: usize, mapped: bool) {
+    if mapped && zero_pages() {
+        MAPPED.lock().unwrap_or_else(|e| e.into_inner()).push((at / PAGE, at / PAGE + pages as u64));
+    }
+    #[cfg(feature = "diagnostics")]
+    bfaults::note_mapping(at, pages, mapped);
+}
+
+/// `VICTORY_FAULT_SITE` (translation): fault notes carry their instruction.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn site_on() -> bool {
+    victory_shader::emit::fault_site()
+}
+
+/// Sections of the faults' buffer: the halves above, or with
+/// `VICTORY_BUILDER_FAULTS=1` (diagnostics) one per program ([`bfaults`]).
+fn sections() -> usize {
+    #[cfg(feature = "diagnostics")]
+    if bfaults::on() {
+        return bfaults::SECTIONS;
+    }
+    halves()
 }
 
 /// What a draw or dispatch does with title memory by address.
@@ -216,10 +264,20 @@ struct Memory {
     /// burst, burstprof4, at 13 arenas).
     full: Full,
     stats: Stats,
+    /// The page of zeros (`VICTORY_MEMORY_ZERO`): its copy and address, the
+    /// unbacked pages on it (not those below 4 GiB nor the last entry), where
+    /// the look again is, and how many went back to no copy.
+    zero: Option<(usize, usize)>,
+    zeroed: Vec<u64>,
+    zeroed_set: std::collections::HashSet<u64>,
+    zero_sweep: usize,
+    zero_back: u64,
     #[cfg(feature = "diagnostics")]
     dump: dump::Dump,
     #[cfg(feature = "diagnostics")]
     trace: trace::Trace,
+    #[cfg(feature = "diagnostics")]
+    bf: bfaults::Bf,
 }
 
 /// Since the last report.
@@ -289,10 +347,10 @@ impl Memory {
         // Ours alone to write ([`fill`]): its writes are told, not asked for.
         crate::watch::own(entries, bytes as usize);
         crate::host::name(&directory.buffer, || "title memory by address: directory".into());
-        let (faults, data) = host.shared_buffer(u64::from(MEMORY_FAULTS) * 4 * halves() as u64)?;
+        let (faults, data) = host.shared_buffer(u64::from(MEMORY_FAULTS) * 4 * sections() as u64)?;
         crate::host::name(&faults, || "title memory by address: faults".into());
         // SAFETY: a fresh mapping of at least that many bytes.
-        unsafe { std::ptr::write_bytes(data, 0, MEMORY_FAULTS as usize * 4 * halves()) };
+        unsafe { std::ptr::write_bytes(data, 0, MEMORY_FAULTS as usize * 4 * sections()) };
         // SAFETY: a live buffer.
         let gpu = unsafe { faults.GetGPUVirtualAddress() };
         tracing::info!("title memory by address: a shader reads or writes through raw addresses");
@@ -318,10 +376,17 @@ impl Memory {
             building: false,
             full: Full::default(),
             stats: Stats::default(),
+            zero: None,
+            zeroed: Vec::new(),
+            zeroed_set: Default::default(),
+            zero_sweep: 0,
+            zero_back: 0,
             #[cfg(feature = "diagnostics")]
             dump: Default::default(),
             #[cfg(feature = "diagnostics")]
             trace: Default::default(),
+            #[cfg(feature = "diagnostics")]
+            bf: Default::default(),
         })
     }
 
@@ -337,8 +402,127 @@ impl Memory {
         if page >= u64::from(MEMORY_PAGES) {
             return None;
         }
+        if self.on_zero(page) {
+            return None;
+        }
         // SAFETY: an entry of the directory.
         ((unsafe { self.entry(page).read() } & !MEMORY_READ_ONLY) as usize).checked_sub(1)
+    }
+
+    /// Whether `page`'s entry is the page of zeros (`VICTORY_MEMORY_ZERO`):
+    /// no copy, as far as the host is concerned.
+    fn on_zero(&self, page: u64) -> bool {
+        let Some((copy, at)) = self.zero else { return false };
+        // SAFETY: an entry of the directory.
+        let (n, offset) = unsafe { (self.entry(page).read(), self.entry(page).add(1).read()) };
+        n == ((copy as u32 + 1) | MEMORY_READ_ONLY) && u64::from(offset) == at as u64 - self.copies[copy].span().0
+    }
+
+    /// Whether `page`'s entry is empty, or the page of zeros.
+    fn empty(&self, page: u64) -> bool {
+        // SAFETY: an entry of the directory.
+        (unsafe { self.entry(page).read() }) == 0 || self.on_zero(page)
+    }
+
+    /// `page` reads the page of zeros, made the first time: an arena page
+    /// cleared, and every entry below 4 GiB and the last one put on it.
+    fn put_on_zero(&mut self, page: u64) -> bool {
+        if self.zero.is_none() {
+            if self.free.is_empty() && !self.another() {
+                return false;
+            }
+            let Some((copy, at)) = self.free.pop() else { return false };
+            // SAFETY: a page of an arena of ours, under the mutex.
+            unsafe { std::ptr::write_bytes(at as *mut u8, 0, PAGE as usize) };
+            crate::watch::owner_wrote(at, PAGE as usize);
+            let shadow = &self.copies[copy];
+            let base = at - shadow.span().0 as usize;
+            shadow.resend(base, base + PAGE as usize);
+            self.zero = Some((copy, at));
+            let offset = at as u64 - self.copies[copy].span().0;
+            for p in (0..0x1_0000).chain(std::iter::once(u64::from(MEMORY_PAGES) - 1)) {
+                close(self.entry(p), copy, offset);
+            }
+            tracing::info!(at = format_args!("{at:#x}"), "title memory by address: a page of zeros for pages no memory backs (VICTORY_MEMORY_ZERO)");
+        }
+        let Some((copy, at)) = self.zero else { return false };
+        if !self.empty(page) {
+            return false;
+        }
+        close(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
+        true
+    }
+
+    /// `VICTORY_MEMORY_ZERO` turned off while running: every entry on the
+    /// page of zeros is empty again, and the page goes back to the free ones.
+    fn zero_off(&mut self) {
+        let pages: Vec<u64> = (0..0x1_0000).chain(std::iter::once(u64::from(MEMORY_PAGES) - 1)).chain(self.zeroed.iter().copied()).collect();
+        for page in pages {
+            if self.on_zero(page) {
+                // SAFETY: an entry of the directory, under the mutex.
+                unsafe { self.entry(page).write_volatile(0) };
+                crate::watch::owner_wrote(self.entry(page) as usize, 8);
+            }
+        }
+        self.zeroed.clear();
+        self.zeroed_set.clear();
+        if let Some(place) = self.zero.take() {
+            self.free.push(place);
+        }
+        tracing::info!(frame = self.frame, "title memory by address: the page of zeros is off (VICTORY_MEMORY_ZERO)");
+    }
+
+    /// Faulted pages no memory backs go on the page of zeros; those on it
+    /// that are backed now (looked at in turn, and those the title mapped)
+    /// have no copy again (`VICTORY_MEMORY_ZERO`). `pages` sorted.
+    fn zero_unbacked(&mut self, pages: &[u64]) {
+        let mapped = std::mem::take(&mut *MAPPED.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut back = Vec::new();
+        for (from, to) in mapped {
+            back.extend((from..to).filter(|p| self.zeroed_set.contains(p)));
+        }
+        for _ in 0..ZERO_SWEEP.min(self.zeroed.len()) {
+            self.zero_sweep = (self.zero_sweep + 1) % self.zeroed.len();
+            let page = self.zeroed[self.zero_sweep];
+            if crate::texture::committed((page * PAGE) as *const u8, PAGE as usize)
+                || crate::shadow::in_buffer(page * PAGE, PAGE).is_some()
+            {
+                back.push(page);
+            }
+        }
+        let gone = !back.is_empty();
+        for page in back {
+            if self.zeroed_set.remove(&page) {
+                if self.on_zero(page) {
+                    // SAFETY: an entry of the directory, under the mutex.
+                    unsafe { self.entry(page).write_volatile(0) };
+                    crate::watch::owner_wrote(self.entry(page) as usize, 8);
+                }
+                self.zero_back += 1;
+            }
+        }
+        if gone {
+            let set = &self.zeroed_set;
+            self.zeroed.retain(|p| set.contains(p));
+        }
+        let mut last = u64::MAX;
+        for &page in pages {
+            if page == last || page < 0x1_0000 || page >= u64::from(MEMORY_PAGES) - 1 {
+                continue;
+            }
+            last = page;
+            if self.zeroed_set.contains(&page)
+                || !self.empty(page)
+                || crate::shadow::in_buffer(page * PAGE, PAGE).is_some()
+                || crate::texture::committed((page * PAGE) as *const u8, PAGE as usize)
+            {
+                continue;
+            }
+            if self.put_on_zero(page) {
+                self.zeroed_set.insert(page);
+                self.zeroed.push(page);
+            }
+        }
     }
 
     /// Whether `page` can be given a place: in the directory, not turned down
@@ -408,15 +592,13 @@ impl Memory {
                 let mut at = first.next_multiple_of(PAGE);
                 while at + PAGE <= first + len && at / PAGE < u64::from(MEMORY_PAGES) - 1 {
                     let entry = self.entry(at / PAGE);
-                    // SAFETY: an entry of the directory.
-                    if unsafe { entry.read() } == 0 {
+                    if self.empty(at / PAGE) {
                         close(entry, n, at - first);
                     }
                     at += PAGE;
                 }
             }
-            // SAFETY: as above.
-            if unsafe { self.entry(page).read() } == 0 {
+            if self.empty(page) {
                 close(self.entry(page), n, start - shadow.span().0);
             }
             return true;
@@ -789,20 +971,46 @@ impl Memory {
     fn take_faults(&mut self) {
         let mut pages = Vec::new();
         let mut read = std::collections::HashSet::new();
-        for i in (1..MEMORY_FAULTS as usize * halves()).filter(|i| i % MEMORY_FAULTS as usize != 0) {
+        #[cfg(feature = "diagnostics")]
+        let mut sites = Vec::new();
+        for i in (1..MEMORY_FAULTS as usize * sections()).filter(|i| i % MEMORY_FAULTS as usize != 0) {
             // SAFETY: inside the faults' mapping; the GPU may be writing,
             // a number missed now is written again next frame.
             let at = unsafe { self.faults.1.add(i) };
             // SAFETY: as above.
-            let page = unsafe { at.read_volatile() };
-            if page != 0 {
+            let noted = unsafe { at.read_volatile() };
+            if noted != 0 {
+                // (`VICTORY_FAULT_SITE`: the console instruction above the page's 21 bits.)
+                let (page, _site) = if victory_shader::emit::fault_site() { (noted & (MEMORY_PAGES - 1), noted >> 21) } else { (noted, 0) };
                 pages.push(u64::from(page));
-                if i >= MEMORY_FAULTS as usize {
+                let section = i / MEMORY_FAULTS as usize;
+                #[cfg(feature = "diagnostics")]
+                let reader = if bfaults::on() { self.bf.reads(section) } else { section > 0 };
+                #[cfg(not(feature = "diagnostics"))]
+                let reader = section > 0;
+                if reader {
                     read.insert(page);
+                }
+                #[cfg(feature = "diagnostics")]
+                if bfaults::on() {
+                    sites.push((section, u64::from(page), _site));
                 }
                 // SAFETY: as above.
                 unsafe { at.write_volatile(0) };
             }
+        }
+        #[cfg(feature = "diagnostics")]
+        if bfaults::on() {
+            // Before any is given a place: what each was when found empty.
+            let classes: Vec<(usize, u64, usize, u32)> = sites.iter().map(|&(s, p, site)| (s, p, self.bf_class(p), site)).collect();
+            self.bf.frame(self.frame, &classes);
+        }
+        if zero_pages() {
+            let mut sorted = pages.clone();
+            sorted.sort_unstable();
+            self.zero_unbacked(&sorted);
+        } else if self.zero.is_some() {
+            self.zero_off();
         }
         if pages.is_empty() {
             return;
@@ -889,6 +1097,12 @@ impl Memory {
         let words = unsafe { std::slice::from_raw_parts(from as *const u64, len / 8) };
         let mut seen = std::collections::HashSet::new();
         for &word in words {
+            // (`VICTORY_BUILDER_FAULTS`: what the structures named are when the list is recorded.)
+            #[cfg(feature = "diagnostics")]
+            if bfaults::on() && word & 0xFF == 0 && (1 << 32..1 << 37).contains(&word) && !seen.contains(&(word / PAGE)) {
+                let class = self.bf_class(word / PAGE);
+                self.bf.upload(class, word);
+            }
             if word & 0xFF == 0 && (1 << 32..1 << 37).contains(&word) && seen.insert(word / PAGE) && self.map(word / PAGE) {
                 let page = word / PAGE;
                 self.bring(page, page + 1);
@@ -967,6 +1181,13 @@ impl Memory {
             s.full_tries as f64 / frames,
             s.full_drops as f64 / frames
         );
+        if self.zero.is_some() {
+            tracing::info!(
+                on_zero = self.zeroed.len(),
+                back = self.zero_back,
+                "title memory by address: pages no memory backs that read the page of zeros without a note (VICTORY_MEMORY_ZERO), and those backed again since the start"
+            );
+        }
         self.stats.from = Some((now, self.frame));
     }
 }
@@ -1081,12 +1302,15 @@ pub(crate) fn ready(
     constants: &[u32],
     use_: Use,
     threads: Option<[u32; 3]>,
+    pipeline: usize,
 ) -> Option<Ready> {
     let mut guard = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_none() {
         *guard = Memory::new();
     }
     let m = guard.as_mut()?;
+    #[cfg(not(feature = "diagnostics"))]
+    let _ = pipeline;
     m.building = false;
     let frame = crate::frame::current();
     if m.frame != frame {
@@ -1250,12 +1474,15 @@ pub(crate) fn ready(
     if use_ == Use::Reads {
         m.dump.walked(addresses);
     }
+    #[allow(unused_mut)]
+    let mut faults = m.faults.2 + if use_ == Use::Reads && halves() > 1 { u64::from(MEMORY_FAULTS) * 4 } else { 0 };
+    #[cfg(feature = "diagnostics")]
+    if bfaults::on() {
+        let section = m.bf.section(pipeline, use_ == Use::Reads, frame, addresses, written, constants, threads);
+        faults = m.faults.2 + (section * MEMORY_FAULTS as usize * 4) as u64;
+    }
     let directory = &m.directory.1;
-    Some(Ready {
-        directory: directory.gpu(directory.span().0),
-        faults: m.faults.2 + if use_ == Use::Reads && halves() > 1 { u64::from(MEMORY_FAULTS) * 4 } else { 0 },
-        base,
-    })
+    Some(Ready { directory: directory.gpu(directory.span().0), faults, base })
 }
 
 /// `VICTORY_BVH_TRACE=1`: the sizes the builder is asked for (its program of
@@ -1501,5 +1728,412 @@ mod tests {
         assert_eq!(packed_len(header(0x8102_0007, 5)), None);
         assert_eq!(packed_len(header(0x8102_0006, 0)), None);
         assert_eq!(packed_len(header(0x8102_0006, 1 << 21)), None);
+    }
+}
+
+
+#[cfg(feature = "diagnostics")]
+impl Memory {
+    /// What a page a shader found empty is ([`bfaults`]), asked before it
+    /// is given a place.
+    fn bf_class(&self, page: u64) -> usize {
+        use bfaults::*;
+        if page < 0x10 {
+            NEAR_NULL
+        } else if page < 0x1_0000 {
+            LOW
+        } else if page >= u64::from(MEMORY_PAGES) - 1 {
+            TOP
+        } else if self.copy_of(page).is_some() {
+            HELD
+        } else if !crate::texture::committed((page * PAGE) as *const u8, PAGE as usize) {
+            match bfaults::mapping(page) {
+                None => UNCOMMITTED,
+                Some((map, unmap)) if unmap > map => UNMAPPED,
+                Some(_) => MAPPED,
+            }
+        } else if crate::shadow::in_buffer(page * PAGE, PAGE).is_some() {
+            BUFFER
+        } else if self.faulted >= faults_all() {
+            CAPPED
+        } else {
+            TITLE
+        }
+    }
+}
+
+/// `VICTORY_BUILDER_FAULTS=1` (diagnostics): every program that comes to
+/// title memory by address (the structure builder's stages and the walkers)
+/// gets a section of the faults' buffer of its own (the first
+/// [`SECTIONS`]` - 1`; the rest share section 0), and each page a program
+/// found without a copy is put in a class when the faults are read: near
+/// null (below 1 MiB), low (below 4 GiB: no title memory there), top (past
+/// the directory, 2^37 and up, all read as its last entry), held (it had a
+/// place by then: the directory on the card did not have it yet, or it came
+/// this frame for another), uncommitted (no memory there), in a title buffer,
+/// title memory past the faults' cap (never brought), title memory (brought
+/// now). Every [`EVERY`] frames one `bfault` line per section: pages a frame
+/// by class, distinct pages, examples (uncommitted ones with the allocation
+/// they lie in), and each program's first dispatch (`bfault_prog`).
+#[cfg(feature = "diagnostics")]
+mod bfaults {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    pub(super) const SECTIONS: usize = 64;
+    const EVERY: u64 = 200;
+    pub(super) const NEAR_NULL: usize = 0;
+    pub(super) const LOW: usize = 1;
+    pub(super) const TOP: usize = 2;
+    pub(super) const HELD: usize = 3;
+    pub(super) const UNCOMMITTED: usize = 4;
+    pub(super) const BUFFER: usize = 5;
+    pub(super) const CAPPED: usize = 6;
+    pub(super) const TITLE: usize = 7;
+    /// Not readable, and the title unmapped it last; mapped it last.
+    pub(super) const UNMAPPED: usize = 8;
+    pub(super) const MAPPED: usize = 9;
+    const CLASSES: usize = 10;
+    const NAMES: [&str; CLASSES] = ["null", "low", "top", "held", "uncommitted", "buffer", "capped", "title", "unmapped", "mapped_unreadable"];
+
+    /// Per 64 KiB page the title mapped or unmapped: the frame of the last
+    /// mapping and the last unmapping (1 + frame; 0 none).
+    static MAPPINGS: std::sync::Mutex<Option<HashMap<u64, (u64, u64)>>> = std::sync::Mutex::new(None);
+
+    pub(super) fn note_mapping(at: u64, pages: usize, mapped: bool) {
+        if !on() {
+            return;
+        }
+        let frame = crate::frame::current() + 1;
+        let mut g = MAPPINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        for p in at / super::PAGE..(at / super::PAGE + pages as u64) {
+            let e = m.entry(p).or_insert((0, 0));
+            if mapped { e.0 = frame } else { e.1 = frame }
+        }
+    }
+
+    pub(super) fn mapping(page: u64) -> Option<(u64, u64)> {
+        MAPPINGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&page).copied()
+    }
+
+    pub(super) fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("VICTORY_BUILDER_FAULTS").is_ok_and(|v| v == "1"))
+    }
+
+    #[derive(Default)]
+    struct Section {
+        name: String,
+        reads: bool,
+        /// Dispatches since the last line.
+        uses: u64,
+        counts: [u64; CLASSES],
+        distinct: [HashSet<u64>; CLASSES],
+        /// Low pages by how often noted.
+        low: BTreeMap<u64, u32>,
+        /// By console instruction (`VICTORY_FAULT_SITE`, byte offset mod 8 KiB) and class: notes.
+        sites: HashMap<(u32, usize), u64>,
+        /// By console instruction and the address's bits 32-39 (`VICTORY_FAULT_PROBE`): notes.
+        high: BTreeMap<(u32, u64), u64>,
+    }
+
+    #[derive(Default)]
+    pub(super) struct Bf {
+        /// Pages of structures named in upload memory, by class when recorded, and examples.
+        uploads: [u64; CLASSES],
+        upload_some: BTreeMap<usize, Vec<u64>>,
+        by_pipeline: HashMap<usize, usize>,
+        sections: Vec<Section>,
+        from: u64,
+        frames: u64,
+        instances_at: u64,
+    }
+
+    /// `n` instance descriptions of 64 bytes at `at`: the structure each
+    /// names (dword 14-15, if its mask, the top byte of dword 12, is not 0),
+    /// by kind of address, with examples, and how many of them shifted left
+    /// by 3 would be held memory.
+    fn instances(frame: u64, at: u64, n: usize) {
+        let mut bytes = vec![0u8; n * 64];
+        if !crate::texture::committed(at as *const u8, bytes.len()) {
+            tracing::info!(target: "bfault", "bfault_instances frame={frame} at={at:#x} n={n}: not readable");
+            return;
+        }
+        crate::host::copy_mapped(bytes.as_mut_ptr(), at as *const u8, bytes.len(), false);
+        let (mut masked, mut null, mut heap, mut shifted, mut other, mut shifted_there) = (0, 0, 0, 0, 0, 0);
+        let mut some: Vec<String> = Vec::new();
+        for d in bytes.chunks_exact(64) {
+            let w12 = u32::from_le_bytes(d[48..52].try_into().unwrap_or_default());
+            let blas = u64::from_le_bytes(d[56..64].try_into().unwrap_or_default());
+            if w12 >> 24 == 0 {
+                masked += 1;
+                continue;
+            }
+            if blas == 0 {
+                null += 1;
+            } else if (0x1_0000_0000..1 << 37).contains(&blas) && crate::texture::committed(blas as *const u8, 64) {
+                heap += 1;
+            } else if (0x3_0000_0000..0x4_0000_0000).contains(&blas) {
+                shifted += 1;
+                if crate::texture::committed((blas << 3) as *const u8, 64) {
+                    shifted_there += 1;
+                }
+                if some.len() < 6 {
+                    some.push(format!("{blas:#x}(<<3 {:#x})", blas << 3));
+                }
+            } else {
+                other += 1;
+                if some.len() < 10 {
+                    some.push(format!("other:{blas:#x}"));
+                }
+            }
+        }
+        tracing::info!(
+            target: "bfault",
+            "bfault_instances frame={frame} at={at:#x} n={n} masked={masked} null={null} readable={heap} in_0x3xxxxxxxx={shifted} (<<3 readable {shifted_there}) other={other} e.g. [{}]",
+            some.join(",")
+        );
+        roots(frame, &bytes);
+    }
+
+    /// Where the instances' structures live (the GPU-only heap 0x1c00000000.., the CPU heap
+    /// 0x1800000000.., other title memory below) and what the top-level stage's node load
+    /// (190fbf0e 0x4b24: structure + ((dword 12 of the header & 0x3fffffff) >> 3 << 6)) names
+    /// from the header as the CPU has it: committed, in [0x300000000, 0x400000000), other.
+    fn roots(frame: u64, bytes: &[u8]) {
+        let mut region = [0u32; 4];
+        let mut root = [[0u32; 4]; 4];
+        let mut some: Vec<String> = Vec::new();
+        for d in bytes.chunks_exact(64) {
+            let w12 = u32::from_le_bytes(d[48..52].try_into().unwrap_or_default());
+            let blas = u64::from_le_bytes(d[56..64].try_into().unwrap_or_default());
+            if w12 >> 24 == 0 || blas == 0 {
+                continue;
+            }
+            let r = match blas {
+                0x1c_0000_0000..0x20_0000_0000 => 0,
+                0x18_0000_0000..0x1c_0000_0000 => 1,
+                0x1_0000_0000..0x18_0000_0000 => 2,
+                _ => 3,
+            };
+            region[r] += 1;
+            if !crate::texture::committed((blas + 48) as *const u8, 4) {
+                continue;
+            }
+            let mut h = [0u8; 4];
+            crate::host::copy_mapped(h.as_mut_ptr(), (blas + 48) as *const u8, 4, false);
+            let h = u32::from_le_bytes(h);
+            let node = blas.wrapping_add((u64::from(h & 0x3fff_ffff) >> 3) << 6);
+            let c = if h & 0x3fff_ffff == 0 {
+                0
+            } else if crate::texture::committed(node as *const u8, 16) {
+                1
+            } else if (0x3_0000_0000..0x4_0000_0000).contains(&node) {
+                2
+            } else {
+                3
+            };
+            root[r][c] += 1;
+            if c >= 2 && some.len() < 8 {
+                some.push(format!("{blas:#x}+h{h:#x}->{node:#x}"));
+            }
+        }
+        tracing::info!(
+            target: "bfault",
+            "bfault_roots frame={frame} structures gpuheap/cpuheap/title/other={region:?} root by region [zero,committed,in_0x3,other]={root:?} e.g. [{}]",
+            some.join(",")
+        );
+    }
+
+    impl Bf {
+        fn ensure(&mut self) {
+            if self.sections.is_empty() {
+                self.sections.resize_with(SECTIONS, Section::default);
+                self.sections[0].name = "shared".into();
+            }
+        }
+
+        pub(super) fn upload(&mut self, class: usize, word: u64) {
+            self.uploads[class] += 1;
+            let some = self.upload_some.entry(class).or_default();
+            if some.len() < 4 {
+                some.push(word);
+            }
+        }
+
+        /// Whether the programs of `section` only read.
+        pub(super) fn reads(&self, section: usize) -> bool {
+            self.sections.get(section).is_some_and(|s| s.reads && section > 0)
+        }
+
+        /// The section of `pipeline`'s fault notes.
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn section(
+            &mut self,
+            pipeline: usize,
+            reads: bool,
+            frame: u64,
+            addresses: &[u64],
+            written: &[u64],
+            constants: &[u32],
+            threads: Option<[u32; 3]>,
+        ) -> usize {
+            self.ensure();
+            let next = self.by_pipeline.len() + 1;
+            let section = match self.by_pipeline.get(&pipeline) {
+                Some(&k) => k,
+                None => {
+                    let name = crate::pipeline::short_hash(pipeline as crate::object::This);
+                    let k = if next < SECTIONS { next } else { 0 };
+                    let hex = |v: &[u64]| v.iter().map(|a| format!("{a:#x}")).collect::<Vec<_>>().join(",");
+                    tracing::info!(
+                        target: "bfault",
+                        "bfault_prog frame={frame} section={k} prog={name} reads={reads} builder={} threads={threads:?} addresses=[{}] written=[{}] constants=[{}]",
+                        crate::pipeline::is_builder(pipeline as crate::object::This),
+                        hex(addresses),
+                        hex(written),
+                        constants.iter().take(24).map(|c| format!("{c:#x}")).collect::<Vec<_>>().join(",")
+                    );
+                    if k > 0 {
+                        self.sections[k].name = name;
+                        self.sections[k].reads = reads;
+                    }
+                    self.by_pipeline.insert(pipeline, k);
+                    k
+                }
+            };
+            self.sections[section].uses += 1;
+            // The top-level stage 190fbf0e: what its instances name (title memory as the CPU has it).
+            if self.sections[section].name == "190fbf0e" && frame >= self.instances_at && constants.len() > 7 {
+                self.instances_at = frame + EVERY;
+                instances(frame, u64::from(constants[2]) | u64::from(constants[3]) << 32, constants[7].max(constants[6]).min(8192) as usize);
+            }
+            section
+        }
+
+        /// The faults read at the start of `frame`: (section, page, class).
+        pub(super) fn frame(&mut self, frame: u64, noted: &[(usize, u64, usize, u32)]) {
+            self.ensure();
+            if self.from == 0 {
+                self.from = frame;
+            }
+            self.frames += 1;
+            for &(s, page, class, site) in noted {
+                let sec = &mut self.sections[s];
+                if crate::memory::site_on() {
+                    *sec.sites.entry((site, class)).or_insert(0) += 1;
+                    if std::env::var_os("VICTORY_FAULT_PROBE").is_some() {
+                        *sec.high.entry((site, page >> 16)).or_insert(0) += 1;
+                    }
+                }
+                sec.counts[class] += 1;
+                sec.distinct[class].insert(page);
+                if class == NEAR_NULL || class == LOW {
+                    *sec.low.entry(page).or_insert(0) += 1;
+                }
+            }
+            if frame < self.from + EVERY {
+                return;
+            }
+            let frames = self.frames.max(1) as f64;
+            let per: Vec<String> =
+                (0..CLASSES).filter(|&c| self.uploads[c] > 0).map(|c| format!("{}={:.1}", NAMES[c], self.uploads[c] as f64 / frames)).collect();
+            let some: Vec<String> = self
+                .upload_some
+                .iter()
+                .flat_map(|(&c, v)| {
+                    v.iter().map(move |&w| {
+                        let (m, u) = mapping(w >> 16).unwrap_or_default();
+                        format!("{}:{w:#x}(m{} u{})", NAMES[c], m.saturating_sub(1), u.saturating_sub(1))
+                    })
+                })
+                .collect();
+            tracing::info!(target: "bfault", "bfault_upload frame={frame} per_frame [{}] e.g. [{}]", per.join(" "), some.join(","));
+            self.uploads = [0; CLASSES];
+            self.upload_some.clear();
+            for (k, sec) in self.sections.iter_mut().enumerate() {
+                let all: u64 = sec.counts.iter().sum();
+                if all == 0 && sec.uses == 0 {
+                    continue;
+                }
+                let per: Vec<String> = (0..CLASSES)
+                    .filter(|&c| sec.counts[c] > 0)
+                    .map(|c| format!("{}={:.1}/{}", NAMES[c], sec.counts[c] as f64 / frames, sec.distinct[c].len()))
+                    .collect();
+                let mut top: Vec<(u64, u32)> = sec.low.iter().map(|(&p, &n)| (p, n)).collect();
+                top.sort_by(|a, b| b.1.cmp(&a.1));
+                let low: Vec<String> = top.iter().take(8).map(|(p, n)| format!("{:#x}x{}", p << 16, n)).collect();
+                let pick = |c: usize, n: usize| -> Vec<u64> {
+                    let mut v: Vec<u64> = sec.distinct[c].iter().copied().collect();
+                    v.sort_unstable();
+                    let step = v.len().div_ceil(n).max(1);
+                    v.into_iter().step_by(step).collect()
+                };
+                let unc: Vec<String> = pick(UNCOMMITTED, 3).into_iter().map(|p| format!("{:#x}{}", p << 16, region(p << 16))).collect();
+                let unmapped: Vec<String> = pick(UNMAPPED, 3)
+                    .into_iter()
+                    .map(|p| {
+                        let (m, u) = mapping(p).unwrap_or_default();
+                        format!("{:#x}(mapped f{} unmapped f{})", p << 16, m.saturating_sub(1), u.saturating_sub(1))
+                    })
+                    .collect();
+                let other: Vec<String> = [HELD, BUFFER, CAPPED, TITLE, MAPPED]
+                    .into_iter()
+                    .flat_map(|c| pick(c, 3).into_iter().map(move |p| format!("{}:{:#x}", NAMES[c], p << 16)))
+                    .collect();
+                if !sec.sites.is_empty() {
+                    let mut by: Vec<((u32, usize), u64)> = sec.sites.drain().collect();
+                    by.sort_by(|a, b| b.1.cmp(&a.1));
+                    let top: Vec<String> =
+                        by.iter().take(16).map(|((site, c), n)| format!("{:#x}:{}={:.1}", site << 2, NAMES[*c], *n as f64 / frames)).collect();
+                    tracing::info!(target: "bfault", "bfault_site frame={frame} section={k} prog={} sites=[{}]", sec.name, top.join(","));
+                    if !sec.high.is_empty() {
+                        let high: Vec<String> = std::mem::take(&mut sec.high)
+                            .into_iter()
+                            .map(|((site, hi), n)| format!("{:#x}:hi{hi:#x}={n}", site << 2))
+                            .collect();
+                        tracing::info!(target: "bfault", "bfault_probe frame={frame} section={k} prog={} [{}]", sec.name, high.join(","));
+                    }
+                }
+                tracing::info!(
+                    target: "bfault",
+                    "bfault frame={frame} section={k} prog={} reads={} uses={:.1} pages={:.1} [{}] low=[{}] uncommitted=[{}] unmapped=[{}] other=[{}]",
+                    sec.name,
+                    sec.reads,
+                    sec.uses as f64 / frames,
+                    all as f64 / frames,
+                    per.join(" "),
+                    low.join(","),
+                    unc.join(","),
+                    unmapped.join(","),
+                    other.join(",")
+                );
+                sec.uses = 0;
+                sec.counts = [0; CLASSES];
+                sec.distinct.iter_mut().for_each(HashSet::clear);
+                sec.low.clear();
+            }
+            self.from = frame;
+            self.frames = 0;
+        }
+    }
+
+    /// The state of the memory at `at` and the allocation it lies in.
+    fn region(at: u64) -> String {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_FREE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, VirtualQuery};
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out pointer of the right size.
+        let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+        if n == 0 {
+            return "(?)".into();
+        }
+        let state = match info.State {
+            MEM_FREE => "free",
+            MEM_RESERVE => "reserved",
+            MEM_COMMIT => "commit",
+            _ => "other",
+        };
+        format!("({state} in {:#x} type {:#x} protect {:#x})", info.AllocationBase as u64, info.Type, info.Protect)
     }
 }

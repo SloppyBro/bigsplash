@@ -36,14 +36,15 @@ const MOST: u64 = 96 << 20;
 /// Bytes and textures of one submission at most.
 const BATCH: (u64, usize) = (16 << 20, 64);
 
-/// Whether it is on (`VICTORY_UPLOAD_AHEAD`; off).
+/// Whether it is on (`VICTORY_UPLOAD_AHEAD`; on unless `0`: the play setting,
+/// a default since 11-30).
 pub(crate) fn on() -> bool {
     #[cfg(feature = "diagnostics")]
     if let Some(on) = crate::ab::pick("VICTORY_UPLOAD_AHEAD") {
         return on;
     }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_UPLOAD_AHEAD").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_UPLOAD_AHEAD").is_none_or(|v| v != "0"))
 }
 
 /// An upload on its way.
@@ -315,6 +316,11 @@ fn finish(jobs: Vec<Arc<Job>>) {
         job.staging.dirty.store(false, Relaxed);
         job.staging.note_held();
         job.copy.ahead.store(DONE, Relaxed);
+        crate::facetrace::ahead_done(job.copy.serial);
+        if crate::fillcheck::on() {
+            let (first, count) = job.staging.subresources();
+            crate::fillcheck::filled_subs(&job.copy.texture, first, count, "an upload ahead");
+        }
         BYTES.fetch_sub(job.staging.read as u64, Relaxed);
     }
     for job in &jobs {
@@ -347,6 +353,12 @@ fn finish(jobs: Vec<Arc<Job>>) {
         LANDED.notify_all();
     }
     crate::descriptor::host::flip_now();
+}
+
+/// Whether an upload ahead into `resource`'s host copy is on its way
+/// (`crate::facetrace`).
+pub(crate) fn pending(resource: This) -> bool {
+    crate::resource::made_copy(resource).is_some_and(|copy| copy.ahead.load(Relaxed) == PENDING)
 }
 
 /// Whether `resource`'s host copy was filled here: no list still brings what

@@ -1054,15 +1054,16 @@ fn create() -> windows::core::Result<Host> {
         // Before anything is made with it (`VICTORY_RECORD`).
         #[cfg(feature = "diagnostics")]
         crate::replay::record::from_env(&device);
-        // `VICTORY_D3D12_BACKGROUND=0`: the runtime's background work (the
-        // driver compiling shaders again on the "D3D Background Thread"s,
-        // for minutes after pipelines were made or loaded) is switched off.
-        // An experiment: while those threads ran, the same shot took
-        // 1,000-1,200 ms a frame, and 830-950 ms from the moment they
-        // stopped (run 54, 08:32:01 to 08:32:06). Left as it is by default:
-        // whether the card is slower with the shaders it then keeps is not
-        // known.
-        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+        // `VICTORY_D3D12_BACKGROUND`, unset or `0`: the runtime's background
+        // work (the driver compiling shaders again on the "D3D Background
+        // Thread"s, for minutes after pipelines were made or loaded) is
+        // switched off; any other value (`1`) leaves it. While those threads
+        // ran, the same shot took 1,000-1,200 ms a frame, and 830-950 ms from
+        // the moment they stopped (run 54); with ray tracing they starved our
+        // calls right after the world loads (burstprof2 4.4 s a frame,
+        // burstprof3 with them off 75 ms). Off in the play launchers, and by
+        // default since 11-30.
+        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_none_or(|v| v == "0")
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
@@ -1078,6 +1079,9 @@ fn create() -> windows::core::Result<Host> {
         if let Some((max_wave, rdna)) = wave_settings(&device) {
             victory_shader::emit::set_host_max_wave(max_wave);
             victory_shader::emit::set_host_rdna(rdna);
+            // NVIDIA's exact host forms of max/min/med3 and the legacy product
+            // (`VICTORY_HOST_FLOAT`, foxhound 03ab739)
+            victory_shader::emit::set_host_nvidia(!rdna && crate::indirect::nvidia(&device));
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -1356,6 +1360,8 @@ pub(crate) struct HostList {
     epoch: std::sync::atomic::AtomicU64,
     /// Counts the list in [`ALIVE`] while it lives.
     _alive: Counted,
+    /// The recording's number in the list trail ([`crate::trail`]; 0: none).
+    trail: AtomicU32,
     /// The texts of the markers `note_op` set, in order (for device-removed
     /// data without marker texts), with the host GPU range a copy reads.
     #[cfg(feature = "diagnostics")]
@@ -2289,7 +2295,8 @@ unsafe fn card_pass(list: &ID3D12GraphicsCommandList, span: &crate::shadow::Card
 
 /// Whether the pieces hashed again after ranges were sent up to a copy in
 /// the card's memory are hashed in runs of pieces that touch, each piece
-/// once (`VICTORY_CARD_REHASH_RUNS=1`; off by default), and not in a pass
+/// once (`VICTORY_CARD_REHASH_RUNS`: unset or `1`, the play setting and a
+/// default since 11-30; any other value: off), and not in a pass
 /// per range sent up.
 ///
 /// These passes are ours, they run on the card before every submission's
@@ -2299,7 +2306,7 @@ unsafe fn card_pass(list: &ID3D12GraphicsCommandList, span: &crate::shadow::Card
 /// a fetch that finds nothing and loses no shader write.
 fn rehash_runs() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_none_or(|v| v == "1"))
 }
 
 /// Since the last frame-rate line, of our own passes over copies in the
@@ -2434,7 +2441,20 @@ struct Deferred {
     /// Textures the list samples with no upload of its own recorded (their
     /// staging buffer was clean): uploaded in the prelude if the
     /// submission's check finds them written ([`crate::texture::late_uploads`]).
-    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)>,
+    /// With the title texture (one the card wrote in another list by then is
+    /// left out, [`crate::texture::upload_left_out`]), and its kind
+    /// (`crate::texture::LATE_UPLOAD_*`: also made if not found written, and
+    /// the texture's first upload).
+    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, u8)>,
+    /// Title textures the list copies or resolves into, with the host
+    /// subresource and whether it is written whole (`None`: all of it;
+    /// [`crate::texture::before_card_write`]): they count for the uploads of
+    /// lists that run after it once its prelude is made
+    /// ([`crate::texture::card_writes_submitted`]).
+    card_writes: Vec<(usize, Option<(u32, bool)>)>,
+    /// `crate::fillcheck` (on only): the uploads the list records, counted
+    /// once its prelude is made.
+    fill_uploads: Vec<crate::fillcheck::Upload>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -2704,7 +2724,8 @@ fn relay_exact() -> bool {
 /// may be in what is fetched, as before.
 fn relay_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_none_or(|v| v == "1"))
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -3329,7 +3350,9 @@ pub(crate) fn joins() -> (usize, usize) {
 fn joins_asked() -> (usize, usize) {
     static MOST: OnceLock<(usize, usize)> = OnceLock::new();
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
-    let (parts, lists) = *MOST.get_or_init(|| (of("VICTORY_JOIN_PARTS").unwrap_or(1).max(1), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
+    // `VICTORY_JOIN_PARTS` unset: 8 (the play setting, cgbase_env.txt; a default since 11-30).
+    let parts = || std::env::var_os("VICTORY_JOIN_PARTS").map_or(8, |_| of("VICTORY_JOIN_PARTS").unwrap_or(1)).max(1);
+    let (parts, lists) = *MOST.get_or_init(|| (parts(), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
     // In the in-run A/B (diagnostics builds), `VICTORY_JOIN_MORE`: four
     // times the parts (of at least 8) and the lists joined, to see whether
     // fewer, larger submissions spare the submitting thread its work per
@@ -4088,7 +4111,8 @@ mod late_tests {
 /// only the copy that held it did.
 fn join_copies() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_COPIES").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_COPIES").is_none_or(|v| v == "1"))
 }
 
 /// Since the last frame-rate line: title buffer copies recorded, and those
@@ -4423,6 +4447,7 @@ impl Host {
                     ),
                 );
             }
+            let trail = AtomicU32::new(crate::trail::begin(&list));
             Ok(HostList {
                 allocator,
                 list,
@@ -4441,6 +4466,7 @@ impl Host {
                 coming: Mutex::default(),
                 epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
                 _alive: Counted::new(),
+                trail,
                 #[cfg(feature = "diagnostics")]
                 notes,
                 #[cfg(feature = "diagnostics")]
@@ -6054,6 +6080,9 @@ impl Host {
             }
             lists.push(list.list.cast().ok());
         }
+        if crate::fillcheck::on() {
+            crate::fillcheck::tick();
+        }
         #[cfg(feature = "diagnostics")]
         split.part(2);
         stage.next("submit: snapshots");
@@ -6331,10 +6360,11 @@ impl Host {
     /// at and what the draws and dispatches in flight there run (or, in
     /// lists that never started, the pipelines they bind).
     fn removal_data(&self, runs: &[&HostList]) -> String {
+        let trail = crate::trail::at_loss();
         let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
-            return String::new();
+            return trail;
         };
-        let mut text = String::new();
+        let mut text = trail;
         let mut fault_va = None;
         // SAFETY: the outputs are the runtime's, valid while the device
         // lives; nodes are walked as linked, histories have their counts.
@@ -6708,6 +6738,7 @@ impl HostList {
                 self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
             }
         }
+        crate::trail::end(&self.list, self.trail.load(Ordering::Relaxed), &self.pipelines);
         // SAFETY: our list.
         if let Err(e) = unsafe { self.list.Close() } {
             fail(format_args!(
@@ -6775,6 +6806,7 @@ impl HostList {
         if let Err(e) = reset {
             fail(format_args!("a host command list did not reset ({e})"));
         }
+        self.trail.store(crate::trail::begin(&self.list), Ordering::Relaxed);
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::ResetNs, started.elapsed().as_nanos() as u64);
     }
@@ -7173,8 +7205,30 @@ impl HostList {
         // Textures the submission's check found written that the list
         // recorded no upload of ([`crate::texture::late_uploads`]): taken
         // here, in submission order, so later lists do not upload them again.
-        let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)> =
-            std::mem::take(&mut self.deferred().late_uploads).into_iter().filter(|(staging, _)| staging.take_late()).collect();
+        let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, bool)> =
+            std::mem::take(&mut self.deferred().late_uploads)
+                .into_iter()
+                .filter(|(staging, copy, resource, kind)| {
+                    let made = *kind & crate::texture::LATE_UPLOAD_MADE != 0;
+                    let taken = made || staging.take_late();
+                    let keep = taken && !crate::texture::upload_left_out(*resource, staging);
+                    if crate::fillcheck::on() {
+                        if keep {
+                            crate::fillcheck::into_other(*resource, copy);
+                        } else if made {
+                            crate::fillcheck::dropped(&copy.texture, "left out (covered by copies)");
+                        } else if taken {
+                            crate::fillcheck::dropped(&copy.texture, "late, left out (covered by copies)");
+                        }
+                    }
+                    keep
+                })
+                .map(|(staging, copy, _, kind)| (staging, copy, kind == crate::texture::LATE_UPLOAD_FIRST))
+                .collect();
+        // This list's copies into title textures run after the uploads above
+        // and before those of lists that run after it.
+        let card_writes = std::mem::take(&mut self.deferred().card_writes);
+        crate::texture::card_writes_submitted(card_writes);
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
             let real = u.twin.behind.load(Ordering::Relaxed);
@@ -7196,7 +7250,7 @@ impl HostList {
         let mut to_copy = Vec::new();
         let mut barriers = Vec::new();
         let mut copying = std::collections::HashMap::new();
-        let uploads = late.iter().map(|(_, copy)| (copy, COPY_DEST));
+        let uploads = late.iter().map(|(_, copy, _)| (copy, COPY_DEST));
         let syncing = syncs.iter().flat_map(|(depth, twin, colour)| {
             let (from, to) = if *colour {
                 (depth, &twin.colour)
@@ -7233,8 +7287,26 @@ impl HostList {
             (real != *first)
                 .then(|| transition(&copy.texture, host_state(real), host_state(*first)))
         }));
+        // `crate::fillcheck`: this list's uploads (its prelude's and its
+        // own) and the textures it uses, counted in the order lists run.
+        let fill_check = crate::fillcheck::on().then(|| {
+            let in_list = std::mem::take(&mut self.deferred().fill_uploads);
+            let reads: Vec<usize> = states
+                .values()
+                .map(|(_, _, copy)| windows::core::Interface::as_raw(&copy.texture) as usize)
+                .collect();
+            let late: Vec<crate::fillcheck::Upload> = late.iter().map(|(s, c, _)| (s.clone(), c.clone())).collect();
+            (late, in_list, reads)
+        });
+        let me = std::ptr::from_ref(self) as usize;
         if barriers.is_empty() && syncs.is_empty() && late.is_empty() {
+            if let Some((_, in_list, reads)) = fill_check {
+                crate::fillcheck::prelude(me, false, Vec::new(), in_list, reads);
+            }
             return None;
+        }
+        if let Some((late, in_list, reads)) = fill_check {
+            crate::fillcheck::prelude(me, true, late, in_list, reads);
         }
         let Some((allocator, list)) = self
             .prelude
@@ -7248,13 +7320,33 @@ impl HostList {
         let recorded = unsafe {
             allocator.Reset().and_then(|()| {
                 list.Reset(allocator, None)?;
+                // A first upload into a texture cut from a block, where another
+                // may have lain: as `crate::texture` does before one in a list.
+                let fresh: Vec<D3D12_RESOURCE_BARRIER> = late
+                    .iter()
+                    .filter(|(_, copy, first)| *first && crate::pool::on() && crate::texture::title_written(&copy.texture))
+                    .map(|(_, copy, _)| D3D12_RESOURCE_BARRIER {
+                        Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+                        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                            Aliasing: std::mem::ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                                pResourceBefore: std::mem::ManuallyDrop::new(None),
+                                // SAFETY: a borrowed pointer the barrier never releases.
+                                pResourceAfter: std::mem::transmute_copy(&copy.texture),
+                            }),
+                        },
+                    })
+                    .collect();
+                if !fresh.is_empty() {
+                    list.ResourceBarrier(&fresh);
+                }
                 if !to_copy.is_empty() {
                     list.ResourceBarrier(&to_copy);
                 }
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
                 }
-                for (staging, copy) in &late {
+                for (staging, copy, _) in &late {
                     staging.record_copies(list, &copy.texture);
                 }
                 if !barriers.is_empty() {
@@ -7842,15 +7934,36 @@ impl HostList {
         self.deferred().copies.push(Step::Texture(staging));
     }
 
+    /// See [`Deferred::fill_uploads`].
+    pub(crate) fn note_fill_upload(
+        &self,
+        staging: std::sync::Arc<crate::texture::Staging>,
+        copy: std::sync::Arc<crate::resource::HostTexture>,
+    ) {
+        self.deferred().fill_uploads.push((staging, copy));
+    }
+
+    /// See [`Deferred::card_writes`].
+    pub(crate) fn note_card_write(&self, resource: usize, sub: Option<(u32, bool)>) {
+        let mut deferred = self.deferred();
+        if !deferred.card_writes.contains(&(resource, sub)) {
+            deferred.card_writes.push((resource, sub));
+        }
+    }
+
     /// See [`Deferred::late_uploads`].
     pub(crate) fn note_late_upload(
         &self,
         staging: std::sync::Arc<crate::texture::Staging>,
         copy: std::sync::Arc<crate::resource::HostTexture>,
+        resource: usize,
+        kind: u8,
     ) {
         let mut deferred = self.deferred();
-        if !deferred.late_uploads.iter().any(|(s, _)| std::sync::Arc::ptr_eq(s, &staging)) {
-            deferred.late_uploads.push((staging, copy));
+        if let Some(at) = deferred.late_uploads.iter_mut().find(|(s, ..)| std::sync::Arc::ptr_eq(s, &staging)) {
+            at.3 |= kind;
+        } else {
+            deferred.late_uploads.push((staging, copy, resource, kind));
         }
     }
 
@@ -9434,6 +9547,61 @@ struct Meter {
     logged: std::time::Instant,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
+    /// [`frame_hist`]: the time of the last present and the times between
+    /// presents since the last frame-time line (milliseconds).
+    last_present: Option<std::time::Instant>,
+    intervals: Vec<f32>,
+}
+
+/// The times between presents, one line every 5 s (`VICTORY_FRAME_HIST=0`:
+/// none; on by default): the frame line's 5-second means cannot tell a
+/// steady rate from one with hitches. A Vec push a present.
+fn frame_hist() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FRAME_HIST").is_none_or(|v| v != "0"))
+}
+
+/// Upper edges (ms) of the buckets of the frame-time line; the last bucket
+/// is everything longer (the edges of `harness/vg6_judge.py`'s HIST_EDGES).
+const FRAME_HIST_EDGES: [f32; 21] = [
+    20.0, 25.0, 33.4, 40.0, 50.0, 66.7, 83.4, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 500.0, 600.0,
+    800.0, 1000.0, 1500.0, 2000.0,
+];
+
+/// One line for `intervals`: count, percentiles, worst, bucket counts (lines
+/// merge exactly at bucket level), the mean, frames over 50 and 100 ms, the
+/// 1% low (frames a second over the slowest 1% of these frames), and every
+/// time in order (a reader merges lines exactly; some 150 numbers a line).
+fn log_frame_hist(intervals: &mut Vec<f32>) {
+    if intervals.is_empty() {
+        return;
+    }
+    let times: Vec<String> = intervals.iter().map(|ms| format!("{ms:.1}")).collect();
+    let mut buckets = [0u32; FRAME_HIST_EDGES.len() + 1];
+    for &ms in intervals.iter() {
+        let i = FRAME_HIST_EDGES.iter().position(|&edge| ms <= edge).unwrap_or(FRAME_HIST_EDGES.len());
+        buckets[i] += 1;
+    }
+    let n = intervals.len();
+    let mean = intervals.iter().map(|&ms| f64::from(ms)).sum::<f64>() / n as f64;
+    let over = |limit: f32| intervals.iter().filter(|&&ms| ms > limit).count();
+    let (over50, over100) = (over(50.0), over(100.0));
+    intervals.sort_by(f32::total_cmp);
+    let at = |q: f64| intervals[((n - 1) as f64 * q).round() as usize];
+    let slowest = n.div_ceil(100);
+    let low = 1000.0 * slowest as f64 / intervals[n - slowest..].iter().map(|&ms| f64::from(ms)).sum::<f64>();
+    let buckets: Vec<String> = buckets.iter().map(u32::to_string).collect();
+    tracing::info!(
+        "frame times (VICTORY_FRAME_HIST): {n} frames, p50 {:.1} p90 {:.1} p99 {:.1} worst {:.1} ms; buckets {}; mean {mean:.1} ms, \
+         over 50 ms {over50}, over 100 ms {over100}, 1% low {low:.1} fps; times {}",
+        at(0.5),
+        at(0.9),
+        at(0.99),
+        intervals[n - 1],
+        buckets.join(","),
+        times.join(",")
+    );
+    intervals.clear();
 }
 
 impl Meter {
@@ -9447,6 +9615,8 @@ impl Meter {
             drawn: crate::draw::drawn(),
             logged: now,
             caption: None,
+            last_present: None,
+            intervals: Vec::new(),
         }
     }
 
@@ -9463,6 +9633,12 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
+        if frame_hist() {
+            let now = std::time::Instant::now();
+            if let Some(last) = self.last_present.replace(now) {
+                self.intervals.push((now - last).as_secs_f32() * 1000.0);
+            }
+        }
         #[cfg(feature = "diagnostics")]
         {
             self.copy_stats_frames += 1;
@@ -9569,6 +9745,7 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            log_frame_hist(&mut self.intervals);
             tracing::info!(
                 "placed texture views: {} writes of another view of the texture a slot showed (it kept the old view until the new was made)",
                 crate::descriptor::host::KEPT_VIEWS.load(Ordering::Relaxed)

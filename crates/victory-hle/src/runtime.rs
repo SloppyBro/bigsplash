@@ -34,8 +34,9 @@ const WATCHDOG_STOP_RVA: usize = 0x71b6340;
 
 /// Debugging aids on the title's main image, before its code runs:
 ///
-/// * `VICTORY_TITLE_WATCHDOG=0` stops the title's hang watchdog (see
-///   [`WATCHDOG_BUILD`]), as its own shutdown does; only for that build.
+/// * The title's hang watchdog is stopped (see [`WATCHDOG_BUILD`]), as its
+///   own shutdown does; only for that build. Unset or `0`: stopped (the play
+///   launchers' `0` is a default since 11-30); any other value (`1`): left to run.
 /// * `VICTORY_TITLE_POKE=<rva>=<hex bytes>[,...]` (e.g. `71b6340=01`)
 ///   writes bytes into the image (any build: the RVAs are the build's).
 ///
@@ -43,10 +44,11 @@ const WATCHDOG_STOP_RVA: usize = 0x71b6340;
 /// Each write is logged with the bytes before and after.
 pub fn poke_title(base: usize, size: usize, hash: &str) {
     let mut pokes: Vec<(usize, Vec<u8>)> = Vec::new();
-    if std::env::var_os("VICTORY_TITLE_WATCHDOG").is_some_and(|v| v == "0") {
+    let watchdog = std::env::var_os("VICTORY_TITLE_WATCHDOG");
+    if watchdog.as_ref().is_none_or(|v| v == "0") {
         if hash.starts_with(WATCHDOG_BUILD) {
             pokes.push((WATCHDOG_STOP_RVA, vec![1]));
-        } else {
+        } else if watchdog.is_some() {
             tracing::warn!(
                 hash,
                 "VICTORY_TITLE_WATCHDOG=0: not the build whose watchdog we know; left alone"
@@ -107,7 +109,7 @@ pub fn poke_title(base: usize, size: usize, hash: &str) {
 /// bytes are read or written, and gets its own protection back (one call
 /// over a range that crosses pages gave every page the first one's).
 #[cfg(windows)]
-fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
     const PAGE: usize = 4096;
     let end = at + bytes.len();
@@ -143,7 +145,7 @@ fn restore(pages: &[(usize, u32)]) {
 }
 
 #[cfg(not(windows))]
-fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn write_image(at: usize, bytes: &[u8]) -> Option<Vec<u8>> {
     // SAFETY: as above.
     let before = unsafe { std::slice::from_raw_parts(at as *const u8, bytes.len()) }.to_vec();
     // SAFETY: as above.

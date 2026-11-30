@@ -80,7 +80,7 @@ pub fn run(
     drop(prepared);
     drop(original);
     victory_hle::runtime::set_main_image(image.base());
-    // VICTORY_TITLE_WATCHDOG=0 / VICTORY_TITLE_POKE (debugging aids).
+    // The title's watchdog stopped (VICTORY_TITLE_WATCHDOG=1 leaves it) / VICTORY_TITLE_POKE.
     victory_hle::runtime::poke_title(
         image.base(),
         image.info().size_of_image as usize,
@@ -120,6 +120,15 @@ pub fn run(
         Console::SeriesS => victory_hle::console::Console::SeriesS,
     });
     println!("console        {}", victory_hle::console::current().name());
+    // VICTORY_OUTPUT / VICTORY_RENDER_SCALE, and the upscaler on Series X
+    // with DLSS (victory_hle::resolution); the profile and DLSS are known now.
+    if execute {
+        victory_hle::resolution::apply(
+            image.base(),
+            image.info().size_of_image as usize,
+            hash.as_ref(),
+        );
+    }
     let dlls = victory_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
         println!("title dll      {name} at {:#x}", dll.base());
@@ -160,6 +169,10 @@ pub fn run(
         inner: &resolver,
         dlls: &dlls,
     };
+    // The builder's two methods get wrappers when compacted sizes are
+    // answered; every other import binds as before.
+    #[cfg(windows)]
+    let with_dlls = BuilderWatch(&with_dlls);
     let show = |name: &str, report: BindReport| {
         println!(
             "bound          {name}: {} hle, {} host, {} title, {} missing",
@@ -333,6 +346,33 @@ fn poke(base: usize, size: usize) {
 #[cfg(windows)]
 fn title_dll(host: &victory_hle::HostPolicy, dll: &str) -> bool {
     !host.allows(dll) && !victory_hle::registry().iter().any(|m| m.serves(dll))
+}
+
+/// Binds imports of the title's acceleration-structure builder to the
+/// wrappers that answer its compacted-size queries, when they are on.
+#[cfg(windows)]
+struct BuilderWatch<'a>(&'a dyn victory_loader::ImportResolver);
+
+#[cfg(windows)]
+impl victory_loader::ImportResolver for BuilderWatch<'_> {
+    fn resolve(&self, dll: &str, symbol: &victory_pe::ImportSymbol) -> victory_loader::Resolution {
+        use victory_loader::{Provenance, Resolution};
+        let found = self.0.resolve(dll, symbol);
+        if let Resolution::Found {
+            address,
+            provenance: Provenance::Title,
+        } = found
+            && dll.eq_ignore_ascii_case("XboxBvhBuilder.dll")
+            && let victory_pe::ImportSymbol::Name { name, .. } = symbol
+            && let Some(wrapper) = victory_hle::dxr::hook(name, address)
+        {
+            return Resolution::Found {
+                address: wrapper,
+                provenance: Provenance::Title,
+            };
+        }
+        found
+    }
 }
 
 /// The DLLs among `imported` (the main image's static imports) that must

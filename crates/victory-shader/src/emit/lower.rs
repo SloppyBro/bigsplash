@@ -30,6 +30,10 @@ pub(super) mod intersect;
 #[path = "halves.rs"]
 mod halves;
 
+/// Loops whose trip count the program fixes (VIctory-NVIDIA #3844), a child module.
+#[path = "trips.rs"]
+mod trips;
+
 type Why = &'static str;
 
 /// Whether an immediate sampler forces texel coordinates (SQ_IMG_SAMP_WORD0
@@ -316,6 +320,8 @@ struct Lower<'a> {
     root_copy: Option<V>,
     /// Whether the page [`Lower::memory`] last looked for has a copy.
     page_there: Option<V>,
+    /// The byte offset of the console instruction being lowered (`VICTORY_FAULT_SITE`).
+    site: u32,
     /// The looks in the directory of title memory that loads of a program
     /// that walks have made so far ([`Lower::memory_near`]), in the order
     /// they were lowered.
@@ -433,6 +439,9 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// Loop headers whose trip count the program fixes, with that count
+    /// ([`trips::constant_trip`]): above the stage's cap, it is theirs.
+    trips: HashMap<usize, u32>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// Paired ([`with_paired`]): the half being lowered (0: console lanes 0..31, 1: 32..63),
@@ -1209,6 +1218,29 @@ fn lds_bounds() -> bool {
     *ON.get_or_init(|| std::env::var("VICTORY_LDS_BOUNDS").is_ok_and(|v| v.trim() == "1"))
 }
 
+/// Whether a paired program reads the joins of its lane masks (`Lower::fill_phis`);
+/// `VICTORY_PAIRED_JOINS=0`: off, as before.
+fn paired_joins() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PAIRED_JOINS").is_none_or(|v| v != "0"))
+}
+
+/// Whether a loop whose trip count the program fixes runs that count, past the stage's
+/// iteration cap (`Lower::iteration_limit`, [`trips`]); `VICTORY_LOOP_TRIPS=0`: off, as before.
+fn loop_trips() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LOOP_TRIPS").is_none_or(|v| v != "0"))
+}
+
+/// Whether dword-or-wider memory and buffer accesses clear the two low bits of their byte
+/// address, as the console does in DWORD alignment mode (RDNA2 ISA 7, 8.1.7: "The two LSBs
+/// of V#.base and of the final address are ignored to force Dword alignment").
+/// `VICTORY_VMEM_ALIGN4=0`: off. Port of VIctory-NVIDIA 844200e9 (#3894, Erwan Leboucher).
+pub(crate) fn vmem_align4() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VMEM_ALIGN4").is_none_or(|v| v != "0"))
+}
+
 /// Whether LDS atomics in loops go without a meeting of the host waves ([`lds_looped`];
 /// `VICTORY_LDS_LOOP_ATOMICS=0`: they meet, as before).
 fn loop_atomics_on() -> bool {
@@ -1803,6 +1835,14 @@ pub fn set_host_rdna(on: bool) {
     HOST_RDNA.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator that the host's shaders run on NVIDIA hardware
+/// ([`super::host_float`]: its forms were checked on such a card only).
+pub fn set_host_nvidia(on: bool) {
+    HOST_NVIDIA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's choice for [`host_rdna`], for its thread only.
@@ -1815,7 +1855,13 @@ pub(super) fn host_rdna() -> u32 {
     if let Some(bits) = TEST_RDNA.get() {
         return bits;
     }
-    if HOST_RDNA.load(std::sync::atomic::Ordering::Relaxed) { super::rdna_float() } else { 0 }
+    if HOST_RDNA.load(std::sync::atomic::Ordering::Relaxed) {
+        super::rdna_float()
+    } else if HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed) {
+        super::host_float()
+    } else {
+        0
+    }
 }
 
 /// The refusal of a first half of an interpolation whose result is read
@@ -2094,6 +2140,22 @@ impl<'a> Lower<'a> {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
         });
+        // The console tests depth before the program runs (DB_SHADER_CONTROL
+        // DEPTH_BEFORE_SHADER): occluded pixels never write memory.
+        if let StageIo::Ps {
+            db_shader_control, ..
+        } = &x.native.io
+        {
+            let writes_memory = insts().any(|i| {
+                let n = i.name();
+                !n.starts_with("ds_")
+                    && !n.starts_with("scratch_")
+                    && (n.contains("store") || n.contains("atomic"))
+            });
+            if super::early_depth(*db_shader_control, writes_memory) {
+                s.flags |= flags::EARLY_DEPTH;
+            }
+        }
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
@@ -2358,6 +2420,7 @@ impl<'a> Lower<'a> {
             coherent: HashSet::new(),
             root_copy: None,
             page_there: None,
+            site: 0,
             looks: Vec::new(),
             idom: None,
             ordered: if x.native.stage == HwStage::Ps {
@@ -2461,6 +2524,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            trips: HashMap::new(),
             abort: None,
             paired,
             half: 0,
@@ -3309,6 +3373,9 @@ impl<'a> Lower<'a> {
                 self.counters.insert(b, (phi, Vec::new()));
             }
         }
+        if loop_trips() {
+            self.find_trips();
+        }
         // (compute programs whose code asks the wave only: a pixel stopped at the limit is
         // discarded, and a lane of any other program leaves it, in `abort_block`)
         if super::loop_exit_limit() && self.s.threads.is_some() && self.s.mesh.is_none() && self.console_lanes {
@@ -4082,6 +4149,19 @@ impl<'a> Lower<'a> {
     /// another block.
     /// With `store`, a page that is not to be written ([`super::shader::MEMORY_READ_ONLY`])
     /// is the null view.
+    /// `byte` with its two low bits cleared where [`vmem_align4`] is on, as the console's
+    /// dword accesses ignore them. A constant is folded.
+    fn align4(&mut self, byte: V) -> V {
+        if !vmem_align4() {
+            return byte;
+        }
+        if let Some(k) = self.s.m.int_value(byte) {
+            return if k & 3 == 0 { byte } else { self.s.m.i32(k as u32 & !3) };
+        }
+        let mask = self.s.m.i32(!3);
+        self.s.m.bin(self.cur, Bin::And, byte, mask)
+    }
+
     fn memory(&mut self, lo: V, hi: V, guard: Option<V>, store: bool) -> (V, V) {
         let page = self.memory_page(lo, hi);
         let (slot, start, there) = self.memory_entry(page, guard, store);
@@ -4143,6 +4223,9 @@ impl<'a> Lower<'a> {
         // every node of every ray would be most of what a trace does.
         let zero = k(self, 0);
         let mut missing = self.s.m.cmp(c, pred::EQ, copy, zero);
+        if super::fault_site() && super::fault_probe(self.x.native.code.len(), self.site) {
+            missing = self.s.m.bool(true);
+        }
         if let Some(g) = guard {
             missing = self.s.m.bin(c, Bin::And, missing, g);
         }
@@ -4174,13 +4257,19 @@ impl<'a> Lower<'a> {
         let place = self.s.m.bin(c, Bin::Shl, place, k2);
         let void = self.s.t.void;
         let mask = self.s.m.i8(1);
+        let noted = if super::fault_site() {
+            let site = k(self, (self.site >> 2 & 0x7ff) << 21);
+            self.s.m.bin(c, Bin::Or, page, site)
+        } else {
+            page
+        };
         self.s.op(
             c,
             "rawBufferStore.i32",
             Attr::NoUnwind,
             void,
             140,
-            &[faults, place, iu, page, iu, iu, iu, mask, align],
+            &[faults, place, iu, noted, iu, iu, iu, mask, align],
         );
         if let Some(once) = once {
             self.end_guarded(once, &[]);
@@ -4709,6 +4798,8 @@ impl<'a> Lower<'a> {
         for first in (0..count).step_by(4) {
             let n = (count - first).min(4);
             let (lo, hi) = self.address_plus(lo, hi, offset + 4 * i32::from(first));
+            // The console drops the two low bits of the final address.
+            let lo = self.align4(lo);
             let (h, byte) = self.memory(lo, hi, None, false);
             let c = self.cur;
             let mask = self.s.m.i8((1u8 << n) - 1);
@@ -5232,20 +5323,31 @@ impl<'a> Lower<'a> {
     /// `0 × anything = 0`, as in D3D9.
     fn legacy_mul(&mut self, a: V, b: V) -> V {
         let c = self.cur;
-        if host_rdna() & super::rdna::LEGACY != 0 {
-            let m = self.s.m.bin(c, Bin::Mul, a, b);
+        let bits = host_rdna();
+        if bits & super::rdna::LEGACY != 0 {
             let zero = self.s.m.f32(0);
             // A product is not 0 only where one factor is 0 and the other an
             // infinity or no number: never of a value with itself, nor of two
             // finite ones, and only where the finite one of two is 0.
             let (fa, fb) = (self.s.m.bounded(a, 12).is_some(), self.s.m.bounded(b, 12).is_some());
             let not_zero = |l: &Self, x: V| l.s.m.float_k(x).is_some_and(|k| k != 0.0 && k.is_finite());
-            if a == b || fa && fb || not_zero(self, a) || not_zero(self, b) {
-                return m;
+            if a == b {
+                // Never -0.
+                return self.s.m.bin(c, Bin::Mul, a, b);
             }
+            // With the hardware's zero kept, +0 exactly where a factor is 0:
+            // asked of the factors, not of the product (a product of two
+            // numbers that are not 0 may round to -0, and stays -0).
+            let exact = bits & super::rdna::ZERO_SIGN != 0;
+            if !exact && (fa && fb || not_zero(self, a) || not_zero(self, b)) {
+                return self.s.m.bin(c, Bin::Mul, a, b);
+            }
+            let m = self.s.m.bin(c, Bin::Mul, a, b);
             let asked = match (fa, fb) {
-                (true, _) => a,
-                (_, true) => b,
+                _ if exact && not_zero(self, a) => b,
+                _ if exact && not_zero(self, b) => a,
+                (true, _) if !exact => a,
+                (_, true) if !exact => b,
                 _ => {
                     let (a, b) = (self.unary(6, a), self.unary(6, b));
                     self.binary(36, a, b)
@@ -6926,6 +7028,7 @@ impl<'a> Lower<'a> {
     fn inst_one(&mut self, b: usize, i: usize) -> Result<(), Stop> {
         let inst: &'a Inst = &self.x.p.blocks[b].insts[i];
         let offset = inst.machine.offset;
+        self.site = offset as u32;
         let name = inst.name();
         self.local_ok = name.starts_with("s_bcnt1_i32_")
             || name.starts_with("s_ff1_i32_")
@@ -7815,6 +7918,8 @@ impl<'a> Lower<'a> {
             let so = self.operand(inst, soffset)?;
             addr = self.s.m.bin(c, Bin::Add, addr, so);
         }
+        // The console drops the two low bits of the final address.
+        addr = self.align4(addr);
         if matches!(src, Source::Built { address, .. } if address.param == CODE) {
             // A descriptor built around a table in the code.
             for k in 0..count {
@@ -13724,6 +13829,19 @@ impl<'a> Lower<'a> {
             }
             return Ok(());
         }
+        if !typed && format.is_none() && vmem_align4() {
+            // A dword or wider access in DWORD alignment mode drops the two
+            // low bits of the final byte address (ISA 8.1.7): the sum of a
+            // raw buffer's index and offset, or the offset of a structured
+            // one (its stride is a multiple of 4).
+            if let Some(i) = index
+                && used.is_some_and(|u| u.stride == 1)
+            {
+                off = self.s.m.bin(self.cur, Bin::Add, i, off);
+                index = None;
+            }
+            off = self.align4(off);
+        }
         if store {
             let regs = if d16 { count.div_ceil(2) } else { count };
             let mut vals =
@@ -14357,7 +14475,7 @@ impl<'a> Lower<'a> {
                 // (`LimitExits`).
                 for h in self.limit.tests.get(&b).cloned().unwrap_or_default() {
                     let Some(&(count, _)) = self.counters.get(&h) else { continue };
-                    let last = self.s.m.i32(self.iteration_limit() - 1);
+                    let last = self.s.m.i32(self.iteration_limit(h) - 1);
                     cond = if self.limit.bodies[&h].contains(&taken) {
                         let under = self.s.m.cmp(self.cur, pred::IULT, count, last);
                         self.s.m.tag(under, Tag::Counter);
@@ -14414,7 +14532,7 @@ impl<'a> Lower<'a> {
     /// [`LOOP_LIMIT`] by `p` (below: go on; at or above: stop).
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
         let next = self.next_iteration(to);
-        let limit = self.s.m.i32(self.iteration_limit());
+        let limit = self.s.m.i32(self.iteration_limit(to));
         let over = self.s.m.cmp(self.cur, p, next, limit);
         self.s.m.tag(over, Tag::Counter);
         over
@@ -14436,8 +14554,35 @@ impl<'a> Lower<'a> {
         next
     }
 
-    /// The iterations a lane makes of a loop it entered before it is taken out of it.
-    fn iteration_limit(&self) -> u32 {
+    /// Loop headers' constant trip counts ([`Self::trips`]): loops of one
+    /// back edge only.
+    fn find_trips(&mut self) {
+        if self.counters.is_empty() {
+            return;
+        }
+        let p = self.x.p;
+        let defs = trips::defs(p);
+        let mut headers: Vec<usize> = self.counters.keys().copied().collect();
+        headers.sort_unstable();
+        for h in headers {
+            let (back, entries): (Vec<usize>, Vec<usize>) = p.blocks[h]
+                .preds
+                .iter()
+                .copied()
+                .filter(|&q| self.block[q].is_some())
+                .partition(|&q| self.rpo[h] <= self.rpo[q]);
+            if let [latch] = back[..]
+                && let Some(n) = trips::constant_trip(p, &defs, h, latch, &entries)
+            {
+                self.trips.insert(h, n);
+            }
+        }
+    }
+
+    /// The iterations a lane makes of loop `h` (by its header) before it is taken out of it:
+    /// the stage's cap, or the loop's own trip count where the program fixes it
+    /// ([`Self::trips`]) and no switch names a limit.
+    fn iteration_limit(&self, h: usize) -> u32 {
         // Per stage unless the switch names one: a loop that never meets its
         // exit (a count read from a buffer the host has not got yet, say)
         // runs to the limit in every lane. A million iterations a pixel
@@ -14448,11 +14593,16 @@ impl<'a> Lower<'a> {
         // 1,024, 4,096 and 65,536: the opening cutscene then lost the card
         // 14-25 frames in, in a minimap or shadow mesh draw; with every
         // loop cut at 64 it ran 90 frames. Raise them again once shaders
-        // stop reading data that is not there yet.)
+        // stop reading data that is not there yet.) A loop whose count the
+        // program fixes cannot run away on missing data, so it runs that
+        // count (at most `trips::TRIP_CEILING`): PS_IntegrateEnvBRDF
+        // a467d848ace5810d's 256 and 512 samples a texel were cut to 128
+        // (VIctory-NVIDIA #3844).
+        let own = self.trips.get(&h).copied().unwrap_or(0);
         match super::loop_limit() {
-            LOOP_LIMIT if self.s.pixel => 1 << 7,
-            LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
-            LOOP_LIMIT => 1 << 12,
+            LOOP_LIMIT if self.s.pixel => own.max(1 << 7),
+            LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => own.max(1 << 8),
+            LOOP_LIMIT => own.max(1 << 12),
             named => named,
         }
     }
@@ -14524,7 +14674,19 @@ impl<'a> Lower<'a> {
         // lowered they keep drawing with that zero.
         static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let strict = *STRICT.get_or_init(|| std::env::var_os("VICTORY_STRICT_JOINS").is_some());
-        let mut work: Vec<Value> = if strict {
+        // A paired program reads its EXEC pair as a number wherever the console reads a
+        // first lane (which half holds it). Where that pair comes through a join that only a
+        // loop header's join reads, the zero above said "no lane in the lower half" from the
+        // second iteration on, and the read took the upper half's first lane (or a stale one).
+        // So there the joins of lane masks are read too, whatever the switch: a mask has a
+        // DXIL form, the ballot of its lanes. Other joins keep the shortcut.
+        // Port of VIctory-NVIDIA #3871 (Still-Cam / Peter Grossmann b8f365ad, merged 1d82aac6;
+        // their folded form = our paired one): in `ptfx_CS_lightAtlas_Sprite` the counter of
+        // the loop over the light mask's words never moved in waves of 32 sprites or fewer, the
+        // loop ran to the iteration limit with a light's whole body each round (60-80 ms of
+        // the card a dispatch). `VICTORY_PAIRED_JOINS=0`: off (keyed in the shader cache).
+        let mask_joins = self.paired && paired_joins();
+        let mut work: Vec<Value> = if strict || mask_joins {
             self.read_phis.iter().copied().collect()
         } else {
             Vec::new()
@@ -14534,7 +14696,8 @@ impl<'a> Lower<'a> {
                 continue;
             };
             for &a in &p.blocks[b].phis[i].args {
-                if self.phi_at.contains_key(&a) && self.read_phis.insert(a) {
+                let taken = strict || st.masks.contains_key(&a) || st.highs.contains_key(&a);
+                if taken && self.phi_at.contains_key(&a) && self.read_phis.insert(a) {
                     work.push(a);
                 }
             }

@@ -18,6 +18,7 @@ pub use victory_gpu::frame_phase;
 
 pub mod modules;
 mod registry;
+pub mod resolution;
 pub mod runtime;
 
 pub use host::HostPolicy;
@@ -25,6 +26,10 @@ pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::console;
 /// The title's frame count (the app's hang watch, `VICTORY_HANG_WATCH_S`).
 pub use victory_gpu::frame::begun as frames_begun;
+/// The title's acceleration-structure builder, watched for sizes answered
+/// at its call (`VICTORY_BVH_SIZE_ANSWER`).
+#[cfg(windows)]
+pub use victory_gpu::dxr;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::replay;
 

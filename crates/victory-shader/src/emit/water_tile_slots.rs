@@ -56,6 +56,40 @@ pub(super) fn on() -> bool {
     std::env::var_os("VICTORY_WATER_TILE_SLOTS").is_none_or(|v| v != "0")
 }
 
+/// Whether the tiles with local lights go to the plain list (`VICTORY_WATER_LOCAL_PLAIN=0`:
+/// to their own list, as built). From readmet3xt-lab/foxhound 85b56b9.
+///
+/// `_Tiled_LocalLights` (`6f225b641c5b0708`), which lights those tiles, did not end on a host
+/// of 32-lane waves in foxhound's translation: its lanes looped until the translation's round
+/// limit stopped the program, so the tiles kept no light at all (foxhound capture-4, RTX 4070
+/// SUPER: 35 of 49, the dark block beside a lit boat) and the one dispatch cost 8.5 ms of the
+/// card. In the plain list `_Tiled` lights them as any other water tile, without the local
+/// lights' share (their glow in the water's volume). Whether this tree's translation has the
+/// same fault is not shown: on until judged here.
+pub(super) fn local_plain() -> bool {
+    std::env::var_os("VICTORY_WATER_LOCAL_PLAIN").is_none_or(|v| v != "0")
+}
+
+/// The class test at 0x6a0, `v_cmpx_eq_u32 exec, 0, v10` (the lanes whose tile has no local
+/// light take the plain list), becomes `v_cmpx_eq_u32 exec, v10, v10`: every lane does. The
+/// local list's append then runs for no lane and its count stays 0. Only the program
+/// [`known`] (checked before [`rewrite`], which leaves 0x6a0 as it is). Returns whether it
+/// changed the program.
+pub(super) fn local_to_plain(native: &mut NativeProgram) -> bool {
+    const AT: usize = 0x6a0;
+    const WAS: u32 = 0x7DA4_1480;
+    const NOW: u32 = 0x7DA4_150A;
+    if native.stage != HwStage::Cs
+        || !native.wave64
+        || native.code.len() != BYTES
+        || u32::from_le_bytes(native.code[AT..AT + 4].try_into().expect("four bytes")) != WAS
+    {
+        return false;
+    }
+    native.code[AT..AT + 4].copy_from_slice(&NOW.to_le_bytes());
+    true
+}
+
 fn fnv(bytes: &[u8]) -> u64 {
     bytes
         .iter()
@@ -63,14 +97,21 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// Whether `native` is the program this change knows byte for byte.
-fn known(native: &NativeProgram) -> bool {
+pub(super) fn known(native: &NativeProgram) -> bool {
     native.stage == HwStage::Cs && native.wave64 && native.code.len() == BYTES && fnv(&native.code) == CODE
 }
 
 /// Rewrites the two appends of the known program; any other program is left as it is.
 /// Returns whether it changed the program.
+#[cfg(test)]
 pub(super) fn rewrite(native: &mut NativeProgram) -> bool {
-    if !known(native) {
+    known(native) && rewrite_known(native)
+}
+
+/// [`rewrite`] of a program found [`known`] before (and since changed only by
+/// [`local_to_plain`], which no append's bytes include).
+pub(super) fn rewrite_known(native: &mut NativeProgram) -> bool {
+    if native.stage != HwStage::Cs || !native.wave64 || native.code.len() != BYTES {
         return false;
     }
     let before = native.code.clone();
@@ -123,6 +164,28 @@ mod tests {
         };
         assert!(!rewrite(&mut native));
         assert_eq!(native.code, code);
+    }
+
+    /// The class test becomes a test every lane passes; a program without it at 0x6a0 is left.
+    #[test]
+    fn the_class_test_sends_every_tile_to_the_plain_list() {
+        let mut code = stand_in();
+        code[0x6a0..0x6a4].copy_from_slice(&0x7da4_1480u32.to_le_bytes());
+        let mut native = NativeProgram {
+            stage: HwStage::Cs,
+            wave64: true,
+            vgprs: 32,
+            layout: Vec::new(),
+            used: Vec::new(),
+            io: crate::native::StageIo::Cs(crate::native::ComputeIo { rsrc2: 0, threads: [8, 8, 1] }),
+            code: code.clone(),
+        };
+        assert!(local_to_plain(&mut native));
+        assert_eq!(&native.code[0x6a0..0x6a4], &0x7da4_150au32.to_le_bytes());
+        assert_eq!(&native.code[..0x6a0], &code[..0x6a0]);
+        assert_eq!(&native.code[0x6a4..], &code[0x6a4..]);
+        // Done once: the word is no longer the one it replaces.
+        assert!(!local_to_plain(&mut native));
     }
 
     #[test]

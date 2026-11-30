@@ -69,6 +69,10 @@ fn build() -> [u8; 32] {
             "VICTORY_WAVE_LOCAL",
             "VICTORY_LDS_FLAGS",
             "VICTORY_WAVE_PAIRED_FIRST",
+            "VICTORY_WAVE_PAIRED_SKIP",
+            "VICTORY_PAIRED_JOINS",
+            "VICTORY_LOOP_TRIPS",
+            "VICTORY_VMEM_ALIGN4",
             "VICTORY_LOOP_EXIT_LIMIT",
             "VICTORY_F16_NEAREST",
             "VICTORY_HELPER_OWN",
@@ -82,6 +86,13 @@ fn build() -> [u8; 32] {
             "VICTORY_LDS_BOUNDS",
             "VICTORY_MEMORY_NEAR",
             "VICTORY_FAULT_NOTES_WAVE",
+            // The water programs' host forms (`victory_shader::emit::host_form`).
+            "VICTORY_WATER_TILE_SLOTS",
+            "VICTORY_WATER_LOCAL_PLAIN",
+            "VICTORY_WATER_ALL_WRITE",
+            "VICTORY_FAULT_SITE",
+            "VICTORY_FAULT_PROBE",
+            "VICTORY_EARLY_DEPTH",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');

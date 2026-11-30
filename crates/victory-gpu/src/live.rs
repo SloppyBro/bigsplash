@@ -30,6 +30,7 @@ pub(crate) enum Live {
     PlacedOrder,
     PlacedFills,
     TexByAddress,
+    MemoryZero,
 }
 
 struct Entry {
@@ -39,17 +40,20 @@ struct Entry {
 }
 
 /// The switches, in the order of [`Live`].
-const LIVE: [Entry; 3] = [
+const LIVE: [Entry; 4] = [
     // `host/card_steps.rs::placed_order`: read by each submission's cut and
     // plan; a plan with it on still refuses a copy that stands in the way,
     // so a cut made one way and a plan the other only refuse more.
-    Entry { name: "VICTORY_PLACED_ORDER", start: |v| u64::from(v.is_some_and(|v| v != "0")) },
+    Entry { name: "VICTORY_PLACED_ORDER", start: |v| u64::from(v.is_none_or(|v| v != "0")) },
     // `host/place.rs::placed_fills`: each fill of constants decides alone
     // (copied on the card at its place, or filled at submission).
-    Entry { name: "VICTORY_PLACED_FILLS", start: |v| u64::from(v == Some("1")) },
+    Entry { name: "VICTORY_PLACED_FILLS", start: |v| u64::from(v.is_none_or(|v| v == "1")) },
     // `texaddr.rs::on`: each list's pass decides when it would record; the
-    // marking runs whenever the variable is set at all (`texaddr::armed`).
+    // marking runs unless the variable is `off` (`texaddr::armed`).
     Entry { name: "VICTORY_TEX_BY_ADDRESS", start: |v| u64::from(v == Some("1")) },
+    // `memory.rs::zero_pages`: looked at once a frame, when the faults are
+    // read (off: every entry on the page of zeros is emptied there).
+    Entry { name: "VICTORY_MEMORY_ZERO", start: |v| u64::from(v == Some("1")) },
 ];
 
 /// Per switch: 0 = not changed while running (its start value holds), else
@@ -218,9 +222,10 @@ mod tests {
     fn start_rules_follow_each_switch() {
         assert_eq!((LIVE[0].start)(Some("2")), 1);
         assert_eq!((LIVE[0].start)(Some("0")), 0);
-        assert_eq!((LIVE[0].start)(None), 0);
+        assert_eq!((LIVE[0].start)(None), 1);
         assert_eq!((LIVE[1].start)(Some("2")), 0);
         assert_eq!((LIVE[1].start)(Some("1")), 1);
+        assert_eq!((LIVE[1].start)(None), 1);
         assert_eq!((LIVE[2].start)(Some("1")), 1);
         assert_eq!((LIVE[2].start)(Some("0")), 0);
         assert_eq!(value(Live::PlacedFills), None);

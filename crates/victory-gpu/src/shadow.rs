@@ -229,7 +229,8 @@ fn card_limits() -> (u64, u64) {
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
         // them crosses the bus.
-        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        // Unset: 64 (the play setting, cgbase_env.txt; a default since 11-30).
+        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").map_or(Some(64), |v| v.trim().parse::<u64>().ok())
             && kib > 0
         {
             min_bytes = kib << 10;
@@ -2186,6 +2187,10 @@ fn under_wide() -> bool {
 /// shortcut: a piece with very many runs has them joined over small gaps,
 /// where the old race is left.
 fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
+    // A size answered at the builder's call stays: the builder's own store
+    // lands frames later (`crate::dxr`).
+    let answered = crate::dxr::keep_answers(at, title, merged);
+    let merged = answered.as_deref().unwrap_or(merged);
     // A landing leaves title memory unmapped since its flight was prepared
     // as it is (`crate::remapland`).
     if let Some(kept) = crate::remapland::kept(at, title, merged) {

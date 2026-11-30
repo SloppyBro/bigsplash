@@ -55,7 +55,8 @@ fn gap(taken: &[bool], n: usize) -> Option<usize> {
 }
 
 /// Address room in [4 GiB, 2^37) reserved before the title fills that window
-/// (`VICTORY_ARENAS_MB`, lab 2026-11-28; unset or 0: none, as before). The
+/// (`VICTORY_ARENAS_MB`, lab 2026-11-28; unset: 2048, the play builds' value
+/// since play-rt2, a default since 11-30; 0: none). The
 /// title's own mappings fill the window as it streams: memory by address
 /// ([`crate::memory`]) then got no more arenas past 13 (832 MB; vrt,
 /// burstprof4), and 1,200-2,700 pages a frame without a copy read zeros and
@@ -139,7 +140,8 @@ fn window(len: usize, commit: bool) -> Option<usize> {
 /// configuration and creation.
 pub(crate) fn reserve_room() {
     ROOM_ONCE.get_or_init(|| {
-        let mb = std::env::var("VICTORY_ARENAS_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        // Unset: 2048 (the play setting); a value that is not a number: 0, as before.
+        let mb = std::env::var("VICTORY_ARENAS_MB").map_or(2048, |v| v.trim().parse::<usize>().unwrap_or(0));
         if mb == 0 {
             return 0;
         }

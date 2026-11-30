@@ -1,5 +1,6 @@
-//! Textures that programs read by title address (`VICTORY_TEX_BY_ADDRESS=1`;
-//! off by default).
+//! Textures that programs read by title address (`VICTORY_TEX_BY_ADDRESS=1`:
+//! the pass; unset or `0`: textures marked, no pass (the play setting);
+//! `off`: not even marked).
 //!
 //! The title's ray walkers read, as raw memory by address
 //! ([`crate::memory`]), textures that compute passes write through unordered
@@ -58,12 +59,16 @@ pub(crate) fn on() -> bool {
             .unwrap_or_else(|| std::env::var("VICTORY_TEX_BY_ADDRESS").is_ok_and(|v| v == "1"))
 }
 
-/// Whether textures are marked and their writes noted: the variable is set
-/// at all (`0` too), so the live switch finds the marks made.
+/// Whether textures are marked and their writes noted: unless
+/// `VICTORY_TEX_BY_ADDRESS=off` (unset and `0` too), so the live switch finds
+/// the marks made. Until 11-30 only with the variable set at all (the play
+/// launchers set `0`); the marking is not timing-only bookkeeping: it changes
+/// how the builder's structures land (switches lane, swmt1: unset 55-67 ms/f,
+/// packed 930-1569; `=0` 43.9 ms/f, packed 1749 on the menu save).
 pub(crate) fn armed() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let armed = std::env::var_os("VICTORY_TEX_BY_ADDRESS").is_some();
+        let armed = std::env::var("VICTORY_TEX_BY_ADDRESS").map_or(true, |v| v.trim() != "off");
         if armed {
             tracing::info!("textures read by address get their texels there when written (VICTORY_TEX_BY_ADDRESS)");
         }
@@ -697,7 +702,9 @@ fn host_texture(list: &HostList, resource: usize, m: &Marked) -> Option<(ID3D12R
 }
 
 /// Whether a walker's bind sets all its bindings again (`VICTORY_TEX_REBIND`,
-/// default on; `crate::draw::State::bind`).
+/// default on; `crate::draw::State::bind`). Since 11-30 whether
+/// `VICTORY_TEX_BY_ADDRESS` is set or not (before: only while it was set, so
+/// the play launchers set it to `0`).
 pub(crate) fn rebind_walkers() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("VICTORY_TEX_REBIND").map_or(true, |v| v != "0"))

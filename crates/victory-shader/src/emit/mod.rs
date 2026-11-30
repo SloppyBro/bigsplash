@@ -113,6 +113,7 @@ mod waterfall_tests;
 #[cfg(all(test, windows))]
 mod wave64_tests;
 mod wave;
+mod water_light_writers;
 mod water_tile_slots;
 
 use crate::dxbc::{Container, FourCC};
@@ -121,7 +122,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use sampler::StaticSampler;
-pub use lower::{host_settings, set_host_max_wave, set_host_rdna};
+pub use lower::{host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna};
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
@@ -196,12 +197,73 @@ pub fn group_sync() -> u8 {
     })
 }
 
+/// `DB_SHADER_CONTROL` bits (RDNA2) a pixel program's stage data carries.
+const DB_Z_EXPORT: u32 = 1 << 0;
+const DB_DEPTH_BEFORE_SHADER: u32 = 1 << 12;
+
+/// `VICTORY_EARLY_DEPTH`: which pixel programs the host runs after the depth
+/// and stencil tests (`[earlydepthstencil]`, ShaderFlags bit 3), as the
+/// console does for a program whose `DB_SHADER_CONTROL` has
+/// DEPTH_BEFORE_SHADER: `1` (default) every such program, `uav` only those
+/// that write memory, `0` none (the host's late tests: occluded pixels of a
+/// program writing memory still write it, a discarded pixel writes no depth).
+/// Part of the translation: the shader cache keys on it.
+pub fn early_depth_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VICTORY_EARLY_DEPTH").ok().as_deref().map(str::trim) {
+        Some("0") => 0,
+        Some("uav") => 2,
+        _ => 1,
+    })
+}
+
+/// Whether a pixel program with this `DB_SHADER_CONTROL` runs after the
+/// depth and stencil tests on the host ([`early_depth_mode`]). A program
+/// that exports depth never does (the console's control has no such
+/// program with DEPTH_BEFORE_SHADER either).
+pub(crate) fn early_depth(control: u32, writes_memory: bool) -> bool {
+    control & DB_DEPTH_BEFORE_SHADER != 0
+        && control & DB_Z_EXPORT == 0
+        && match early_depth_mode() {
+            0 => false,
+            2 => writes_memory,
+            _ => true,
+        }
+}
+
 /// Whether buffer atomics of the ray-tracing structure builder stand between
 /// two fences (`VICTORY_BVH_FENCES=0`: they do not). Part of the
 /// translation: the shader cache keys on it.
 pub fn builder_fences() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
+}
+
+/// `VICTORY_FAULT_SITE=1` (diagnostics, part of the translation: the shader
+/// cache keys on it): a fault note carries, above the page number's 21 bits,
+/// bits 2-12 of the byte offset of the console instruction that found the
+/// page empty, so the host tells which load it was (builder lane, `bfault_site`).
+pub fn fault_site() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SITE").is_ok_and(|v| v == "1"))
+}
+
+/// `VICTORY_FAULT_PROBE=<native code bytes>@<offset>,<offset>...` (diagnostics, with
+/// `VICTORY_FAULT_SITE=1`; part of the translation): in the program whose native code is
+/// that long, the loads by address at those console byte offsets (hex) note every page they
+/// look for, with or without a copy, so the host sees where they read (`bfault_probe`).
+pub fn fault_probe(code_len: usize, offset: u32) -> bool {
+    static ON: std::sync::OnceLock<Option<(usize, Vec<u32>)>> = std::sync::OnceLock::new();
+    let probe = ON.get_or_init(|| {
+        let spec = std::env::var("VICTORY_FAULT_PROBE").ok()?;
+        let (len, offsets) = spec.split_once('@')?;
+        let offsets = offsets
+            .split(',')
+            .filter_map(|o| u32::from_str_radix(o.trim().trim_start_matches("0x"), 16).ok())
+            .collect();
+        Some((len.trim().parse().ok()?, offsets))
+    });
+    probe.as_ref().is_some_and(|(len, offsets)| *len == code_len && offsets.contains(&offset))
 }
 
 /// Whether a host wave notes each page without a copy once
@@ -276,6 +338,46 @@ pub fn rdna_float() -> u32 {
     })
 }
 
+/// On an NVIDIA host ([`set_host_nvidia`]): which of [`rdna`]'s forms are written all the
+/// same, each kept only where it gives the console's result to the bit on the
+/// card (`valu_tests::host_forms_give_what_the_spelled_out_ones_give`); the
+/// legacy product then asks its factors whether one is 0 even where they are
+/// bounded ([`rdna::ZERO_SIGN`]), so its zeros are the hardware's. Never
+/// [`rdna::FRACT`] (hosts that give 1.0). `VICTORY_HOST_FLOAT`: a set of those
+/// bits; unset: [`HOST_FLOAT_DEFAULT`], `0` none (as before).
+///
+/// Measured on an RTX 4070 SUPER (city1, the night drive, replayed turn by
+/// turn with the CPU's writes as recorded, `--no-merge`; the replay is 2 GB
+/// over the card's budget, as the game runs near it). In two of four replays
+/// the title's pipelines took 50.7 -> 40.3 and 44.4 -> 36.5 ms with all four
+/// bits: `CS_GatherRaymarchedLocalLightsClassified30` (`1ac5f63486c4698b`)
+/// 5.0 -> 1.2 and 3.3 -> 0.9 ms (MAX_MIN and MED3 alone: 4.6 -> 0.8), the
+/// tiled lighting `TL_PS_NoDir` (`48e74d16cbfa45e3`) 4.1 -> 0.2 and 2.6 ->
+/// 0.2 ms (LEGACY with ZERO_SIGN, its own code alone); in the other two the
+/// old forms ran fast too (30.8 -> 31.5 and 32.1 -> 30.7 ms, no pipeline off
+/// by more than its noise): the cost of the old forms depends on where the
+/// system put memory, as a spilling program's would. The outputs of both
+/// differ between translations no more than between two runs of one with a
+/// full wait after every command (`--wait-all`); without it the faster
+/// lighting read unfinished inputs in two of five replays (a band without
+/// light), the capture lacking the frame's 80 enhanced barriers. (An
+/// earlier ZERO_SIGN that turned a -0 product to +0 also turned an underflow
+/// of two numbers to +0; one replay of the lighting had 18 texels of 2,300.)
+///
+/// Part of the translation: the shader cache keys on it ([`host_settings`]).
+pub fn host_float() -> u32 {
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let value = std::env::var("VICTORY_HOST_FLOAT").ok();
+        parse_set(value.as_deref(), HOST_FLOAT_DEFAULT, HOST_FLOAT_ALL)
+    })
+}
+
+/// What [`host_float`] may hold.
+pub const HOST_FLOAT_ALL: u32 = rdna::MAX_MIN | rdna::LEGACY | rdna::MED3 | rdna::ZERO_SIGN;
+/// [`host_float`] when unset.
+pub const HOST_FLOAT_DEFAULT: u32 = HOST_FLOAT_ALL;
+
 /// The bits of [`rdna_float`].
 pub mod rdna {
     /// `v_max_f32` and the like: the host's FMax and FMin, without the code
@@ -291,6 +393,10 @@ pub mod rdna {
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
     pub const ALL: u32 = 15;
+    /// With [`LEGACY`], +0 where a factor is 0 (as the hardware's zero), and
+    /// the product as it rounds elsewhere: no plain product of bounded
+    /// factors (only [`super::host_float`]).
+    pub const ZERO_SIGN: u32 = 16;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for
@@ -457,13 +563,29 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 
 /// Brings a console program into the form this host translates, where one differs from the
 /// program as the title has it: on a host of 32-lane waves the water light's tile lists take
-/// a slot a lane ([`water_tile_slots`]). [`translate`] does this itself; a caller that parses
-/// the container and calls [`emit`] calls this first. Returns whether the program changed.
+/// a slot a lane ([`water_tile_slots`]), its tiles with local lights go to the plain list
+/// ([`water_tile_slots::local_plain`]), and every lane of the tiled light programs stores the
+/// tile's column ([`water_light_writers`]). [`translate`] does this itself; a caller that
+/// parses the container and calls [`emit`] calls this first. Returns whether the program
+/// changed.
 pub fn host_form(c: &Container, native: &mut NativeProgram) -> bool {
-    lower::host_max_wave() == 32
-        && c.digest == water_tile_slots::CONTAINER
-        && water_tile_slots::on()
-        && water_tile_slots::rewrite(native)
+    if lower::host_max_wave() != 32 {
+        return false;
+    }
+    let mut changed = false;
+    if c.digest == water_tile_slots::CONTAINER && water_tile_slots::known(native) {
+        // (The class test first: the slots' rewrite changes the bytes `known` checks.)
+        if water_tile_slots::local_plain() {
+            changed |= water_tile_slots::local_to_plain(native);
+        }
+        if water_tile_slots::on() {
+            changed |= water_tile_slots::rewrite_known(native);
+        }
+    }
+    if water_light_writers::on() {
+        changed |= water_light_writers::rewrite(&c.digest, native);
+    }
+    changed
 }
 
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
@@ -721,7 +843,7 @@ fn emit_once(
                 }
                 // `VICTORY_WAVE_PAIRED_FIRST=1`: the paired form (exact) before the approximate
                 // ones (each half-wave giving its own results), which it otherwise follows.
-                if paired_first() && paired_on() {
+                if paired_first() && paired_on() && !paired_skipped(c) {
                     paired_tried = true;
                     let again = paired_form();
                     report("paired lanes (before the approximate forms)", &again);
@@ -835,6 +957,36 @@ fn emit_once(
 fn paired_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_none_or(|v| v != "0"))
+}
+
+/// `VICTORY_WAVE_PAIRED_SKIP=<text>,<text>...`: containers holding one of the texts (a
+/// program name) are not tried paired before the approximate local-wave forms
+/// ([`paired_first`]); paired stays their last resort. Unset, the list is
+/// [`UNPAIRED_FIRST_BY_DEFAULT`]; set empty (`VICTORY_WAVE_PAIRED_SKIP=`), nothing is skipped.
+///
+/// Port of VIctory-NVIDIA #3896 (nyxctura 38c1d10a, merged cfb308ea; there the "folded"
+/// form, here the paired one): the particle light atlas programs (`ptfx_CS_lightAtlas_Sprite`
+/// 2561af9577c47289 and `_Trail` c06aa62112ffba4c) are clustered-lighting loops: the wave
+/// takes the min and max of its lanes' light-grid cells, ORs its lanes' light masks one
+/// 32-light word at a time and walks the set bits (`s_ff1`), each lane taking only the
+/// lights of its own mask. Every wave operation is a union, so each 32-lane half doing it on
+/// its own (local waves) gives every lane the same lights: exact, though our idiom check
+/// calls the form approximate. Paired (play-rt10 runs them so) each host lane holds both
+/// halves' registers (past the 255 an NVIDIA thread has, so they spill) and walks the
+/// 64-lane union with both halves' work in every step: upstream measured 13-135 ms a frame
+/// of card time indoors (indoor 4-8 fps -> 26-31 fps on an RTX 5070).
+const UNPAIRED_FIRST_BY_DEFAULT: &[&str] = &["lightAtlas"];
+
+fn paired_skipped(c: &Container) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let skip = SKIP.get_or_init(|| match std::env::var("VICTORY_WAVE_PAIRED_SKIP") {
+        Ok(v) => v.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect(),
+        Err(_) => UNPAIRED_FIRST_BY_DEFAULT.iter().map(|t| t.to_string()).collect(),
+    });
+    skip.iter().any(|t| {
+        let t = t.as_bytes();
+        c.parts.iter().any(|p| p.data.windows(t.len()).any(|w| w == t))
+    })
 }
 
 fn paired_on() -> bool {
@@ -1684,6 +1836,102 @@ mod tests {
         let mut unmarked = [&section[..], &end].concat();
         unmarked.remove(16);
         assert!(lower(unmarked).is_err());
+    }
+
+    /// A pixel program whose `DB_SHADER_CONTROL` has DEPTH_BEFORE_SHADER
+    /// (the title's forward programs that mark a tile mask: 0x1450) runs
+    /// after the depth test on the host too: its module declares
+    /// ForceEarlyDepthStencil, which only that bit changes, and which a
+    /// program exporting depth never declares.
+    #[test]
+    fn depth_before_shader_declares_early_depth() {
+        let words = [
+            0xBE82_0300u32, // s_mov_b32 s2, s0
+            0xBE83_0380,    // s_mov_b32 s3, 0
+            0xF40C_0201,    // s_load_dwordx8 s[8:15], s[2:3], 0
+            0xFA00_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0x7E00_0280, // v_mov_b32 v0, 0
+            0x7E02_0280, // v_mov_b32 v1, 0
+            0x7E04_02F2, // v_mov_b32 v2, 1.0
+            0x7E06_02F2, // v_mov_b32 v3, 1.0
+            0x7E08_02F2, // v_mov_b32 v4, 1.0
+            0x7E0A_02F2, // v_mov_b32 v5, 1.0
+            0xF020_3F08, // image_store v[2:5], v[0:1], s[8:15] dmask:0xf 2D glc
+            0x0002_0200,
+            0xF800_180F, // exp mrt0 v2, v2, v2, v2 done vm
+            0x0202_0202,
+            0xBF81_0000, // s_endpgm
+        ];
+        let lower = |control: u32| {
+            let native = NativeProgram {
+                stage: HwStage::Ps,
+                wave64: false,
+                vgprs: 8,
+                layout: vec![crate::native::RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                }],
+                used: vec![crate::native::UsedResource {
+                    kind: crate::native::ResourceType::Uav,
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    lower_bound: 0,
+                    stride: 4,
+                    dwords: 8,
+                    user_data: 0,
+                    slot: 0,
+                }],
+                io: StageIo::Ps {
+                    inputs: vec![],
+                    input_addr: 0,
+                    db_shader_control: control,
+                    patches: vec![],
+                },
+                code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            };
+            let target = SigElement {
+                name: "SV_Target".into(),
+                index: 0,
+                kind: 16,
+                comp: 9,
+                interp: 0,
+                row: Some(0),
+                col: 0,
+                cols: 4,
+                usage: 15,
+                half: false,
+            };
+            let osg1 = container::signature(&[target], false);
+            let bytes = crate::dxbc::build(&[(FourCC::OSG1, &osg1)]);
+            let c = Container::parse(&bytes).unwrap();
+            let p = ir::build(&native.patched_code(), native.wave64, native.vgprs).unwrap();
+            let st = structure::structure(&p).unwrap();
+            let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+            let io = io::raise(&p, &native).unwrap();
+            let out = emit(&c, &native, &p, &st, &io, &res).unwrap();
+            #[cfg(windows)]
+            if let Ok(mut v) = super::validator::Validator::load(
+                super::validator::Validator::default_path().as_deref(),
+            ) {
+                v.validate(&mut out.dxil.clone()).unwrap();
+            }
+            out.dxil
+        };
+        if early_depth_mode() != 1 {
+            return;
+        }
+        // Early-then-late Z, kill: the tests run late.
+        let late = lower(0x50);
+        assert_eq!(late, lower(0x450), "EXEC_ON_NOOP changes nothing");
+        let early = lower(0x1450);
+        assert_ne!(late, early, "DEPTH_BEFORE_SHADER: early tests");
+        assert_eq!(late, lower(0x1451), "a depth export keeps the tests late");
+        assert!(early_depth(0x1450, false) && !early_depth(0x50, true));
     }
 
     #[test]

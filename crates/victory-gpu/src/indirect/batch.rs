@@ -100,8 +100,19 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
                 record[2] = 0;
             }
             asked = record[0];
-            record[1] = min(record[1], 1u);
-            record[2] = min(record[2], 1u);
+            // A grid runs whole as one row of x*y*z groups when that fits
+            // (as the clamp of one, `indirect.rs`; Marvisak/VIctory#3871).
+            if (record[1] == 0 || record[2] == 0) {
+                record[1] = min(record[1], 1u);
+                record[2] = min(record[2], 1u);
+            } else if (record[0] <= 65535u / record[1] && record[0] * record[1] <= 65535u / record[2]) {
+                record[0] = record[0] * record[1] * record[2];
+                record[1] = 1u;
+                record[2] = 1u;
+            } else {
+                record[1] = 1u;
+                record[2] = 1u;
+            }
             cost = record[0] * record[1] * record[2] * 128u;
         }
         cost *= job.x >> 16;

@@ -344,7 +344,8 @@ const WINDOW_MOST: u64 = 64;
 /// before, at the next submission.
 fn windows() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_INDIRECT_WINDOW").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_INDIRECT_WINDOW").is_none_or(|v| v == "1"))
 }
 
 /// Whether indirect executions of one record are clamped in batches
@@ -379,6 +380,8 @@ fn batches() -> u8 {
     *ON.get_or_init(|| match std::env::var("VICTORY_INDIRECT_BATCH").as_deref() {
         Ok("0") => 0,
         Ok("2") => 2,
+        // Unset: 2 (the play setting, cgbase_env.txt; a default since 11-30).
+        Err(_) => 2,
         _ => 1,
     })
 }
@@ -1449,7 +1452,7 @@ impl State {
                 addresses.push(self.view_address(compute, u.slot, u.dword));
             }
         }
-        crate::memory::ready(list, heap, &addresses, &written, &constants, use_, t.threads)
+        crate::memory::ready(list, heap, &addresses, &written, &constants, use_, t.threads, self.pipeline)
     }
 
     /// The bound heap holding `handle`.
@@ -1572,39 +1575,43 @@ impl State {
         // `VICTORY_TEX_BY_ADDRESS`: textures written since the last program
         // that reads title memory by address go there first; their pass
         // replaces the list's bindings (`HostList::bindings_replaced`, below).
-        if crate::texaddr::armed() {
+        let armed = crate::texaddr::armed();
+        if armed {
             crate::texaddr::diag::program(&p.name);
-            let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
-            if by_address {
-                crate::texaddr::flush(list);
-            }
-            // A walker (reads by address, not the builder): its bindings are all
-            // set again (`VICTORY_TEX_REBIND=0`: not). rtc lane 11-30: with the
-            // rebind at the frame's first walker the rainbow face came in 0 of 6
-            // user-save runs, without it in 5 of 11 and 1 of 4 with only the
-            // probe's locks; what leaves a walker's bindings stale is not found yet.
-            if by_address
-                && !crate::pipeline::is_builder(self.pipeline as This)
-                && !p.stages.iter().any(|s| s.translated().stores_by_address)
-            {
+        }
+        let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
+        if armed && by_address {
+            crate::texaddr::flush(list);
+        }
+        // A walker (reads by address, not the builder): its bindings are all
+        // set again (`VICTORY_TEX_REBIND=0`: not). rtc lane 11-30: with the
+        // rebind at the frame's first walker the rainbow face came in 0 of 6
+        // user-save runs, without it in 5 of 11 and 1 of 4 with only the
+        // probe's locks; what leaves a walker's bindings stale is not found yet.
+        // (Until 11-30 only with `VICTORY_TEX_BY_ADDRESS` set; now on its own.)
+        if by_address
+            && !crate::pipeline::is_builder(self.pipeline as This)
+            && !p.stages.iter().any(|s| s.translated().stores_by_address)
+        {
+            if armed {
                 crate::texaddr::diag::walker(list);
-                if crate::texaddr::rebind_walkers() {
-                    static ONCE: std::sync::Once = std::sync::Once::new();
-                    ONCE.call_once(|| {
-                        tracing::info!(pass = crate::texaddr::on(), program = %p.name, "texels by address: a walker's bindings are set again at its bind (VICTORY_TEX_REBIND; first one)")
-                    });
-                    self.host_pipeline = 0;
-                    self.host_roots = [0; 2];
-                    self.host_heaps_set = false;
-                }
             }
-            if !compute {
-                for &t in &self.targets {
-                    list.texture_out(t);
-                }
-                if self.depth != 0 && self.depth_state & DEPTH_WRITE != 0 {
-                    list.texture_out(self.depth);
-                }
+            if crate::texaddr::rebind_walkers() {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    tracing::info!(pass = crate::texaddr::on(), armed, program = %p.name, "texels by address: a walker's bindings are set again at its bind (VICTORY_TEX_REBIND; first one)")
+                });
+                self.host_pipeline = 0;
+                self.host_roots = [0; 2];
+                self.host_heaps_set = false;
+            }
+        }
+        if armed && !compute {
+            for &t in &self.targets {
+                list.texture_out(t);
+            }
+            if self.depth != 0 && self.depth_state & DEPTH_WRITE != 0 {
+                list.texture_out(self.depth);
             }
         }
         // An internal pass recorded into the list since this list's last
@@ -1621,8 +1628,14 @@ impl State {
         if compute && crate::capsule_cap::wanted() {
             crate::capsule_cap::bind_root(p.root.as_raw() as usize);
         }
+        if crate::fillcheck::on() {
+            crate::fillcheck::program(&p.name);
+        }
         // Textures picked by index, before anything asks for them.
         self.early_textures(list, p, compute);
+        if crate::facetrace::on() {
+            self.face_trace(list, p, compute);
+        }
         if crate::host::walls_trace() {
             self.walls_census(p, compute);
         }
@@ -2326,6 +2339,92 @@ impl State {
         }
     }
 
+    /// `VICTORY_FACE_TRACE=1` (`crate::facetrace`): the decoration bakes, and
+    /// the table slots of a draw that samples a texture the card wrote (the
+    /// faces): each slot the shaders read and the texture its title record
+    /// views, at bind time.
+    fn face_trace(&self, list: &HostList, p: &HostPipeline, compute: bool) {
+        if compute {
+            return;
+        }
+        if self.is_bake_draw(p) {
+            crate::facetrace::bake_draw(list, &p.name, &self.targets);
+        }
+        let mut rows = Vec::new();
+        let mut atlas = 0usize;
+        for stage in &p.stages {
+            let t = stage.translated();
+            for group in &t.tables.groups {
+                let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(group.slot)) else {
+                    continue;
+                };
+                let Some(heap) = self.heap_of(table) else {
+                    continue;
+                };
+                if heap.samplers() {
+                    continue;
+                }
+                let mut dwords: Vec<u32> = group
+                    .entries
+                    .iter()
+                    .filter(|u| u.kind == ResourceType::Srv)
+                    .map(|u| u.table_offset_dwords)
+                    .collect();
+                for index in &group.indexed {
+                    let constant =
+                        self.user_value(compute, index.constant_slot, RootType::Constants, index.constant_dword);
+                    dwords.push(index.byte_offset.wrapping_add(constant << index.shift) / 32 * 8);
+                }
+                dwords.sort_unstable();
+                dwords.dedup();
+                for dword in dwords {
+                    let handle = table + u64::from(dword) * 4;
+                    let Some(index) = heap.index(handle) else {
+                        continue;
+                    };
+                    let Some(view) = crate::descriptor::view(handle) else {
+                        continue;
+                    };
+                    let (texture, size, format, address) = match &view {
+                        View::Shader(r, _) => match crate::resource::texture_brief(*r as This) {
+                            Some((w, h, _, f, _, at)) => (*r, (w, h), f, at),
+                            None => continue,
+                        },
+                        View::Placed(false, resource, desc) if resource[0] != 1 => {
+                            let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+                            // The object made for that memory, if one was (not made here).
+                            let made = crate::resource::texture_at_made(address, resource).map_or(0, |t| t as usize);
+                            (
+                                made,
+                                (u64::from(resource[4]) | u64::from(resource[5]) << 32, resource[6]),
+                                resource[8],
+                                address,
+                            )
+                        }
+                        _ => continue,
+                    };
+                    // (A placed view's object may be another than the one the
+                    // card wrote at that address: the line shows both.)
+                    let card = if texture != 0 && crate::texture::host_wrote(texture) {
+                        Some(texture)
+                    } else {
+                        crate::texture::host_written_at(address)
+                    };
+                    if atlas == 0
+                        && let Some(card) = card
+                    {
+                        atlas = card;
+                    }
+                    let made = heap.host().is_some_and(|h| h.texture_slot_made_from(index, handle));
+                    rows.push(crate::facetrace::Row { slot: group.slot, dword, index, texture, size, format, address, made });
+                }
+            }
+        }
+        if atlas != 0 {
+            crate::facetrace::face_draw(list, &p.name, atlas, &rows);
+        }
+    }
+
     /// Whether a graphics draw is a one-shot texture compositor / decoration
     /// bake whose bindless texture inputs must be flushed and up to date
     /// before recording the draw. Matches known bake pixel/geometry shaders
@@ -2900,17 +2999,18 @@ impl State {
                 && !sync_bake
                 && crate::descriptor::host::show_after()
                 && heap.handle(index).is_some_and(|handle| !host.texture_slot_made_from(index, handle));
-            let (view, bake_key) = if sync_bake {
-                match heap.handle(index).and_then(|handle| host.prepare_bake_slot(index, handle)) {
+            // The record read once for the upload and for the flip that shows it
+            // (`upload_key`): a flip pinned to it, not to whatever the title has
+            // written to the slot by the time the upload has run (VIctory-NVIDIA #3840).
+            let (view, upload_key) = if sync_bake || shows_other || late {
+                match heap.handle(index).and_then(|handle| host.prepare_texture_slot(index, handle)) {
                     Some((view, key)) => (Some(view), Some(key)),
                     None => (None, None),
                 }
             } else {
-                let view = heap.handle(index).and_then(|handle| {
-                    if shows_other || late { crate::descriptor::view(handle) } else { host.mirror(index, handle, true) }
-                });
-                (view, None)
+                (heap.handle(index).and_then(|handle| host.mirror(index, handle, true)), None)
             };
+            let bake_key = if sync_bake { upload_key } else { None };
             let at_once = || {
                 if (late || bake_key.is_some()) && let Some(handle) = heap.handle(index) {
                     let _ = host.mirror(index, handle, true);
@@ -2929,6 +3029,9 @@ impl State {
                     continue;
                 }
             };
+            if crate::facetrace::on() {
+                crate::facetrace::picked_slot(index, resource as usize);
+            }
             let texture = crate::resource::host_resource(resource);
             if crate::residency::upload_refused() {
                 served = false;
@@ -2964,8 +3067,8 @@ impl State {
                     }
                     // Its bytes are in, or on the way there in a list before.
                     if late && texture.is_some_and(crate::pool::fresh) && !crate::texture::ahead::there(resource) {
-                        if let Some(handle) = heap.handle(index) {
-                            host.texture_slot_show_after(list, index, handle);
+                        if let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                            host.texture_slot_show_after(list, index, handle, key);
                         }
                     } else {
                         at_once();
@@ -2992,8 +3095,8 @@ impl State {
             if let Some(ahead) = &ahead {
                 use crate::texture::ahead::Taken;
                 let (Taken::New(job) | Taken::Known(job)) = ahead;
-                if let Some(handle) = heap.handle(index) {
-                    host.texture_slot_show_ahead(job, index, handle);
+                if let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                    host.texture_slot_show_ahead(job, index, handle, key);
                 }
                 if let Taken::New(job) = ahead {
                     crate::texture::ahead::send(job);
@@ -3029,11 +3132,11 @@ impl State {
                 }
                 sync.publish.push((index, handle, key));
             }
-            if shows_other && let Some(handle) = heap.handle(index) {
-                host.texture_slot_flip(list, index, handle);
+            if shows_other && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                host.texture_slot_flip(list, index, handle, key);
             }
-            if late && let Some(handle) = heap.handle(index) {
-                host.texture_slot_show_after(list, index, handle);
+            if late && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                host.texture_slot_show_after(list, index, handle, key);
             }
             #[cfg(feature = "diagnostics")]
             if crate::book::on()
