@@ -157,6 +157,14 @@ pub fn switched(switch: &str) -> Option<bool> {
 pub fn frame_phase() -> u32 {
     copystat::phase()
 }
+
+/// Release builds keep no phases: the profiler (`VICTORY_PROFILE`) labels
+/// every sample 0.
+#[cfg(all(windows, not(feature = "diagnostics")))]
+pub fn frame_phase() -> u32 {
+    0
+}
+
 #[cfg(windows)]
 pub use census::title_memory_reserved;
 #[cfg(windows)]
