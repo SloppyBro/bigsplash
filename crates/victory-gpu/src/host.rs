@@ -2439,14 +2439,16 @@ struct Deferred {
     /// staging buffer was clean): uploaded in the prelude if the
     /// submission's check finds them written ([`crate::texture::late_uploads`]).
     /// With the title texture (one the card wrote in another list by then is
-    /// left out, [`crate::texture::card_wrote_elsewhere`]), and its kind
+    /// left out, [`crate::texture::upload_left_out`]), and its kind
     /// (`crate::texture::LATE_UPLOAD_*`: also made if not found written, and
     /// the texture's first upload).
     late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, u8)>,
-    /// Title textures the list copies or resolves into
-    /// ([`crate::texture::before_card_write`]): it becomes their writer when
-    /// its prelude is made ([`crate::texture::card_writes_submitted`]).
-    card_writes: Vec<usize>,
+    /// Title textures the list copies or resolves into, with the host
+    /// subresource and whether it is written whole (`None`: all of it;
+    /// [`crate::texture::before_card_write`]): they count for the uploads of
+    /// lists that run after it once its prelude is made
+    /// ([`crate::texture::card_writes_submitted`]).
+    card_writes: Vec<(usize, Option<(u32, bool)>)>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -7199,14 +7201,14 @@ impl HostList {
                 .into_iter()
                 .filter(|(staging, _, resource, kind)| {
                     (*kind & crate::texture::LATE_UPLOAD_MADE != 0 || staging.take_late())
-                        && !crate::texture::card_wrote_elsewhere(*resource, crate::texture::list_key(self))
+                        && !crate::texture::upload_left_out(*resource, staging)
                 })
                 .map(|(staging, copy, _, kind)| (staging, copy, kind == crate::texture::LATE_UPLOAD_FIRST))
                 .collect();
         // This list's copies into title textures run after the uploads above
         // and before those of lists that run after it.
         let card_writes = std::mem::take(&mut self.deferred().card_writes);
-        crate::texture::card_writes_submitted(card_writes, crate::texture::list_key(self));
+        crate::texture::card_writes_submitted(card_writes);
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
             let real = u.twin.behind.load(Ordering::Relaxed);
@@ -7895,10 +7897,10 @@ impl HostList {
     }
 
     /// See [`Deferred::card_writes`].
-    pub(crate) fn note_card_write(&self, resource: usize) {
+    pub(crate) fn note_card_write(&self, resource: usize, sub: Option<(u32, bool)>) {
         let mut deferred = self.deferred();
-        if !deferred.card_writes.contains(&resource) {
-            deferred.card_writes.push(resource);
+        if !deferred.card_writes.contains(&(resource, sub)) {
+            deferred.card_writes.push((resource, sub));
         }
     }
 

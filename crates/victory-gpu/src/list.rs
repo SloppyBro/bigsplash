@@ -978,7 +978,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             // A destination made level by level gets its levels' memory
             // ahead of this list (`crate::tiles`).
             crate::texture::card_writes(list, dst, to, None);
-            crate::texture::before_card_write(list, dst);
+            crate::texture::before_card_write(list, dst, None);
             crate::texture::host_written(dst);
             crate::facetrace::card_write(list, dst, "copy resource");
             crate::texaddr::diag::copied(list, dst as usize);
@@ -1184,7 +1184,31 @@ extern "system" fn copy_texture_region(
         // of its result into a block-compressed texture of that kind, and
         // a copy into a level without memory is dropped.
         crate::texture::card_writes(list, dst.resource, to, Some(dst.footprint.offset as u32));
-        crate::texture::before_card_write(list, dst.resource);
+        // Which subresource it writes, and whether all of it: at its corner,
+        // the source box (or the source's size) as large as the subresource
+        // (`crate::texture::upload_left_out`).
+        let whole = {
+            let sub = dst.footprint.offset as u32;
+            // SAFETY: a live resource.
+            let d = unsafe { to.GetDesc() };
+            let mip = sub % u32::from(d.MipLevels.max(1));
+            let (w, h) = ((d.Width >> mip).max(1), (d.Height >> mip).max(1));
+            // SAFETY: the title passes a box or null.
+            let size = if let Some(b) = unsafe { source_box.as_ref() } {
+                Some((b[3].saturating_sub(b[0]), b[4].saturating_sub(b[1])))
+            } else if src.kind == FOOTPRINT {
+                Some(src.footprint.size())
+            } else {
+                crate::resource::host_resource(src.resource).map(|r| {
+                    // SAFETY: a live resource.
+                    let s = unsafe { r.GetDesc() };
+                    let mip = (src.footprint.offset as u32) % u32::from(s.MipLevels.max(1));
+                    (((s.Width >> mip).max(1)) as u32, (s.Height >> mip).max(1))
+                })
+            };
+            x == 0 && y == 0 && z == 0 && size.is_some_and(|(sw, sh)| u64::from(sw) >= w && sh >= h)
+        };
+        crate::texture::before_card_write(list, dst.resource, Some((dst.footprint.offset as u32, whole)));
         crate::texture::host_written(dst.resource);
         crate::facetrace::card_write(list, dst.resource, "copy region");
         crate::texaddr::diag::copied(list, dst.resource as usize);
@@ -1348,7 +1372,7 @@ extern "system" fn resolve(
         crate::texture::card_writes(list, dst, to, Some(dst_sub));
         ensure_state(list, dst, RESOLVE_DEST);
         ensure_state(list, src, RESOLVE_SOURCE);
-        crate::texture::before_card_write(list, dst);
+        crate::texture::before_card_write(list, dst, Some((dst_sub, true)));
         crate::texture::host_written(dst);
         crate::facetrace::card_write(list, dst, "resolve");
         crate::texaddr::diag::copied(list, dst as usize);

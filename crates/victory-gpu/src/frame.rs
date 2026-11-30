@@ -178,6 +178,7 @@ pub(crate) extern "system" fn wait(
         #[cfg(windows)]
         if frame.is_multiple_of(600) {
             crate::facetrace::line();
+            crate::texture::card_writes_line();
         }
         if !token.is_null() {
             // SAFETY: checked non-null; the title passes its token.

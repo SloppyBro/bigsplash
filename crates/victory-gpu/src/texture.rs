@@ -772,98 +772,125 @@ pub(crate) fn card_writes_kept() -> bool {
 
 /// A copy or resolve into title texture `dst` is about to be recorded in
 /// `list`: an upload ahead into it that is on its way runs first, and none is
-/// taken after; the list becomes its writer when its prelude is made, in the
-/// order lists run ([`card_writes_submitted`], [`card_wrote_elsewhere`]).
-pub(crate) fn before_card_write(list: &HostList, dst: This) {
+/// taken after. `sub`: the host subresource it writes and whether it writes
+/// all of it (a full-extent region); `None`: every subresource (a copy of the
+/// whole resource). What it covers counts for uploads once its list's
+/// prelude is made, in the order lists run ([`card_writes_submitted`],
+/// [`upload_left_out`]).
+pub(crate) fn before_card_write(list: &HostList, dst: This, sub: Option<(u32, bool)>) {
     if !card_writes_kept() {
         return;
     }
     if let Some(copy) = crate::resource::made_copy(dst) {
         ahead::listed(&copy);
     }
-    list.note_card_write(dst as usize);
-    RECORDED_WRITER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_or_insert_with(Default::default)
-        .insert(dst as usize, list_key(list));
+    list.note_card_write(dst as usize, sub);
 }
 
-/// The list recording that last RECORDED a copy or resolve into a texture:
-/// only for the counter of uploads the rule before 11-30 left out
-/// ([`card_wrote_elsewhere`]).
-static RECORDED_WRITER: Mutex<Option<HashMap<usize, (usize, u64)>>> = Mutex::new(None);
+/// What copies and resolves submitted so far wrote of a title texture
+/// ([`card_writes_submitted`]).
+#[derive(Default)]
+struct Covered {
+    /// A copy of the whole resource.
+    all: bool,
+    /// Host subresources written whole.
+    whole: std::collections::HashSet<u32>,
+}
 
-/// The list recording (address, epoch) whose copy or resolve into a texture
-/// was submitted last ([`card_writes_submitted`]).
-static HOST_WRITER: Mutex<Option<HashMap<usize, (usize, u64)>>> = Mutex::new(None);
+static COVERED: Mutex<Option<HashMap<usize, Covered>>> = Mutex::new(None);
 
-/// The prelude of the list recording `origin` was made (submission, in the
-/// order lists run): it is the writer of the textures it copies or resolves
-/// into, for the uploads of lists that run after it. Until 11-30 (play-rt10
-/// p10ub1) the writer was noted when the copy was RECORDED: an upload in a
-/// list that runs before a copy recorded earlier was left out too, and where
-/// the copy writes part of the texture (a region, some levels) the rest kept
-/// zeros (black blocks on Jason's shirt; once the first upload is left out
-/// the staging buffer counts as uploaded and no list uploads it again).
-pub(crate) fn card_writes_submitted(textures: Vec<usize>, origin: (usize, u64)) {
-    if textures.is_empty() {
+/// Uploads asked about at submission ([`upload_left_out`]): left out (every
+/// subresource it writes was written whole by a copy that ran before it);
+/// kept with a copy into the texture recorded but not yet submitted (the
+/// upload runs before it: the copy lands on top); kept over a copy that ran
+/// before it and did not write all it uploads (it lands over that copy, as
+/// before 11-30).
+static UPLOADS_ASKED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// The prelude of a list was made (submission, in the order lists run): the
+/// copies and resolves it records into title textures (`writes`, as
+/// [`before_card_write`] was told) count for the uploads of lists that run
+/// after it.
+pub(crate) fn card_writes_submitted(writes: Vec<(usize, Option<(u32, bool)>)>) {
+    if writes.is_empty() {
         return;
     }
-    let mut writers = HOST_WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    let writers = writers.get_or_insert_with(Default::default);
-    for t in textures {
-        writers.insert(t, origin);
+    let mut map = COVERED.lock().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(Default::default);
+    for (texture, sub) in writes {
+        let c = map.entry(texture).or_default();
+        match sub {
+            None => c.all = true,
+            Some((sub, true)) => {
+                c.whole.insert(sub);
+            }
+            Some((_, false)) => {}
+        }
     }
 }
 
-/// Which recording of a list this is.
-pub(crate) fn list_key(list: &HostList) -> (usize, u64) {
-    (std::ptr::from_ref(list) as usize, list.epoch())
-}
-
-/// Whether an upload of title memory into `resource` that the list recording
-/// `origin` makes in its prelude would land over what the card wrote into it
-/// in another list ([`card_writes_kept`]): asked at submission, in the order
-/// lists run, of copies in lists submitted before this one
-/// ([`card_writes_submitted`]; not of copies only recorded by then: they run
-/// after this upload). The list that writes it itself keeps its upload (it
-/// runs before its copy).
-pub(crate) fn card_wrote_elsewhere(resource: usize, origin: (usize, u64)) -> bool {
+/// Whether the upload of title memory `staging` holds into `resource`, made
+/// in a list's prelude, is left out ([`card_writes_kept`]): only if copies
+/// or resolves submitted before it (in lists that run before this one; this
+/// list's own run after its prelude) wrote every subresource it uploads,
+/// whole. Faces lane 11-30: an upload translated before a decoration bake's
+/// list and run after it painted title memory (another texture's bytes) over
+/// the bake (128x128 BC outputs, every level copied whole). play-rt10 11-30:
+/// leaving out every upload into a texture any copy was RECORDED into
+/// (before it ran, or of part of it) left parts of textures cut from a block
+/// with what the piece held before (blotches and a dot grid on Jason's shirt
+/// in the boat scene): those uploads are kept now.
+pub(crate) fn upload_left_out(resource: usize, staging: &Staging) -> bool {
     if !card_writes_kept() || !host_wrote(resource) {
         return false;
     }
-    let writer = HOST_WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&resource).copied());
-    let elsewhere = writer.is_some_and(|w| w != origin);
-    if !elsewhere {
-        // Left out by the rule before 11-30 (the writer noted when recorded):
-        // a copy recorded in another list that runs after this upload.
-        let recorded =
-            RECORDED_WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&resource).copied());
-        if recorded.is_some_and(|w| w != origin) {
-            static K: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = K.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            if n <= 20 || n.is_power_of_two() {
-                tracing::info!(
-                    resource = format_args!("{resource:#x}"),
-                    since_the_start = n,
-                    "an upload of title memory into a texture another list copies into later was kept: that copy runs after it (VICTORY_CARD_WRITES_KEPT)"
-                );
-            }
+    let first = staging.first.saturating_sub(staging.level0);
+    let subs = staging.footprints.len() as u32;
+    let (submitted, covered) = {
+        let map = COVERED.lock().unwrap_or_else(|e| e.into_inner());
+        match map.as_ref().and_then(|m| m.get(&resource)) {
+            None => (false, false),
+            Some(c) => (true, c.all || (subs > 0 && (first..first + subs).all(|s| c.whole.contains(&s)))),
         }
+    };
+    let class = if covered {
+        0
+    } else if submitted {
+        2
+    } else {
+        1
+    };
+    let n = UPLOADS_ASKED[class].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n <= 8 || n.is_power_of_two() {
+        let what = [
+            "left out: copies that ran before it wrote every subresource it uploads, whole",
+            "kept: a copy into it is recorded in a list that runs later (it lands on top)",
+            "kept over a copy that ran before it and wrote part of what it uploads (as before 11-30)",
+        ][class];
+        tracing::info!(
+            resource = format_args!("{resource:#x}"),
+            subresources = format_args!("{first}+{subs}"),
+            since_the_start = n,
+            "an upload of title memory into a texture the card copies into: {what} (VICTORY_CARD_WRITES_KEPT)"
+        );
     }
-    if elsewhere {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        if n <= 20 || n.is_power_of_two() {
-            tracing::info!(
-                resource = format_args!("{resource:#x}"),
-                since_the_start = n,
-                "an upload of title memory into a texture the card wrote in another list was left out (VICTORY_CARD_WRITES_KEPT)"
-            );
-        }
+    covered
+}
+
+/// Once in a while (`crate::frame`): the counts of [`upload_left_out`].
+pub(crate) fn card_writes_line() {
+    if !card_writes_kept() {
+        return;
     }
-    elsewhere
+    let [left, before, over] = UPLOADS_ASKED.each_ref().map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if left + before + over > 0 {
+        tracing::info!(
+            left_out_covered = left,
+            kept_before_copy = before,
+            kept_over_part = over,
+            "uploads into textures the card copies into, since the start (VICTORY_CARD_WRITES_KEPT)"
+        );
+    }
 }
 
 /// A late upload ([`crate::host::HostList::note_late_upload`]): only if the
@@ -874,7 +901,7 @@ pub(crate) const LATE_UPLOAD_MADE: u8 = 1;
 pub(crate) const LATE_UPLOAD_FIRST: u8 = 3;
 
 /// Whether a list's upload of a texture is made in the list's prelude at
-/// submission, where [`card_wrote_elsewhere`] can still leave it out
+/// submission, where [`upload_left_out`] can still leave it out
 /// ([`card_writes_kept`]), instead of at its place in the list: one recorded
 /// in a list translated before the list of the title's copy into the texture
 /// and run after it painted title memory over the copy (faces lane 11-30: 93
@@ -907,11 +934,8 @@ pub(crate) fn forget(resource: usize) {
     // Its memory may be given to other textures now (run 177: most of the
     // "HERO LEAD" lines were views in memory a released texture had held).
     HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, d| d.5 != resource);
-    if let Some(writers) = HOST_WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        writers.remove(&resource);
-    }
-    if let Some(writers) = RECORDED_WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        writers.remove(&resource);
+    if let Some(covered) = COVERED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        covered.remove(&resource);
     }
     crate::facetrace::forget(resource);
     let mut through = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
