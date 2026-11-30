@@ -802,20 +802,21 @@ const PRELUDE_BAKE: u8 = 1;
 const PRELUDE_AGAIN: u8 = 2;
 
 /// Which list uploads [`upload_in_prelude`] makes in the list's prelude
-/// (`VICTORY_PRELUDE_UPLOADS`, with [`card_writes_kept`]): `all` (unset:
-/// every one, as 784d2d5a); `bake`: only into textures a copy was ever
-/// recorded into before the upload is (the decoration bake outputs), every
-/// other one in its list in order, as before 11-30; `again`: all but those
-/// into a host copy made again after the sweep let one go (those in their
-/// list). Faces lane 11-30: with `all` Jason's face turns dark in the late
-/// boat shot in 7 of 16 runs, after a sweep.
+/// (`VICTORY_PRELUDE_UPLOADS`, with [`card_writes_kept`]): `again` (unset:
+/// all but those into a host copy made again after the sweep let one go;
+/// those stay in their list, in order); `all`: every one, as 784d2d5a;
+/// `bake`: only into textures a copy was ever recorded into before the
+/// upload is (the decoration bake outputs), every other one in its list in
+/// order, as before 11-30. Faces lane 11-30: with `all` Jason's face turns
+/// dark in the late boat shot in 7 of 16 runs, after a sweep; `again` clean
+/// 2 of 2 (play-rt11 default, lead 11-30).
 fn prelude_uploads() -> u8 {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
         let mode = match std::env::var("VICTORY_PRELUDE_UPLOADS").as_deref() {
             Ok("bake") => PRELUDE_BAKE,
-            Ok("again") => PRELUDE_AGAIN,
-            _ => PRELUDE_ALL,
+            Ok("all") => PRELUDE_ALL,
+            _ => PRELUDE_AGAIN,
         };
         if card_writes_kept() {
             tracing::info!(
