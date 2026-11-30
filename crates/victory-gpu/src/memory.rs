@@ -148,7 +148,12 @@ fn halves() -> usize {
 /// addresses of memory no longer or never mapped). An unbacked page is
 /// looked at again in turn ([`ZERO_SWEEP`] a frame) and as soon as the title
 /// maps pages there; once backed it has no copy again and is noted as before.
+/// A live switch (`VICTORY_LIVE_AT`): off again empties every entry on the
+/// page of zeros at the next frame's start.
 fn zero_pages() -> bool {
+    if let Some(on) = crate::live::on(crate::live::Live::MemoryZero) {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("VICTORY_MEMORY_ZERO").is_ok_and(|v| v == "1"))
 }
@@ -443,6 +448,25 @@ impl Memory {
         }
         close(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
         true
+    }
+
+    /// `VICTORY_MEMORY_ZERO` turned off while running: every entry on the
+    /// page of zeros is empty again, and the page goes back to the free ones.
+    fn zero_off(&mut self) {
+        let pages: Vec<u64> = (0..0x1_0000).chain(std::iter::once(u64::from(MEMORY_PAGES) - 1)).chain(self.zeroed.iter().copied()).collect();
+        for page in pages {
+            if self.on_zero(page) {
+                // SAFETY: an entry of the directory, under the mutex.
+                unsafe { self.entry(page).write_volatile(0) };
+                crate::watch::owner_wrote(self.entry(page) as usize, 8);
+            }
+        }
+        self.zeroed.clear();
+        self.zeroed_set.clear();
+        if let Some(place) = self.zero.take() {
+            self.free.push(place);
+        }
+        tracing::info!(frame = self.frame, "title memory by address: the page of zeros is off (VICTORY_MEMORY_ZERO)");
     }
 
     /// Faulted pages no memory backs go on the page of zeros; those on it
@@ -980,6 +1004,8 @@ impl Memory {
             let mut sorted = pages.clone();
             sorted.sort_unstable();
             self.zero_unbacked(&sorted);
+        } else if self.zero.is_some() {
+            self.zero_off();
         }
         if pages.is_empty() {
             return;
