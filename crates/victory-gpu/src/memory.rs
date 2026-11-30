@@ -118,7 +118,7 @@ fn faults_all() -> usize {
 const SWEEP: usize = 128;
 
 /// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT`: unset or `1`; any
-/// other value: one buffer, unless `VICTORY_TEX_BY_ADDRESS` is set at all): the
+/// other value: one buffer, unless textures are marked, `texaddr::armed`): the
 /// structure builder notes in the first, the programs that only read in the
 /// second, so the memory line tells their pages apart (rtc lane: of 540-590
 /// pages a frame, 95% were the builder's) and the builder's faults do not take

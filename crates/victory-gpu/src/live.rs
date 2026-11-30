@@ -49,7 +49,7 @@ const LIVE: [Entry; 4] = [
     // (copied on the card at its place, or filled at submission).
     Entry { name: "VICTORY_PLACED_FILLS", start: |v| u64::from(v.is_none_or(|v| v == "1")) },
     // `texaddr.rs::on`: each list's pass decides when it would record; the
-    // marking runs whenever the variable is set at all (`texaddr::armed`).
+    // marking runs unless the variable is `off` (`texaddr::armed`).
     Entry { name: "VICTORY_TEX_BY_ADDRESS", start: |v| u64::from(v == Some("1")) },
     // `memory.rs::zero_pages`: looked at once a frame, when the faults are
     // read (off: every entry on the page of zeros is emptied there).
