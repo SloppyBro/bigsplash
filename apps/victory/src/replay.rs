@@ -563,6 +563,9 @@ fn retranslate(
     println!("translating as a run here does: host wave {max_wave}, rdna {rdna}, view limit {view_limit}, raw views {raw_views}");
     victory_shader::emit::set_host_max_wave(max_wave);
     victory_shader::emit::set_host_rdna(rdna);
+    // (then NVIDIA's host float forms, as a run on this NVIDIA card translates, unless
+    // `VICTORY_HOST_NVIDIA=0`)
+    victory_shader::emit::set_host_nvidia(!rdna && std::env::var_os("VICTORY_HOST_NVIDIA").is_none_or(|v| v != "0"));
     victory_shader::emit::set_view_heap_limit(view_limit);
     victory_shader::emit::set_raw_views(raw_views);
     let all: Vec<_> = wanted.iter().collect();

@@ -1079,6 +1079,9 @@ fn create() -> windows::core::Result<Host> {
         if let Some((max_wave, rdna)) = wave_settings(&device) {
             victory_shader::emit::set_host_max_wave(max_wave);
             victory_shader::emit::set_host_rdna(rdna);
+            // NVIDIA's exact host forms of max/min/med3 and the legacy product
+            // (`VICTORY_HOST_FLOAT`, foxhound 03ab739)
+            victory_shader::emit::set_host_nvidia(!rdna && crate::indirect::nvidia(&device));
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
