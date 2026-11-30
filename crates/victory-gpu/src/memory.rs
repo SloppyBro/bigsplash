@@ -1584,7 +1584,7 @@ impl Memory {
 mod bfaults {
     use std::collections::{BTreeMap, HashMap, HashSet};
 
-    pub(super) const SECTIONS: usize = 32;
+    pub(super) const SECTIONS: usize = 64;
     const EVERY: u64 = 200;
     pub(super) const NEAR_NULL: usize = 0;
     pub(super) const LOW: usize = 1;
@@ -1656,7 +1656,8 @@ mod bfaults {
                     let hex = |v: &[u64]| v.iter().map(|a| format!("{a:#x}")).collect::<Vec<_>>().join(",");
                     tracing::info!(
                         target: "bfault",
-                        "bfault_prog frame={frame} section={k} prog={name} reads={reads} threads={threads:?} addresses=[{}] written=[{}] constants=[{}]",
+                        "bfault_prog frame={frame} section={k} prog={name} reads={reads} builder={} threads={threads:?} addresses=[{}] written=[{}] constants=[{}]",
+                        crate::pipeline::is_builder(pipeline as crate::object::This),
                         hex(addresses),
                         hex(written),
                         constants.iter().take(24).map(|c| format!("{c:#x}")).collect::<Vec<_>>().join(",")
