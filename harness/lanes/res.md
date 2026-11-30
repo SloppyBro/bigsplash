@@ -13,6 +13,8 @@ from apps/victory/src/run.rs after the console is set. No change in dlss.rs / st
   or the DLSS mode's (quality 2/3). VICTORY_X_UPSCALER=0 keeps the title's own TAA.
 - All sites byte-compared first (build b99f876b74d4a77f); one differs -> nothing written. Log: "resolution: title patched"
   + stdout "resolution     RxR -> OxO (...)"; DLSS's "FidelityFX (DLSS): upscaler context ... render=[..] output=[..]".
+- VICTORY_RT_HEAP_MB=<MB> (1b2ec2f7, untested in game): heap 2 (render targets) of the current profile's heap table
+  (+0x6186268 S 1277 MB, +0x61862b8 X 2199 MB) that size, total grown by as much. Needed for bigger scenes/outputs.
 - Pick the DLSS mode matching the scale (quality 2/3, performance 1/2): streamline's fitting() only moves to finer modes.
 - Sources: trustno1 native_1440p.rs (prepare, prepare_upscaler; from DexNom), dgcf d52b61ed/e88de91c/51bcf6cd.
 
@@ -26,3 +28,24 @@ from apps/victory/src/run.rs after the console is set. No change in dlss.rs / st
   buffers, not an X-only spill.
 
 ## Runs
+- resA1 (3a895227, S, VICTORY_OUTPUT=3840x2160, DLSS quality, RT on, FG off): patch applied ("resolution 2560x1440 ->
+  3840x2160 (FidelityFX path, served by DLSS; 4 places)"), DLSS "upscaler context ... render=[2560, 1440]
+  output=[3840, 2160]", swap chain 3840x2160. Then DEAD 2.5 s later: title fatal int3 +0x2219650 from +0x4fac413 =
+  the out-of-memory break for heap 2 (trustno1 heap_budget.rs). No frames.
+- sxA1 (3a895227, Series X, DLSS quality, RT on, FG off, menu save f3100): "resolution 2560x1440 -> 3840x2160
+  (FidelityFX path, served by DLSS; 5 places)", DLSS context render=[2560, 1440] output=[3840, 2160], "DLSS: first
+  upscaling recorded frame=1004 ... mode=Quality". ALIVE to f3100: 113.7 ms/f (w90 130.3), gpu 61.2, settle 60.9,
+  vram 17478 MB judge (ded 15248, shr 16211). Picture sane (shots/vg6_sxA1/frame-3118.png, cell, RT light).
+  sx11's 162 ms/f had FG on; no FG-off X run without the upscaler exists to compare against.
+
+## State / next (paused 11-29 by lead)
+- Commits on local/res: 3a895227 (switches), 1b2ec2f7 (VICTORY_RT_HEAP_MB). Unit tests 8/8; every site's stock bytes
+  checked against the exe (harness/tools/title_bytes.py: -x <rva> <n> bytes, <rva> <n> disasm, -q qwords, -f float). No T1/T4/gate yet (preflight: "no gate verdict").
+- Next: resB = resA + VICTORY_RT_HEAP_MB=5120 (S 1440p scene + 4K out; X uses 2199 for 1440p+4K; trustno1 needed
+  8000 for X 4K scene). If it then stops at +0x2473e88 it is the scene pool (S count at +0x1d488ac, `mov eax`;
+  trustno1 relocates the per-unit array, heap_budget.rs prepare_scene_pool). Then 1080p->2160p (RENDER_SCALE=0.5 +
+  VICTORY_DLSS=performance), then a default-switch-off run to show S unchanged (baseline rtpfill3 41.6 ms/f).
+- X: settle 60.9 ms/f = memory pressure (judge vram 17.5 GB > card). Try VICTORY_OUTPUT=2560x1440 on X (1707x960 ->
+  1440p, UI pool +legacy surfaces) and compare; then the X RT gaps (notes, violet eyes) on an FG-off upscaled run.
+- A heap-2 default derived from the render/output size (no switch needed) once 2-3 sizes are measured.
+- FG lane: its UI-plane tag target is 1080p (b4d5be69); at another output it must follow the back buffer size.

@@ -64,3 +64,131 @@
   - f84e071dc Merge pull request #822 from hugo0024/check-f16-fallback
   - a8465211f Merge branch 'fg/reflex-markers' into next
   - bd06eb904 Presents held to 0.9 of the recent mean interval since the last one, so a quick frame after a slow one is not shown at once (LEONIDA_PRESENT_SMOOTH=<fraction>, on by default; 0: off)
+- 11-30 xcl: 215 new
+  - 53e85fb1 Merge pull request #1878 from philip-roy-jones/recompiler-dxbc-digest-rounds-1269
+  - 3db0ee4e Merge pull request #2060 from Decodere/fix-1269-dxil-reject-gather4h
+  - 7b8e20e6 Merge pull request #2369 from Decodere/fix-625a0f3-standin-race-com
+  - 873cdef1 Merge pull request #2398 from Decodere/fix-valu16-int-clamp
+  - 640a8e0e Merge pull request #2341 from zondy1i/recomp/per-lane-size-cap
+  - c9b03784 Merge pull request #2148 from Decodere/fix-1269-recomp-ssa-braun-bugs
+  - 8c9e83fe Merge pull request #3263 from Foniass/dxil-compact-branch-heavy
+  - 5b0d5fa3 Merge pull request #3268 from Foniass/dxil-cfg-fold-live-flags
+  - 702fd1ff Merge pull request #3266 from Foniass/dxil-double-ext-movrel
+  - 5dd0bdb3 Merge pull request #3264 from Foniass/dxil-multiwave-barrier
+- 11-30 ubiq: 685 new
+  - 452d1d1b6 Merge remote-tracking branch 'origin/main' into next
+  - dc64c3685 Six list threads by default; findings: the title's stores that change nothing, the aliased views' copies
+  - 32b9f4a3e Merge pull request #2649 from DadaCap/fix/sample-locations-msaa-only
+  - d1539971a runtime: programmable sample positions only for multisampled targets (RT-SAMPLE-LOCATIONS-MSAA-ONLY)
+  - 060c47160 Merge pull request #1730 from efeekrb/claude/vibrant-tesla-g37dow
+  - a84c41909 Merge pull request #1823 from Ch1mpleo/carry/old-9895
+  - 345da0378 Merge pull request #2490 from thiefyzheng/fix/design-md-duplicated-rows
+  - ed089a96a Merge pull request #1217 from robot00f/docs/ctest-hosts
+  - f359be5e6 Merge pull request #1125 from robot00f/docs/b1
+  - 255b6752c Merge pull request #1056 from robot00f/docs/d3d12-other-pages-consistency
+- 11-30 mandy: 685 new
+  - 452d1d1b6 Merge remote-tracking branch 'origin/main' into next
+  - dc64c3685 Six list threads by default; findings: the title's stores that change nothing, the aliased views' copies
+  - 32b9f4a3e Merge pull request #2649 from DadaCap/fix/sample-locations-msaa-only
+  - d1539971a runtime: programmable sample positions only for multisampled targets (RT-SAMPLE-LOCATIONS-MSAA-ONLY)
+  - 060c47160 Merge pull request #1730 from efeekrb/claude/vibrant-tesla-g37dow
+  - a84c41909 Merge pull request #1823 from Ch1mpleo/carry/old-9895
+  - 345da0378 Merge pull request #2490 from thiefyzheng/fix/design-md-duplicated-rows
+  - ed089a96a Merge pull request #1217 from robot00f/docs/ctest-hosts
+  - f359be5e6 Merge pull request #1125 from robot00f/docs/b1
+  - 255b6752c Merge pull request #1056 from robot00f/docs/d3d12-other-pages-consistency
+- 11-30 vibr: 457 new
+  - 05544b06 Merge pull request #47 from ahmetbagci8/fix/launcher-update-host-and-text-fill
+  - fc4b1e82 Merge pull request #46 from ahmetbagci8/fix/loader-dir64-relocations-bounds
+  - 6adafd09 Merge pull request #45 from ahmetbagci8/fix/formats-gfx-truncated-header
+  - 60e53c2e Merge pull request #44 from ahmetbagci8/fix/gpu-frame-bink-movie-underflow
+  - 7d26cdfe Merge pull request #43 from ahmetbagci8/fix/launcher-flags-from-text-semicolons
+  - fe2db4a8 Merge pull request #42 from ahmetbagci8/fix/shadow-joined-piece-runs-from
+  - f5b80618 Merge pull request #41 from ahmetbagci8/fix/resource-subresource-mip-shift
+  - 78e0b8b4 Merge pull request #40 from ahmetbagci8/fix/dxr-keep-copied-dest
+  - 823243eb Merge pull request #35 from ahmetbagci8/fix/launcher-replace-ignore-case-utf8
+  - 9be9fee1 launcher: strip IPv6 port in check_host and avoid re-expanding placeholders in text::fill
+- 11-30 vilocity: 80 new
+  - d890234 Shader step before PLAY: each step says so as it starts
+  - 767369a Black sun: a store keeps its infinity, as on the console
+  - 6e57897 Play script: on a fresh cache the starter list of pipelines is added again
+  - 6af26de Progress: key caps in Help pages and loading tips
+  - 935e72f Prompts: icons found by the shape of their region, in text and tips too
+  - 1c646f1 Descriptor tables at 4K: when the slots run low, one submission ahead and a short wait, not lost tables
+  - 06e3dd3 Pipeline cache: a pipeline made during a save is used at once, stored by the next save
+  - 1123179 Merge PR #30: shader preparation in the sandbox, tied to its input (BigAlEngland)
+  - b18b96c Descriptor tables: a refusal is counted only when the table is lost (issue 23)
+  - 5c8149f LDS atomic subtracts are compare-exchange loops: NVIDIA refused them
+- 11-30 keel: 10 new
+  - bfeb4aa Update README.md
+  - f2065a1 Updated DLSS options.
+  - ec92adf Revise README for version 5.0.1 updates
+  - 99da24f Controller and DLSS fixes.
+  - 94f8ca7 Revise README for VIctoryUnified 5.0.0 release
+  - 954b7f7 Added QOL and performance improvements.
+  - 56adf7f Revise README.md for VIctoryUnified 4.0.0 release
+  - 2e6af75 Updated source.
+  - 2c36732 Updated source.
+  - 96b9904 Heavily updated launcher.
+- 11-30 rdna: 12 new
+  - 387de9b feat(gpu): enhance memory management and introduce title memory releasing
+  - 3b30cff victory-gpu: lock-free view slab (descriptor/slab.rs) and VICTORY_TABLES_KEEP across resource releases
+  - 577b9a4 victory-gpu: 3ms gameplay texture stage cap, batched make_waiting, VICTORY_LIST_VIEWS_KEEP
+  - e5c77f0 victory-shader/gpu: uniformity waveReadLaneFirst opt (-76.7%), native f16 v4, async compute sync fixes
+  - 52b856f victory-gpu: 97.7% narrowed Enhanced Barriers and opt-in Async Compute queue
+  - b87e7d8 victory-gpu: opt-in native D3D12 Enhanced Barriers and panel.rs CPU delta clamp fix
+  - 528a295 victory-gpu: 1024-entry placed-view cache, fast CBV/copy paths, and 6-method descriptor_sync profiler
+  - 081b10a victory-gpu/hle: async FidelityFX thin dispatch, batched descriptor_sync, fast thin close/reset
+  - 3fcc41e victory: VICTORY_FAST_LEGACY_MUL, texback pooling/batching, title_wait profiler, draw/indirect caches
+  - 068a9ee victory-shader/gpu: v3 DXIL reuse/vector-load/mul-hi opts and F3 HUD IDL/PSO counters
+- 11-30 vunited: 1 new
+  - 17936e50 README: note that the fps numbers are a bit outdated and will be updated soon
+- 11-30 klbf: 40 new
+  - 43bd0cf README: Turkish Windows workaround, the regional format field and a sign-out
+  - ceae1bc README: our goal (Windows, Linux, macOS), handheld gaming PC testers wanted
+  - fe09d3b README: Play does nothing on Turkish Windows, the regional format workaround
+  - 9d5ac27 README: known issues point to the release page's up-to-date list
+  - 8a65a61 README: where to reach us (our Fluxer thread)
+  - 57b60f6 README: v26.11.17 is the stable; known issues for v26.11.17 (Arc, Play does nothing)
+  - 4db854e README: v26.11.17 release candidate, going back to an earlier version (Updates tab), the launcher's real tab names
+  - a584054 README: thank you, every contributor
+  - f672f76 README quick fixes: shader preparation that stops (clean driver reinstall, rename two cache files, #276); FSR 3.1 on RX 6000/7000; thank you
+  - 5c00819 README quick fix: KLBF_REBAR_DIRECT only with a 16 GB card, not on 8 GB cards (#277 ran out of card memory); thank you
+- 11-30 fivestar: 93 new
+  - 2f90d3e9 Merge lane-report: a stability report at the end of every run (one row per invariant) and fivestar stability, a pass/fail gate over the report and 40 consecutive frames
+  - 05d01d2d Cli: fivestar stability passes or fails a boot's capture folder (hard rows of stability.json, frame-to-frame block differences, mask, baseline)
+  - 06d28858 Merge lane-homes: device slot 71 is bound: a buffer UAV at a console address (compute outputs bound by address had no view)
+  - 0dd4f8df Loader: a stability report counts what breaks the port's invariants (sample line, end of boot, stability.json; --stability-gate)
+  - f00ce6a5 Loader: device slot 71 is bound, a buffer UAV at a console address, with every call counted by outcome
+  - 8fd53dbd Merge lane-copies: indirect records are never read ahead of a writer in their segment; quad sample masks honoured by coverage (LOD cross-dissolve drew both levels); larger descriptor ring; record shadow and mirror written under one lock
+  - 47e13267 Loader: a descriptor record's shadow and window mirror are written together under a lock
+  - abeb669f Loader: the descriptor ring behind the CPU-only view heaps holds 262,144 descriptors
+  - 3c3e856d Loader: a quad sample mask is honoured by its coverage
+  - e6d9b806 Loader: gathered and batched indirect records are never read ahead of work that may have written them
+- 11-30 scarlettport: 33 new
+  - ee24dbf Release 0.5.9: launcher version and README notes
+  - 1a5ba35 Frame generation (AMD FSR 3, opt-in) and 29 fixes from trustno1-coder/VIctory-NVIDIA (#760)
+  - 60ac0db gpu: frames ahead of the card (SCARLETT_FRAMES_AHEAD)
+  - c74db40 gpu: ask the write watch once per reservation per submission (#710)
+  - 5328982 gpu: release retired objects on a thread of their own (#713)
+  - 76a62c9 gpu: bound a reflection miss by the light around when there are no rays (#681)
+  - 968e169 Shader: translate over-32 KiB mesh programs for their pixel shader (#688)
+  - d78bcf4 Loader: hold the output to 1920x1080 when FidelityFX is the upscaler (#679)
+  - f8be075 Ports from trustno1-coder/VIctory-NVIDIA, second set (#678)
+  - 171282c Release 0.5.8: launcher version and README notes
+- 11-30 vilauncher: 20 new
+  - 56b6080 Merge pull request #76 from dazacode/release/1.2.2
+  - 108e861 VILauncher 1.2.2
+  - aabfc0f Merge pull request #75 from dazacode/fix/f1-settings-native-play
+  - 46495fd Apply the F1 menu's saved settings on VIctory NVIDIA builds (#56)
+  - 0970109 Merge pull request #73 from dazacode/feat/klbf-inspired-presets
+  - 517b3e3 Check the game program before shader work, and read the real screen size
+  - b39039e Port KLBF Lab's shader preparation, presets and memory saver
+  - 3e1c666 Merge pull request #71 from Le-Maxime/feat/ru-i18n
+  - 7618f35 Merge main into feat/ru-i18n
+  - 25392f6 Merge pull request #72 from 0xSAW/feat/spanish-translation
+- 11-30 victyx: 4 new
+  - 1d937ec README: the project goes on, in a small way
+  - f74dc5d README, credits: the trees that blinked are steady; RAZDA4A-XEN credited for the fix
+  - d2861fc A build profile that optimises the whole program as one (fast, fastdiag)
+  - 6c7bff7 Raw twins of views off 16 bytes are moved in a list's views' heap too, not made null (VICTORY_RAW_TWIN_LISTED, on; =0 as before)

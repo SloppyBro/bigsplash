@@ -1,7 +1,9 @@
 # PRIORITIES (lead). Rewritten 2026-11-29 19:00 after a step back. History: archive/PRIORITIES_until_11-29.md.
 
 ## Goal (user, standing)
-Full correctness, then speed, then everything working well. Symptoms are a scorecard (SCORECARD.md), not targets.
+Complete correctness, consistency with the console build, and a somewhat performant run (user 11-29 23:00).
+Symptoms (SCORECARD.md) are indicators of correctness, not targets. A change that INTRODUCES a symptom is a regression:
+it does not ship until explained. Target individual symptoms only in the final stage, when few remain.
 Correctness beats fps ("if we get the correctness instead of garbage and it costs fps, let's do it").
 Speed target: RT build with frame generation >= 20 fps RENDERED (<= 50 ms/f) on the menu save and the user save.
 
@@ -12,26 +14,21 @@ Speed target: RT build with frame generation >= 20 fps RENDERED (<= 50 ms/f) on 
 - Judge FG only with the display on and the game in front; judge warmth with the console-match score + a look,
   never R/B alone.
 
-## Streams, in order
-1. RT CORRECTNESS (main; lane rtc, lanes/rtc.md). Rays read zeros/garbage: the fault cap and the render-target
-   memory the title reuses for RT data (unknown by-address writer). Step 1 find the writer, step 2 design (to lead),
-   step 3 fix behind a switch, A/B. Done when: no-copy pages ~0, faces/walls/shed stable, no green blotch.
-2. SHIP play-rt6 (lane fgpace, lanes/dlss.md): play-rt5 + FG fix (reserve estimate-only, Reflex off) + cg-rtnotes.
-   T1 + T4 + 2 smokes FG on + HUD ghosting sheet. Then PLAY_GTA6_RT.cmd -> play-rt6, FG back on.
-3. TOOLING THAT SPEEDS EVERYTHING (lane live, lanes/live.md): live toggles (VG6_LIVE_AT + live file + judge split).
-   Next: shader cache carried across builds (klbf idea), T-exelock.
-4. AFTER 1-3, one at a time: resolution switch + Series X upscaler (lane res, paused, lanes/res.md);
-   CPU overhead #1062 verdict (lane cpu, finishing); VRAM texture-loader cap (VIctory-NVIDIA #2022/#2038);
-   RT walker efficiency (direct 4 GiB windows instead of per-load directory lookups); upstream batch H5.
+## Streams
+See PLAN.md (rewritten 11-30 09:10: areas A-H, play-rt9 bundle, order of work).
 
 ## Builds
 | Ref | Commit | What |
 |---|---|---|
 | local/cgbase | b086a69f | base: CGBJ + H1-H4 + B2 |
-| local/play-rt5 | 24d30c9b | PLAY_GTA6_RT.cmd now (FG OFF until play-rt6): cgbase + dlss + alias_of + cg-rt + cg-arenas + #328 + cg-rtfill; env PLACED_ORDER=1 PLACED_FILLS=1 |
+| local/play-rt8 | a0c60baa | PLAY_GTA6_RT.cmd / _FG.cmd since 11-30 07:30: play-rt7 + XMEM_RT_LOW=1 (RT heap held below 2^37: no more RT-less overbright runs). Menu FG on 45.2 ms/f rendered, 2.00 shown, packed 1017 |
+| local/play-rt7 | a7e60e9c | 11-30 05:30-07:30: play-rt6 + cg-owned + xmem-fast (MAP_FAST=2, no ASYNC) + rtc (TEX_BY_ADDRESS=0 = rebind only). User save FG off 37.8-61 ms/f, menu FG on 46.2; rainbow 0/10, boat gap 0.4-1.2 s; overbright 2/10 (open) |
+| local/play-rt6 | 345f0625 | fallback PLAY_GTA6_RT6.cmd; was the play build 11-29 19:00: play-rt5 + FG fix + cg-rtnotes |
+| local/play-rt5 | 24d30c9b | previous play build: cgbase + dlss + alias_of + cg-rt + cg-arenas + #328 + cg-rtfill; env PLACED_ORDER=1 PLACED_FILLS=1 |
 | local/cg-fgpace5 | 04e6e82a | FG fix on play-rt5 (+4-7 ms instead of +30-40) |
 | local/cg-rtnotes | 66e9e99f | one fault note per page per wave (-2..3 ms on 3 walkers; user save clean) |
 | local/cg-rtsafenotes | 45b2a49f | parked: correct data past the cap; +15-25 ms, green blotch |
+| local/cg-owned | cf11eb9c | #1062 MEMORY_OWNED: write watch -2.8 ms/f prep, frame time within noise; one odd world-load window (653 ms prep) to recheck; candidate for the next play build |
 | local/res | 3a895227 | resolution switch + Series X upscaler (in test) |
 
 ## Decided (don't reopen without new evidence)

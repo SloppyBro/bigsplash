@@ -22,6 +22,8 @@
 #   capsule:<dir> | shot:<dir>[:one] | scene:<name>[:<n>] | frames:<n>; defaults from the switches: VICTORY_CAPSULE ->
 #   capsule, VICTORY_SHOT -> shot (":one" with VICTORY_SHOT_ONE_FRAME=1), VG6_SCENES_UPTO -> scene. A miss appends
 #   "DELIVERABLE MISSING <kind> <why> (<label>)" to vg6_history.txt and the job exits rc 4.
+# VG6_LIVE_AT="f1900:VICTORY_PLACED_FILLS=0;f2600:VICTORY_PLACED_FILLS=1": switches changed at those frames inside each run
+#   (same as a VICTORY_LIVE_AT=... argument); the judge then prints LIVE lines per side (TOOLS.md "In-run A/B").
 set -u
 { # whole body parsed before it runs: editing this file cannot break a run in progress
 H=$HOME/gta/harness
@@ -125,6 +127,8 @@ if [ "${1:-}" = "--job" ]; then   # inside the runq job
 fi
 [ $# -ge 2 ] || { sed -n 2,10p "$0"; exit 1; }
 REF=$1; LABEL=$2; shift 2; N=3; case "${1:-}" in [0-9]*) N=$1; shift;; esac
+# VG6_LIVE_AT (in-run A/B): passed to every run as VICTORY_LIVE_AT (the build must have victory-gpu live.rs, local/cg-live)
+[ -n "${VG6_LIVE_AT:-}" ] && set -- "$@" "VICTORY_LIVE_AT=$VG6_LIVE_AT"
 # Pin the ref to its commit now: a branch moved while the job waits must not change what it builds (cap3f). The job
 # carries the SHA; the branch name stays in the label and goes to the build as VG6_REF_NAME (logs, history).
 REFNAME=$REF

@@ -20,7 +20,7 @@ Checked against the scripts on 25 Nov 13:40. **active** = victory-gta6 workflow;
 | preflight.sh | Called by vg6_try.sh's job after the build (ARCH_V2 P2): refuses the run (exit 3, "TRY <label>: refused by pre-flight") if the exe is not the ref's build or a known-crash rule matches (`preflight_rules.txt`: env regex, safe-if `code:`/`env:`/`!env:`, reason; e.g. VICTORY_BVH_BUILDER=1 needs thread-limit code); warns when `.gate/<sha>` (written by `lap.sh gate`) is FAIL or missing. `VG6_PREFLIGHT=warn` runs anyway. Lines go to test_out/try_<label>.txt | active |
 | anchor_watch.py | Started by vg6_run.sh for every run (ARCH_V2 P3; `VG6_ANCHOR=0` off, warm-ups off). Uses the log's own timestamps and frame numbers. Stops a run that stalls (no progress for max(VG6_STALL_MIN=120 s, 20 x ms/frame)), has no world by f=VG6_WORLD_MAX (3200), or, from world+VG6_SLOW_AFTER (120 s) on, at the ms/frame of a trailing VG6_SLOW_WINDOW (60 s) window projects the anchor (world+VG6_ANCHOR_AFTER=200) past VG6_ANCHOR_SLACK (2.5) x the run's length. Log `vg6run-abort ...`, history `ENDED: ABORT ...`. `anchor_watch.py --replay <log> <secs>` tests the rules on a finished log (replayed over all 233 judged logs: 0 false aborts of OK/QOK, 1 DIFF diag at 11 s/frame). Capture runs: anchor only with VG6_ANCHOR_FRAME=<n>; quick runs: stall/world only | active |
 | vg6_build.sh | `[VG6_BUILD=diag\|release] vg6_build.sh <ref>` builds into the firewalled run exe `ext/VIctory/target/release/victory.exe` | active |
-| vg6_judge.py | Verdict per run (alive, fps, TDR, image diff) | active |
+| vg6_judge.py | Verdict per run (alive, fps, TDR, image diff); LIVE side A/B lines for in-run A/B runs (section below) | active |
 | runq.sh | `add [-p 0-9] <label> <cmd...>` (0 first, default 5), `daemon`, `ls`; one line per job in runq_history.txt | active |
 | stall_watch.sh | Exits (wakes the lead) when jobs wait with no game and no EXCLUSIVE for 5 min, or victory.exe lives > 15 min | active |
 | runwatch.sh | ALERT every 5 min if no game while jobs wait, or no run for 20 min | active (overlaps stall_watch.sh) |
@@ -30,6 +30,39 @@ Checked against the scripts on 25 Nov 13:40. **active** = victory-gta6 workflow;
 | res_sampler.sh / .ps1 | `start\|stop <label>`: 1 s memory timeline `ext/res_<label>.csv` (called by vg6_run.sh) | active |
 | res_plot.py | `res_plot.py <label...>`: PNG timeline `ext/shots/vg6_<label>/resources.png` | active |
 | memwatch.ps1 | `-MinFreeGB 4 -IntervalSec 20`: exits when free RAM drops below the threshold | active |
+
+## In-run A/B: live switches (tooling lane 11-29, local/cg-live; notes lanes/live.md)
+RT runs vary 40-60 % run to run; flipping a switch INSIDE one run compares both sides in the same save and scene.
+- Build: local/cg-live (victory-gpu `live.rs`; any build kind). Without the two variables below nothing changes.
+- `VICTORY_LIVE_AT="f1900:VICTORY_PLACED_FILLS=0;f2600:VICTORY_PLACED_FILLS=1"`: changes at presented frame numbers
+  (`f` optional; `;` between items). Harness: `VG6_LIVE_AT=... bash vg6_try.sh <ref> <label> 1 ...` (or the same
+  as a `VICTORY_LIVE_AT=...` argument).
+- `VICTORY_LIVE_FILE=<path>`: lines `VICTORY_X=value` (`#` comments), read again once a second; only an edited value
+  counts (so the file and LIVE_AT do not fight). For the player: set it in the launcher, edit the file while playing.
+  `live_set.sh VICTORY_X=v | --toggle VICTORY_X | --show` writes it atomically (default ext/live_settings.txt; a hotkey can run it).
+- Log: `live: start VICTORY_PLACED_ORDER=1 VICTORY_PLACED_FILLS=1 (...)` once, then one line per change
+  `live: frame=N VICTORY_X old->new (VICTORY_LIVE_AT|VICTORY_LIVE_FILE)`; a name that is not live is warned and left out.
+- Live now: VICTORY_PLACED_ORDER, VICTORY_PLACED_FILLS (both decided per use; mixing values inside a submission
+  only refuses more). Joining: one `LIVE` entry (name + start rule) and `live::on/value` first in the reader; ready
+  for VICTORY_FAULTS_SAFE / VICTORY_FAULTS_ALL (memory.rs, cg-rtsafe/rtsafenotes: per-fault decisions).
+- Start-up only (do not join without a settle point): VICTORY_LATE_WAIT / VICTORY_RELAY (relay thread, flights in the
+  air carry their stage, present path), VICTORY_CARD_STEPS (flight bookkeeping), VICTORY_FAULT_NOTES_WAVE (baked into
+  translated programs and the cache), VICTORY_ARENAS_MB (reserved at start), VICTORY_FRAMEGEN / VICTORY_DLSS
+  (Streamline setup; FG has Ctrl+Alt+G), VICTORY_BVH_BUILDER, VICTORY_GPU_TIMING, VICTORY_D3D12_* (device creation).
+- Judge: vg6_judge.py prints `LIVE <label> seg<i> <side> ...`, `LIVE <label> side A|B [values] ...` and
+  `LIVE <label> B-A: ...` after the JUDGE/SCORE lines (also in vg6_history.txt). Side A = start values. Per side:
+  ms/f from the saved frames' times (every 8th frame, exact frame numbers) with med/p90 of 8-frame steps, card busy
+  (ms/f minus the 1-s "nothing of ours queued"), waits (1-s "waiting for flights"), prep/gpu/back/settle/watch of
+  5-s lines wholly inside, black %, luma, best real-scene scores. Left out: before world+60 s (`--live-warm S`) and
+  the first 60 frames after each change (`--live-settle N`), and segment 0 if shorter than 20 s (world load).
+  Also `refused/f` (card-steps "submissions refused and waited": shows a PLACED_* switch really flipped).
+- Read the MEDIAN first: A/A on old runs (fake changes, nothing switched; rtpfill1-3, rtppo1-2) gives B-A
+  ms/f mean +1.2..+6.6 / median +0.9..+2.6 with one A-B-A at f1900/f2600 (scene drift: cutscene, hint, fades);
+  alternating every 96 frames mean -2.2..+5.0 / median +0.2..+0.5 (every 48: median -1.1..+0.5). Card busy
+  is only usable with segments >= ~10 s (1-s lines).
+- Proof (lanes/live.md): livealt1, PLACED_FILLS alternating every 120 frames: B-A +1.7..+2.3 ms/f, waits +4 ms;
+  livefill1 (one B block f1900-2600) hid it (-0.4 ms/f). Prefer alternating schedules (every 96-160 frames, settle 16-32).
+- Offline A/A check of the split: fake live lines injected into an old run log (the lane's scratch live_judge_test.py).
 
 ## Capture and analysis
 | Script | Usage | Status |

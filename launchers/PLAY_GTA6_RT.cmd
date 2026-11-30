@@ -16,7 +16,7 @@ set VICTORY_CAPTURE=
 set VICTORY_RELAY=2
 set GAMELOCK_PRIO=0
 set VICTORY_DLSS=quality
-rem FG off until play-rt6 (lead 11-29 16:45: on play-rt5 FG renders 14 fps to show 28; off renders 24)
+rem FG off by default (play-rt6: FG now costs only +4-7 ms, but rendered fps with FG is still below 20 on RT bursts). FG launcher: PLAY_GTA6_RT_FG.cmd
 set VICTORY_FRAMEGEN=0
 set VICTORY_BVH_BUILDER=1
 rem The title has its own hang watchdog: a stall of 20-30 s (the ray-tracing builder right after the world loads,
@@ -30,7 +30,10 @@ rem Room for the ray-tracing builder's memory, reserved at start (without it: st
 set VICTORY_ARENAS_MB=2048
 set VICTORY_PLACED_ORDER=1
 set VICTORY_PLACED_FILLS=1
-set PLAY_REF=local/play-rt5
+set VICTORY_TEX_BY_ADDRESS=0
+set VICTORY_MAP_FAST=2
+set VICTORY_XMEM_RT_LOW=1
+set PLAY_REF=local/play-rt8
 cd /d %USERPROFILE%\gta\ext
 echo Starting GTA VI: correct-ray-tracing build (experimental, slow).
 "C:\Program Files\Git\bin\bash.exe" $HOME/gta/harness/play_vg6.sh >> %USERPROFILE%\gta\ext\run_play_rt.log 2>&1

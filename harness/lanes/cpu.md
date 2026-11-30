@@ -30,3 +30,12 @@ Laptop lane name: cpuov ("cpu" collides with locks/cpu.lock). Tool: scratchpad w
 - prep 21.0/23.0 vs A 23.8-26.4 (5 runs); watch 5.7/5.9 vs 7.9-8.9; kernel askings 5.3 -> 2.85 ms/f,
   5550 -> 1900 MB/f (count ~390 both: the megabytes fall, as the author found).
 - Picture: K16 pairwise SSIM A~B min 0.860 within same-build spread (0.804 rtpfill .. 0.932 ownam); black <=0.3.
+- User save (world+150, FG off): A ownau 67.6/50.2 ms/f (w90 93.8/79.3, worst 97.8/94.0); B ownbu 63.2/52.0
+  (w90 115.1/100.9, worst 131.6/111.3). prep A 34.9/27.9, B 29.1/27.6; watch 10.2/8.1 vs 7.1/6.7; askings
+  5.65/3.71 -> 2.48/2.51 ms/f. B's worse windows are card-led ("on the GPU" 73-107 ms, prep 16-42), as in Cause 2.
+- Open: the load-transition window B 3680 (ownbu1: one frame, prep 653 ms, refreshes 226 ms, askings 28 ms) and 265
+  vs A 168/138 ms/f. Before the judge window; n=2, not read further.
+## Verdict (19:25)
+- #1062 does what it says: kernel askings -50 % (MB 5550 -> 1900 a frame), watch -2..3 ms/f, prep -1.5..3 ms/f.
+  ms/f within noise (menu 41.3 vs base median 42.5 over 5; user 57.6 vs 58.9); the user save's worst windows are card
+  and texture streaming, which this does not touch. Pictures equal. Candidate for play-rt6 after a look at the load stall.

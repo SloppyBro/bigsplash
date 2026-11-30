@@ -44,7 +44,6 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
 - trustno1 9e61270f (#1579) FG "upscaled 3D scene opens the movie gate" -> sent to the FG lane (likely our FG 1.00 bug).
 - trustno1 532127a7 s_min/s_max set SCC; 17949795 constant table starts after instructions; c4cc5453 + 42aa872a quad reads in divergent flow (4c164220 was reverted); 3b864508 two-term address lowering; 9bba2a20 wave64 wave-wide fallback. Translator correctness: one batch, card tests + T3.
 - trustno1 c380bc46/437aa655 "WHAT LIMITS FPS" box (tooling idea for our speed lane).
-- neverresetbr/ICONIC-GDK-NVIDIA (new 11-29 01:27, VIctory-NVIDIA + 3 changes, squashed so no per-change diffs): missing-shader wait capped 500 -> 80 ms (no multi-second freezes), faster memory copies / less lock contention, bigger memory budget on 16 GB cards. Its preset runs the Series X profile with DLSS Performance (1080p -> 1440p): look at how the X profile gets the upscaler there (our X run had no FFX context, DLSS idle).
 - Left from H4: VIctory #3647, trustno1 #1407.
 ## Open PRs worth a look (11-29 10:00)
 - RT: VIctory #3806 (guard BVH node loads, split box/triangle by node type), #3822 (divergent aggregated atomic per host half, wave64: our hit-counter class), #3818 (tests: sparse BVH reads); VIctory-NVIDIA #2049 (RT reserve settle-decay, sparse copy_stale fast path).
@@ -61,3 +60,22 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
 ## PastiiJay/klbf-lab (checked 11-29 18:30; 414 stars, ~121 contributors, already on our SLOW watch list)
 - A product layer more than an engine fork: launcher with save manager, start straight from a chosen save (skips menus), F10 settings in game, F11 restart, report-a-bug zip, NVIDIA/AMD/Intel upscalers (DLSS/FSR/XeSS), Linux/Proton setup. Main dev card is an RX 9070 XT; no RT ("rooms too dark ... without ray tracing").
 - Ideas for us: (1) F10 in-game settings = our T-livetoggle lane; (2) "shaders kept from one version to the next" (pipeline cache carried across builds: fewer cold-cache runs for our A/Bs); (3) a shared fps measurement method + 5-min hands-off bench from one spot with locked input (docs/klbf/MEASUREMENT.md, tools/fps-session.py, BENCH-BM-V1) -> compare with our judge; (4) Memory Light: give idle memory back to Windows sooner (out-of-memory, not fps).
+## Upstream check 11-30 08:00 (since 11-29 21:00)
+- XMem / address space: VIctory-NVIDIA #3767 (title reservations placed where our own walk finds room: same class as our XMEM_RT_LOW fix), #3760 (guard/alias VirtualProtect out of the GUARDS mutex + batching: our address-space lock contention), #3779 (write-watch refusals hiding new allocations), #3756/#3762 (write-watch epochs / refresh fusing). -> xmem lane / next batch.
+- Resolution / Series X: VIctory-NVIDIA main 22:50 "native size: monitors <1440 lines or taller than 16:9 get 2560x1440 (start crash fix)", #3774 (Series X startup with explicit 1080p output), #3755 (bars instead of stretch in other-proportion windows). -> res lane.
+- Correctness: #3759 (read VCCZ after scalar writes to VCC: translator), #3776 (alias copy layouts remade when the source texture changed), #3780 (waiting 1D/3D/cube slots show a gray stand-in, not black), VIctory #3870 (capped heap keeps 2^18 dynamic slots), #3871 (indirect mesh grids whole), #3865 (deserialized graphics pipelines). -> upstream batch.
+- CPU: VIctory #3487/#3484/#3396 (submission heap steps, bindless fast-skip, pipeline-creation overhead). Preload fix (VIctory-NVIDIA main 22:50, #3156).
+- Releases: VIctory-NVIDIA v2026.11.29.04/.05 (hotfixes). miranda/ICONIC unchanged since yesterday; klbf-lab small updates.
+## foxhound (readmet3xt-lab, 402 stars) since 11-28, checked 11-30 08:45
+- Correctness: GPU particle emitters translate (widened) instead of being dropped (11-30 06:50); water: no dark blocks on 32-lane cards, light programs' tiles all lit (11-30 00:10); small UAV textures get host copies with their views (terrain page table; 11-30 00:10, near our by-address texture finding); NVIDIA exact host forms for max/min/med3 + legacy product (VICTORY_HOST_FLOAT, 11-30 06:50); aliasing barrier only for block-cut textures (11-29 18:25).
+- Speed/CPU: card compare/rehash batched in one dispatch (VICTORY_CARD_BATCH, on), write watch asked beside the first steps (ASK_FIRST), prepare the next submission while one is sent (SUBMIT_SPLIT, off).
+- VRAM: textures without card room go into free space of card blocks before PC memory; tightest-hole texture pool.
+- FG: FSR 3 frame generation (AMD) + letterbox rect; tearing-mode presents for FG.
+## Whiplash-NVIDIA (ext/whiplash_src, partial copy: top-level src only; base trustno1 VIctory-NVIDIA ~11-27/28 + CGBJ pieces; no red flags: containment = 2 firewall block rules for its exe)
+- RT builder: VICTORY_PRIORITY_READBACK (host.rs:13206, on): GetBVHCompactedSize read-backs on a fast copy queue ahead of relay; we also lack trustno1 801070ae BVH_SIZE_ANSWER (#718). -> builder/xlate lane, H5.
+- VRAM: residency.rs (4-tier manager; unmaps top mips of sparse textures before evicting; tiles.rs SPARSE_ALL_2D), sparse_buf.rs VICTORY_SPARSE_WINDOWS. -> Series X / VRAM fit.
+- gpu_owned.rs VICTORY_GPU_RESIDENT (GPU-written pieces stay in VRAM, CPU touch pulls back via NOACCESS trap; high risk, big CPU win). -> UMA plan.
+- nanmeter.rs VICTORY_NAN_METER/NAN_ORIGIN: per-pipeline/per-instruction NaN/Inf counters -> diagnostic for the rainbow face's source.
+- gpu_ro.rs (extends trustno1 shadow.rs GPU_READONLY list), written.rs no-store rule, depth.rs pipeline-worker stack guard.
+- dakisback2/VIctory-Nvidia-Linux: opt-in hardware DXR ray tracing path (VICTORY_HW_RT), found via the Whiplash review 11-30. Not on our watch list yet: read for the RT speed stream (native DXR instead of emulated walkers).
+- CAUTION (user 11-30 09:20): people report the Whiplash port crashes ~2 min in and has memory issues. Treat its ideas as unproven: port only with our own gates, smokes and >=2 user-save runs past 2 min; memory-related ideas (residency.rs, GPU_RESIDENT, SPARSE_WINDOWS) are higher risk.

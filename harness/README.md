@@ -7,7 +7,8 @@ of the translation layer on the CGBJ base (local/cgbase in ext/victory-gta6). Pr
 | File | What it is | Owner |
 |---|---|---|
 | STATUS.md | Current state: builds, lanes, open issues, the rules every lane follows | lead |
-| PRIORITIES.md | The plan: goal, how we work, streams in order, builds, decisions | lead |
+| PLAN.md | The plan: areas A-H, next bundle, order of work (start here) | lead |
+| PRIORITIES.md | Goal, how we work, builds, settled decisions | lead |
 | SCORECARD.md | What the user sees: symptoms and their state (resolved as streams land) | lead |
 | HARVEST.md | Upstream picks and ideas, ranked, with verdicts | lead |
 | LEAD_BACKLOG.md | The lead's ranked open items | lead |

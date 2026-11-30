@@ -1,13 +1,15 @@
 # STATUS (lead only; short). Rewritten 2026-11-29 19:00. Older: archive/STATUS_until_11-29.md.
 Read first: README.md. Plan: PRIORITIES.md. Symptoms: SCORECARD.md. Backlog: LEAD_BACKLOG.md. Upstream: HARVEST.md.
 
-## Now
-- Focus: RT correctness (lane rtc). play-rt6 being gated (lane fgpace). Live toggles being built (lane live).
-- Finishing then stopping: cpu (#1062 A/B). Paused: res (resolution + Series X).
-- The user plays at times: PLAY_GTA6_RT.cmd -> play-rt5, FG off. Never kill a game you didn't start.
+## Now (updated 11-30 13:30)
+- Play build: play-rt8 a0c60baa (PLAY_GTA6_RT.cmd FG off, PLAY_GTA6_RT_FG.cmd FG on; PLAY_GTA6_RT6.cmd fallback).
+- Plan: PLAN.md (areas A-H). In flight: play-rt9 bundle (5d4f8167 = play-rt8 + H5 + BVH_SIZE_ANSWER + list trail) on
+  hold for a face-colour regression (magenta/green/rainbow faces), bisect running; switch-defaults lane (cg-defaults
+  slower, finding which setting). Next: resolution + Series X.
+- The user plays/watches at times: never kill a game you didn't start; Defender real-time scanning is off (user 11-30).
 
 ## Open known issues (by system; symptoms in SCORECARD.md)
-1. RT reads garbage: fault cap used up by f~1100; render-target memory reused for RT data has an unknown writer.
+1. RT builder headers garbage on dynamic structures (compacted size read too early): fixed by BVH_SIZE_ANSWER (in play-rt9).
 2. RT walkers ~3x the console's work per traversal step (directory lookups + raw loads).
 3. VRAM at 14-15 of 15 GB; the texture loader refills what eviction frees.
 4. Series X: title picks its own TAA (no upscaler) unless the S check passes; RT broken there.
@@ -34,3 +36,4 @@ Read first: README.md. Plan: PRIORITIES.md. Symptoms: SCORECARD.md. Backlog: LEA
 - Disk floor 40 GB free on C:. No ambient/gamma hacks; no decryption/protection workarounds; never touch gameos.xvd;
   never commit game data, keys or SDKs. Saves: copies only, under harness/ref.
 - No OS/system settings changes without the user's OK.
+- 11-30 08:19: user opened a browser for a while: ms/f from runs starting now until the user says done are approximate (picture checks fine).

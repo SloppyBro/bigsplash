@@ -898,3 +898,37 @@
   - #228 [OPEN] GPU: the snapshot pool's limit can be raised with VICTORY_SNAPSHOT_POOL_MB
 - 11-29 18:12 DexNom PRs updated:
   - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 11-29 19:28 foxhound:
+  - d871a99 11-29 23:55 Experiments: texture block size and packing, WC_BAR minimum, upload-heap probe
+- 11-29 21:29 DexNom PRs updated:
+  - #130 [CLOSED] Coolfox 16gb
+- 11-29 22:00 DexNom PRs updated:
+  - #230 [OPEN] GPU: typed buffer views off their host copy's elements read a copy of their own
+- 11-29 22:15 DexNom PRs updated:
+  - #231 [OPEN] Shaders: test the VOP3 modifiers of v_cvt_f16_f32 and v_cvt_f32_f16, and drop their unreachable arms
+- 11-29 23:00 DexNom PRs updated:
+  - #232 [OPEN] Shaders: DPP and ds_swizzle_b32 read nothing from source lanes outside EXEC (port of upstream b51011a)
+- 11-29 23:31 DexNom PRs updated:
+  - #233 [OPEN] Shaders: DPP16 row masks name the console's rows in host waves of 32
+- 11-29 23:46 DexNom PRs updated:
+  - #237 [OPEN] docs: what was found running under Linux and Proton
+  - #236 [OPEN] Linux: profiling the runtime under Proton without perf or root
+  - #235 [OPEN] Linux: an LD_PRELOAD shim that lets amdgpu import Wine's memfd sections as userptr
+  - #234 [OPEN] xtask policy: allow .c and .py for small Linux tools
+- 11-30 00:01 trustno1:
+  - 3a9bb049 11-29 15:07 Limit split write-watch probes to their merged page range
+- 11-30 00:17 dgcoolfox:
+  - ea59cc0 11-30 00:12 Merge PR #176: Shaders: read program constant tables from a root SRV, not a per-thread array
+  - 1178d2e 11-29 11:56 Shaders: read program constant tables from a root SRV, not a per-thread array (#140)
+- 11-30 02:03 DexNom PRs updated:
+  - #238 [OPEN] Shaders: a discarded pixel stays a helper of its quad's derivatives (restores part of upstream 77053a0)
+- 11-30 02:18 DexNom PRs updated:
+  - #238 [OPEN] Shaders: a discarded pixel stays a helper of its quad's derivatives (restores part of upstream 77053a0)
+- 11-30 02:48 DexNom PRs updated:
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 04:04 DexNom PRs updated:
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+- 11-30 04:19 DexNom PRs updated:
+  - #241 [OPEN] Shaders: v_cmp_f and v_cmp_tru are the constants false and true (restores upstream 77053a0)
+- 11-30 11:09 DexNom PRs updated:
+  - #242 [OPEN] Perf/opt 01 card reserve

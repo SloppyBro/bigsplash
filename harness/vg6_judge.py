@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vg6_judge.py <label...> [--quick] [--ref DIR] [--no-history] [--json]
+"""vg6_judge.py <label...> [--quick] [--ref DIR] [--no-history] [--json] [--live-warm S] [--live-settle FRAMES]
 
 Judge victory-gta6 runs made by run_vg6.sh (logs ext/vg6_<label>.log, frames ext/shots/vg6_<label>/).
 Per run, one verdict line; then a summary over all runs given (pairwise image agreement, perf spread).
@@ -20,7 +20,8 @@ Per run, one verdict line; then a summary over all runs given (pairwise image ag
 
 Verdict: INVALID (a GPU reset/TDR in the Windows System log during the run), DEAD (crash/device loss/no frames), COLD or
 REMAP (a slow run whose time went to pipeline creation or to the title's memory remapping: no verdict on the code), NOANCHOR, GLITCH (black or garbage over threshold), DIFF (SSIM vs ref under
-threshold), else OK. Thresholds at the top (calibrated by the determinism baseline, see THRESH note).
+threshold), else OK.
+LIVE lines: runs with VICTORY_LIVE_AT / VICTORY_LIVE_FILE changes are split per side (live_split). Thresholds at the top (calibrated by the determinism baseline, see THRESH note).
 Appends 'JUDGE ...' lines to harness/vg6_history.txt unless --no-history.
 """
 import glob, json, os, re, statistics as st, sys
@@ -123,6 +124,18 @@ def parse_log(path):
                 if m:
                     r.setdefault('hist', []).append(dict(t=t, n=int(m.group(1)), p99=float(m.group(4)), worst=float(m.group(5)),
                                                          b=[int(x) for x in m.group(6).split(',')]))
+            elif ' live: ' in line:   # in-run switch changes (VICTORY_LIVE_AT / VICTORY_LIVE_FILE, victory-gpu live.rs)
+                m = re.search(r'live: frame=(\d+) (VICTORY_\w+) (\S+)->(\S+)', line)
+                if m:
+                    r.setdefault('live', []).append(dict(t=t, frame=int(m.group(1)), name=m.group(2), old=m.group(3), new=m.group(4)))
+                elif 'live: start ' in line:
+                    r['live_start'] = dict(re.findall(r'(VICTORY_\w+)=(\S+)', line.split('live: start ', 1)[1].split(' (')[0]))
+            elif "the card's clock per frame" in line:   # ~1 s lines (the live split's card busy)
+                r.setdefault('sec', []).append(dict(t=t, kind='card', idle=num(r'nothing of ours queued ([\d.]+) ms', line)))
+            elif 'preparing per frame, the submitting thread' in line:
+                r.setdefault('sec', []).append(dict(t=t, kind='prep', wait=num(r'([\d.]+) waiting for flights', line)))
+            elif 'steps done on the card instead of waiting for flights' in line:   # refused = waited (e.g. BEHIND_PLACED)
+                r.setdefault('sec', []).append(dict(t=t, kind='steps', refused=num(r'([\d.]+) submissions refused and waited', line)))
             elif 'submissions sent ahead per frame' in line:
                 cur['settle'] = num(r'([\d.]+) ms waiting for the card in them', line)
             elif 'texture refreshes per frame, all threads' in line:
@@ -408,6 +421,123 @@ def resource_summary(res, gpu, t_from, t_to):
     return r
 
 
+LIVE_WARM = 60.0   # live split: s after the first 3D frame before segment 0 counts (world load); --live-warm <s>
+LIVE_SETTLE = 60   # live split: frames after each change left out (its own transient); --live-settle <frames>
+LIVE_SEG0 = 20.0   # live split: segment 0 (before the first change, next to the world load) counts only if this long (s)
+
+
+def live_split(r, L, files):
+    """In-run A/B (VICTORY_LIVE_AT / VICTORY_LIVE_FILE, victory-gpu live.rs): the run is cut at its
+    'live: frame=N VICTORY_X old->new' lines into segments; segments with the same switch values are one side (A = the
+    values at start, then B, C in the order seen). Per segment and side: ms/f from the saved frames' times (exact frame
+    numbers, every 8th frame) with median/p90 of the 8-frame steps; card busy = that ms/f minus the 1-s lines' "nothing
+    of ours queued"; waits = the 1-s preparing lines' "waiting for flights"; prep/gpu/back/settle/watch of the 5-s lines
+    lying wholly inside; black % and luma of up to 12 saved frames; best real-scene scores (window, cell, ...). Left out:
+    frames before world+LIVE_WARM s, the first LIVE_SETTLE frames after each change, and a segment 0 shorter than LIVE_SEG0 s. Sets r['live_lines']."""
+    ch = L.get('live') or []
+    if not ch or not L['world'] or not L['saved']:
+        return
+    w_t, w_f = L['world']
+    saved = sorted((n, t) for n, t in L['saved'].items() if n > w_f)
+    if len(saved) < 4:
+        return
+    state = dict(L.get('live_start') or {})
+    for c in ch:
+        state.setdefault(c['name'], c['old'])
+    warm_f = next((n for n, t in saved if t >= w_t + LIVE_WARM), saved[-1][0])
+    segs, lo, cur = [], warm_f, dict(state)
+    for f in sorted({c['frame'] for c in ch}):
+        segs.append((lo, f, dict(cur)))
+        for c in ch:
+            if c['frame'] == f:
+                cur[c['name']] = c['new']
+        lo = max(f + LIVE_SETTLE, warm_f)
+    segs.append((lo, saved[-1][0] + 1, dict(cur)))
+    sides = {}
+    for _, _, s in segs:
+        sides.setdefault(tuple(sorted(s.items())), chr(ord('A') + len(sides)))
+    sec = L.get('sec') or []
+
+    def stats(parts):
+        """parts: lists of saved frames [(n, t)], one per segment -> dict."""
+        span = sum(p[-1][1] - p[0][1] for p in parts)
+        nfr = sum(p[-1][0] - p[0][0] for p in parts)
+        if nfr <= 0:
+            return None
+        steps = sorted((b[1] - a[1]) * 1000 / (b[0] - a[0]) for p in parts for a, b in zip(p, p[1:]) if b[0] > a[0])
+        d = dict(ms=span * 1000 / nfr, med=steps[len(steps) // 2], p90=steps[min(len(steps) - 1, int(0.9 * len(steps)))],
+                 frames=nfr, secs=span)
+
+        def inside(t, dur):
+            return any(p[0][1] + dur <= t <= p[-1][1] for p in parts)
+        idle = [x['idle'] for x in sec if x['kind'] == 'card' and x['idle'] is not None and inside(x['t'], 1.0)]
+        wait = [x['wait'] for x in sec if x['kind'] == 'prep' and x['wait'] is not None and inside(x['t'], 1.0)]
+        refused = [x['refused'] for x in sec if x['kind'] == 'steps' and x['refused'] is not None and inside(x['t'], 1.0)]
+        d['refused'] = st.mean(refused) if refused else None
+        d['card'] = d['ms'] - st.mean(idle) if idle else None
+        d['waits'] = st.mean(wait) if wait else None
+        fl = [f for f in L['frames'] if inside(f['t'], 5.0)]
+        if fl:
+            tot = sum(f['fps'] for f in fl) or 1
+            for k in ('prep', 'gpu', 'back', 'settle', 'watch'):
+                d[k] = sum(f['fps'] * (f.get(k) or 0) for f in fl) / tot
+        d['n5'] = len(fl)
+        ns = [n for p in parts for n, _ in p]
+        pick = ns[::max(1, len(ns) // 12)][:12]
+        ims = [im for im in (load(files[n]) for n in pick if n in files) if im is not None]
+        if ims:
+            d['black'] = st.mean(black_pct(im) for im in ims)
+            d['luma'] = st.mean(float(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)[::4, ::4].mean()) for im in ims)
+        sc = {}
+        for n in ns:
+            for k, v in (L.get('scn_by_frame') or {}).get(n, {}).items():
+                sc[k] = max(sc.get(k, -1), v)
+        d['scn'] = sc
+        return d
+
+    def fmt(d):
+        if not d:
+            return 'no frames'
+
+        def g(k, f='.1f'):
+            return '-' if d.get(k) is None else format(d[k], f)
+        s = (f"{g('ms')} ms/f (med {g('med')} p90 {g('p90')}, {d['frames']} frames {d['secs']:.0f}s) | card {g('card')} "
+             f"waits {g('waits')} refused/f {g('refused', '.2f')} | prep {g('prep')} gpu {g('gpu')} back {g('back')} settle {g('settle')} watch {g('watch')} "
+             f"({d['n5']} 5-s lines) | black {g('black', '.2f')}% luma {g('luma')}")
+        if d['scn']:
+            s += ' | scn ' + ' '.join(f"{k}:{v:.3f}" for k, v in sorted(d['scn'].items()))
+        return s
+
+    lines, per_side = [], {}
+    names = {c['name'] for c in ch}
+    for i, (lo, hi, s) in enumerate(segs):
+        part = [x for x in saved if lo <= x[0] < hi]
+        side = sides[tuple(sorted(s.items()))]
+        if len(part) < 3 or (i == 0 and part[-1][1] - part[0][1] < LIVE_SEG0):
+            lines.append(f"LIVE {r['label']} seg{i} {side} f{lo}-{hi}: too short (left out; segment 0 needs {LIVE_SEG0:.0f} s)")
+            continue
+        per_side.setdefault(side, []).append(part)
+        t0, t1 = part[0][1] - w_t, part[-1][1] - w_t
+        lines.append(f"LIVE {r['label']} seg{i} {side} f{part[0][0]}-{part[-1][0]} (world+{t0:.0f}..{t1:.0f}s): {fmt(stats([part]))}")
+    res = {}
+    for key, side in sides.items():
+        if side not in per_side:
+            continue
+        res[side] = stats(per_side[side])
+        vals = ' '.join(f"{k}={v}" for k, v in key if k in names)
+        lines.append(f"LIVE {r['label']} side {side} [{vals}] {len(per_side[side])} seg: {fmt(res[side])}")
+    if res.get('A') and res.get('B'):
+        a, b = res['A'], res['B']
+
+        def dd(k):
+            return '-' if a.get(k) is None or b.get(k) is None else f"{b[k] - a[k]:+.1f}"
+        lines.append(f"LIVE {r['label']} B-A: ms/f {dd('ms')} med {dd('med')} p90 {dd('p90')} card {dd('card')} "
+                     f"waits {dd('waits')} refused/f {dd('refused')} prep {dd('prep')} gpu {dd('gpu')} black {dd('black')} luma {dd('luma')}")
+    r['live_sides'] = {k: {kk: (round(vv, 2) if isinstance(vv, float) else vv) for kk, vv in v.items()}
+                       for k, v in res.items() if v}
+    r['live_lines'] = lines
+
+
 def judge_run(label):
     logp = os.path.join(EXT, f'vg6_{label}.log')
     shots = os.path.join(EXT, 'shots', f'vg6_{label}')
@@ -635,6 +765,8 @@ def judge_run(label):
                 if scene == 'credits':
                     continue
                 v = scene_score(im, ri)
+                pf = L.setdefault('scn_by_frame', {}).setdefault(n, {})   # (the live split's per-side scene scores)
+                pf[scene] = max(pf.get(scene, -1), v)
                 if v > best_s.get(scene, (-1,))[0]:
                     best_s[scene] = (round(v, 3), n)
         r['real_scene'] = best_s
@@ -673,6 +805,11 @@ def judge_run(label):
                 cs.append((o, round(max(sc), 3)))
         if cs:
             r['credits'] = cs
+    if L.get('live'):   # in-run A/B: per-side stats (never lose a verdict to it)
+        try:
+            live_split(r, L, files)
+        except Exception as e:
+            r['live_lines'] = [f"LIVE {label} split failed: {type(e).__name__}: {e}"[:200]]
     # verdict
     why = []
     if L['devlost']:
@@ -888,6 +1025,15 @@ def main():
         return
     global QUICK
     QUICK = '--quick' in args
+    global LIVE_WARM, LIVE_SETTLE
+    for opt in ('--live-warm', '--live-settle'):   # the live split's warm-up (s after world) and settle (frames)
+        if opt in args:
+            i = args.index(opt)
+            if opt == '--live-warm':
+                LIVE_WARM = float(args[i + 1])
+            else:
+                LIVE_SETTLE = int(args[i + 1])
+            del args[i:i + 2]
     while '--ignore-tdr' in args:   # --ignore-tdr <label>:<why>
         i = args.index('--ignore-tdr')
         lab, _, why = args[i + 1].partition(':')
@@ -921,6 +1067,7 @@ def main():
                 lines.append(SC.score_line(r['label'], sc, bl, b if bl != r['label'] else None))
         except Exception as e:
             lines.append(f"SCORE {r['label']} failed: {e!r}")
+        lines += r.get('live_lines', [])
     lines += (summary(rs) if len(rs) > 1 else [])
     for l in lines:
         print(l)
