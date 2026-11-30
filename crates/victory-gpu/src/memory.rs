@@ -1836,6 +1836,8 @@ mod bfaults {
         low: BTreeMap<u64, u32>,
         /// By console instruction (`VICTORY_FAULT_SITE`, byte offset mod 8 KiB) and class: notes.
         sites: HashMap<(u32, usize), u64>,
+        /// By console instruction and the address's bits 32-39 (`VICTORY_FAULT_PROBE`): notes.
+        high: BTreeMap<(u32, u64), u64>,
     }
 
     #[derive(Default)]
@@ -1892,6 +1894,56 @@ mod bfaults {
         tracing::info!(
             target: "bfault",
             "bfault_instances frame={frame} at={at:#x} n={n} masked={masked} null={null} readable={heap} in_0x3xxxxxxxx={shifted} (<<3 readable {shifted_there}) other={other} e.g. [{}]",
+            some.join(",")
+        );
+        roots(frame, &bytes);
+    }
+
+    /// Where the instances' structures live (the GPU-only heap 0x1c00000000.., the CPU heap
+    /// 0x1800000000.., other title memory below) and what the top-level stage's node load
+    /// (190fbf0e 0x4b24: structure + ((dword 12 of the header & 0x3fffffff) >> 3 << 6)) names
+    /// from the header as the CPU has it: committed, in [0x300000000, 0x400000000), other.
+    fn roots(frame: u64, bytes: &[u8]) {
+        let mut region = [0u32; 4];
+        let mut root = [[0u32; 4]; 4];
+        let mut some: Vec<String> = Vec::new();
+        for d in bytes.chunks_exact(64) {
+            let w12 = u32::from_le_bytes(d[48..52].try_into().unwrap_or_default());
+            let blas = u64::from_le_bytes(d[56..64].try_into().unwrap_or_default());
+            if w12 >> 24 == 0 || blas == 0 {
+                continue;
+            }
+            let r = match blas {
+                0x1c_0000_0000..0x20_0000_0000 => 0,
+                0x18_0000_0000..0x1c_0000_0000 => 1,
+                0x1_0000_0000..0x18_0000_0000 => 2,
+                _ => 3,
+            };
+            region[r] += 1;
+            if !crate::texture::committed((blas + 48) as *const u8, 4) {
+                continue;
+            }
+            let mut h = [0u8; 4];
+            crate::host::copy_mapped(h.as_mut_ptr(), (blas + 48) as *const u8, 4, false);
+            let h = u32::from_le_bytes(h);
+            let node = blas.wrapping_add((u64::from(h & 0x3fff_ffff) >> 3) << 6);
+            let c = if h & 0x3fff_ffff == 0 {
+                0
+            } else if crate::texture::committed(node as *const u8, 16) {
+                1
+            } else if (0x3_0000_0000..0x4_0000_0000).contains(&node) {
+                2
+            } else {
+                3
+            };
+            root[r][c] += 1;
+            if c >= 2 && some.len() < 8 {
+                some.push(format!("{blas:#x}+h{h:#x}->{node:#x}"));
+            }
+        }
+        tracing::info!(
+            target: "bfault",
+            "bfault_roots frame={frame} structures gpuheap/cpuheap/title/other={region:?} root by region [zero,committed,in_0x3,other]={root:?} e.g. [{}]",
             some.join(",")
         );
     }
@@ -1973,6 +2025,9 @@ mod bfaults {
                 let sec = &mut self.sections[s];
                 if crate::memory::site_on() {
                     *sec.sites.entry((site, class)).or_insert(0) += 1;
+                    if std::env::var_os("VICTORY_FAULT_PROBE").is_some() {
+                        *sec.high.entry((site, page >> 16)).or_insert(0) += 1;
+                    }
                 }
                 sec.counts[class] += 1;
                 sec.distinct[class].insert(page);
@@ -2035,6 +2090,13 @@ mod bfaults {
                     let top: Vec<String> =
                         by.iter().take(16).map(|((site, c), n)| format!("{:#x}:{}={:.1}", site << 2, NAMES[*c], *n as f64 / frames)).collect();
                     tracing::info!(target: "bfault", "bfault_site frame={frame} section={k} prog={} sites=[{}]", sec.name, top.join(","));
+                    if !sec.high.is_empty() {
+                        let high: Vec<String> = std::mem::take(&mut sec.high)
+                            .into_iter()
+                            .map(|((site, hi), n)| format!("{:#x}:hi{hi:#x}={n}", site << 2))
+                            .collect();
+                        tracing::info!(target: "bfault", "bfault_probe frame={frame} section={k} prog={} [{}]", sec.name, high.join(","));
+                    }
                 }
                 tracing::info!(
                     target: "bfault",

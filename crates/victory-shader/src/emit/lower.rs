@@ -4146,6 +4146,9 @@ impl<'a> Lower<'a> {
         // every node of every ray would be most of what a trace does.
         let zero = k(self, 0);
         let mut missing = self.s.m.cmp(c, pred::EQ, copy, zero);
+        if super::fault_site() && super::fault_probe(self.x.native.code.len(), self.site) {
+            missing = self.s.m.bool(true);
+        }
         if let Some(g) = guard {
             missing = self.s.m.bin(c, Bin::And, missing, g);
         }
