@@ -88,6 +88,7 @@ fn build() -> [u8; 32] {
             "VICTORY_WATER_ALL_WRITE",
             "VICTORY_FAULT_SITE",
             "VICTORY_FAULT_PROBE",
+            "VICTORY_EARLY_DEPTH",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');

@@ -2096,6 +2096,22 @@ impl<'a> Lower<'a> {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
         });
+        // The console tests depth before the program runs (DB_SHADER_CONTROL
+        // DEPTH_BEFORE_SHADER): occluded pixels never write memory.
+        if let StageIo::Ps {
+            db_shader_control, ..
+        } = &x.native.io
+        {
+            let writes_memory = insts().any(|i| {
+                let n = i.name();
+                !n.starts_with("ds_")
+                    && !n.starts_with("scratch_")
+                    && (n.contains("store") || n.contains("atomic"))
+            });
+            if super::early_depth(*db_shader_control, writes_memory) {
+                s.flags |= flags::EARLY_DEPTH;
+            }
+        }
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
