@@ -204,6 +204,15 @@ pub fn builder_fences() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BVH_FENCES").is_none_or(|v| v != "0"))
 }
 
+/// `VICTORY_FAULT_SITE=1` (diagnostics, part of the translation: the shader
+/// cache keys on it): a fault note carries, above the page number's 21 bits,
+/// bits 2-12 of the byte offset of the console instruction that found the
+/// page empty, so the host tells which load it was (builder lane, `bfault_site`).
+pub fn fault_site() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SITE").is_ok_and(|v| v == "1"))
+}
+
 /// Whether a host wave notes each page without a copy once
 /// (`VICTORY_FAULT_NOTES_WAVE`, on; `=0`: each lane its own), see
 /// `Lower::memory_entry`.

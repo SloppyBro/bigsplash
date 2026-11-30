@@ -316,6 +316,8 @@ struct Lower<'a> {
     root_copy: Option<V>,
     /// Whether the page [`Lower::memory`] last looked for has a copy.
     page_there: Option<V>,
+    /// The byte offset of the console instruction being lowered (`VICTORY_FAULT_SITE`).
+    site: u32,
     /// The looks in the directory of title memory that loads of a program
     /// that walks have made so far ([`Lower::memory_near`]), in the order
     /// they were lowered.
@@ -2358,6 +2360,7 @@ impl<'a> Lower<'a> {
             coherent: HashSet::new(),
             root_copy: None,
             page_there: None,
+            site: 0,
             looks: Vec::new(),
             idom: None,
             ordered: if x.native.stage == HwStage::Ps {
@@ -4174,13 +4177,19 @@ impl<'a> Lower<'a> {
         let place = self.s.m.bin(c, Bin::Shl, place, k2);
         let void = self.s.t.void;
         let mask = self.s.m.i8(1);
+        let noted = if super::fault_site() {
+            let site = k(self, (self.site >> 2 & 0x7ff) << 21);
+            self.s.m.bin(c, Bin::Or, page, site)
+        } else {
+            page
+        };
         self.s.op(
             c,
             "rawBufferStore.i32",
             Attr::NoUnwind,
             void,
             140,
-            &[faults, place, iu, page, iu, iu, iu, mask, align],
+            &[faults, place, iu, noted, iu, iu, iu, mask, align],
         );
         if let Some(once) = once {
             self.end_guarded(once, &[]);
@@ -6926,6 +6935,7 @@ impl<'a> Lower<'a> {
     fn inst_one(&mut self, b: usize, i: usize) -> Result<(), Stop> {
         let inst: &'a Inst = &self.x.p.blocks[b].insts[i];
         let offset = inst.machine.offset;
+        self.site = offset as u32;
         let name = inst.name();
         self.local_ok = name.starts_with("s_bcnt1_i32_")
             || name.starts_with("s_ff1_i32_")

@@ -172,6 +172,11 @@ pub(crate) fn title_mapped(at: u64, pages: usize, mapped: bool) {
     bfaults::note_mapping(at, pages, mapped);
 }
 
+/// `VICTORY_FAULT_SITE` (translation): fault notes carry their instruction.
+pub(crate) fn site_on() -> bool {
+    victory_shader::emit::fault_site()
+}
+
 /// Sections of the faults' buffer: the halves above, or with
 /// `VICTORY_BUILDER_FAULTS=1` (diagnostics) one per program ([`bfaults`]).
 fn sections() -> usize {
@@ -969,14 +974,16 @@ impl Memory {
         let mut pages = Vec::new();
         let mut read = std::collections::HashSet::new();
         #[cfg(feature = "diagnostics")]
-        let mut noted = Vec::new();
+        let mut sites = Vec::new();
         for i in (1..MEMORY_FAULTS as usize * sections()).filter(|i| i % MEMORY_FAULTS as usize != 0) {
             // SAFETY: inside the faults' mapping; the GPU may be writing,
             // a number missed now is written again next frame.
             let at = unsafe { self.faults.1.add(i) };
             // SAFETY: as above.
-            let page = unsafe { at.read_volatile() };
-            if page != 0 {
+            let noted = unsafe { at.read_volatile() };
+            if noted != 0 {
+                // (`VICTORY_FAULT_SITE`: the console instruction above the page's 21 bits.)
+                let (page, _site) = if victory_shader::emit::fault_site() { (noted & (MEMORY_PAGES - 1), noted >> 21) } else { (noted, 0) };
                 pages.push(u64::from(page));
                 let section = i / MEMORY_FAULTS as usize;
                 #[cfg(feature = "diagnostics")]
@@ -988,7 +995,7 @@ impl Memory {
                 }
                 #[cfg(feature = "diagnostics")]
                 if bfaults::on() {
-                    noted.push((section, u64::from(page)));
+                    sites.push((section, u64::from(page), _site));
                 }
                 // SAFETY: as above.
                 unsafe { at.write_volatile(0) };
@@ -997,7 +1004,7 @@ impl Memory {
         #[cfg(feature = "diagnostics")]
         if bfaults::on() {
             // Before any is given a place: what each was when found empty.
-            let classes: Vec<(usize, u64, usize)> = noted.iter().map(|&(s, p)| (s, p, self.bf_class(p))).collect();
+            let classes: Vec<(usize, u64, usize, u32)> = sites.iter().map(|&(s, p, site)| (s, p, self.bf_class(p), site)).collect();
             self.bf.frame(self.frame, &classes);
         }
         if zero_pages() {
@@ -1826,6 +1833,8 @@ mod bfaults {
         distinct: [HashSet<u64>; CLASSES],
         /// Low pages by how often noted.
         low: BTreeMap<u64, u32>,
+        /// By console instruction (`VICTORY_FAULT_SITE`, byte offset mod 8 KiB) and class: notes.
+        sites: HashMap<(u32, usize), u64>,
     }
 
     #[derive(Default)]
@@ -1953,14 +1962,17 @@ mod bfaults {
         }
 
         /// The faults read at the start of `frame`: (section, page, class).
-        pub(super) fn frame(&mut self, frame: u64, noted: &[(usize, u64, usize)]) {
+        pub(super) fn frame(&mut self, frame: u64, noted: &[(usize, u64, usize, u32)]) {
             self.ensure();
             if self.from == 0 {
                 self.from = frame;
             }
             self.frames += 1;
-            for &(s, page, class) in noted {
+            for &(s, page, class, site) in noted {
                 let sec = &mut self.sections[s];
+                if crate::memory::site_on() {
+                    *sec.sites.entry((site, class)).or_insert(0) += 1;
+                }
                 sec.counts[class] += 1;
                 sec.distinct[class].insert(page);
                 if class == NEAR_NULL || class == LOW {
@@ -2016,6 +2028,13 @@ mod bfaults {
                     .into_iter()
                     .flat_map(|c| pick(c, 3).into_iter().map(move |p| format!("{}:{:#x}", NAMES[c], p << 16)))
                     .collect();
+                if !sec.sites.is_empty() {
+                    let mut by: Vec<((u32, usize), u64)> = sec.sites.drain().collect();
+                    by.sort_by(|a, b| b.1.cmp(&a.1));
+                    let top: Vec<String> =
+                        by.iter().take(16).map(|((site, c), n)| format!("{:#x}:{}={:.1}", site << 2, NAMES[*c], *n as f64 / frames)).collect();
+                    tracing::info!(target: "bfault", "bfault_site frame={frame} section={k} prog={} sites=[{}]", sec.name, top.join(","));
+                }
                 tracing::info!(
                     target: "bfault",
                     "bfault frame={frame} section={k} prog={} reads={} uses={:.1} pages={:.1} [{}] low=[{}] uncommitted=[{}] unmapped=[{}] other=[{}]",
