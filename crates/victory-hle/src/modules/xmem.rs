@@ -91,76 +91,90 @@ const DIRECTORY_REACH: usize = 1 << 37;
 /// ray-tracing builder's packed structures are streamed into it.
 const RT_HEAP: usize = 16 << 30;
 
-/// `VICTORY_XMEM_RT_LOW`: the place held for the title's GPU-only heap (bright lane 11-30).
-/// The heap was placed wherever the first 16 GiB hole from 4 GiB was when the title asked
-/// (after the host device had taken its address space): at 0x1d00000000 in most runs, at
+/// `VICTORY_XMEM_RT_LOW`: places held for the title's two 16 GiB heaps (bright lane 11-30).
+/// The GPU-only heap was placed wherever the first 16 GiB hole from 4 GiB was when the title
+/// asked (after the host device had taken its address space): at 0x1d00000000 in most runs, at
 /// 0x1f00000000..0x2100000000 in some. Its pages above 2^37 are past the directory, so the
 /// builder never finds the packed structures there (0 of ~930 when all of it was above,
 /// ~450 with 4 GiB below): rays miss, ray-traced shadows and occlusion are gone, the picture
-/// is overbright and the walkers cheap. `1`: a placeholder of the heap's size is reserved
-/// top-down in [4 GiB, 2^37) first thing, and handed to the heap's request; `high`: in
-/// [2^37, 2^40) (a test: the bad placement for certain); unset or `0`: off.
+/// is overbright and the walkers cheap. `1`: placeholders of the GPU-only heap (0x801,
+/// flags 0x3) and of the CPU heap the title asks for just before it (0x4, flags 0x21: held
+/// too, or the first place taken pushes it above 2^37, run brlo1) are reserved top-down in
+/// [4 GiB, 2^37) first thing, with the kind and protection the title's own requests make,
+/// and handed to those requests; `high`: the GPU-only heap's in [2^37, 2^40) only (a test:
+/// the bad placement for certain); unset or `0`: off.
 /// shortcut: the directory itself still ends at 2^37 (the page pool lands above it).
-static RT_ROOM: Mutex<usize> = Mutex::new(0);
+static ROOMS: Mutex<[Room; 2]> = Mutex::new([Room { at: 0, protect: PAGE_NOACCESS, gpu: true }, Room {
+    at: 0,
+    protect: PAGE_READWRITE,
+    gpu: false,
+}]);
 
-/// Reserves [`RT_ROOM`] (`VICTORY_XMEM_RT_LOW`); call it before the host device starts.
-pub fn hold_rt_room() {
-    const MEM_TOP_DOWN: u32 = 0x10_0000;
-    let (lowest, highest, top_down) = match std::env::var("VICTORY_XMEM_RT_LOW").ok().as_deref().map(str::trim) {
-        Some("1") => (1usize << 32, DIRECTORY_REACH - 1, MEM_TOP_DOWN),
-        Some("high") => (DIRECTORY_REACH, (1usize << 40) - 1, 0),
-        _ => return,
-    };
-    let mut requirements = MEM_ADDRESS_REQUIREMENTS {
-        LowestStartingAddress: lowest as *mut c_void,
-        HighestEndingAddress: highest as *mut c_void,
-        Alignment: 0,
-    };
-    let mut parameter = MEM_EXTENDED_PARAMETER::default();
-    parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
-    parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
-    // SAFETY: a fresh reservation, as the title's own request for the heap makes it; the
-    // parameter points at `requirements`, which outlives the call.
-    let at = unsafe {
-        VirtualAlloc2(
-            GetCurrentProcess(),
-            std::ptr::null(),
-            RT_HEAP,
-            MEM_RESERVE | MEM_RESERVE_PLACEHOLDER | top_down,
-            PAGE_NOACCESS,
-            &mut parameter,
-            1,
-        )
-    } as usize;
-    if at == 0 {
-        tracing::warn!(error = %std::io::Error::last_os_error(), "the GPU-only heap's place was not held (VICTORY_XMEM_RT_LOW)");
-        return;
-    }
-    *RT_ROOM.lock().unwrap_or_else(|e| e.into_inner()) = at;
-    tracing::info!(
-        at = format_args!("{at:#x}"),
-        end = format_args!("{:#x}", at + RT_HEAP),
-        below_reach = at + RT_HEAP <= DIRECTORY_REACH,
-        "the GPU-only heap's place held from the start (VICTORY_XMEM_RT_LOW)"
-    );
+/// A place held for one of the title's 16 GiB heaps: where (0: none), its host protection,
+/// whether the title's protection has GPU bits.
+struct Room {
+    at: usize,
+    protect: u32,
+    gpu: bool,
 }
 
-/// [`RT_ROOM`] for a request of `size` bytes in `[lowest, highest]` (once); a request of
-/// another size gives it back.
-fn take_rt_room(size: usize, lowest: usize, highest: usize) -> Option<usize> {
-    let mut room = RT_ROOM.lock().unwrap_or_else(|e| e.into_inner());
-    let at = std::mem::take(&mut *room);
-    if at == 0 {
+/// Reserves [`ROOMS`] (`VICTORY_XMEM_RT_LOW`); call it before the host device starts.
+pub fn hold_rt_room() {
+    const MEM_TOP_DOWN: u32 = 0x10_0000;
+    let (lowest, highest, top_down, both) = match std::env::var("VICTORY_XMEM_RT_LOW").ok().as_deref().map(str::trim) {
+        Some("1") => (1usize << 32, DIRECTORY_REACH - 1, MEM_TOP_DOWN, true),
+        Some("high") => (DIRECTORY_REACH, (1usize << 40) - 1, 0, false),
+        _ => return,
+    };
+    let mut rooms = ROOMS.lock().unwrap_or_else(|e| e.into_inner());
+    for room in rooms.iter_mut().take(if both { 2 } else { 1 }) {
+        let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+            LowestStartingAddress: lowest as *mut c_void,
+            HighestEndingAddress: highest as *mut c_void,
+            Alignment: 0,
+        };
+        let mut parameter = MEM_EXTENDED_PARAMETER::default();
+        parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+        parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+        // SAFETY: a fresh reservation, as the title's own request for the heap makes it; the
+        // parameter points at `requirements`, which outlives the call.
+        let at = unsafe {
+            VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                RT_HEAP,
+                MEM_RESERVE | MEM_RESERVE_PLACEHOLDER | top_down,
+                room.protect,
+                &mut parameter,
+                1,
+            )
+        } as usize;
+        if at == 0 {
+            tracing::warn!(gpu = room.gpu, error = %std::io::Error::last_os_error(), "a 16 GiB heap's place was not held (VICTORY_XMEM_RT_LOW)");
+            continue;
+        }
+        room.at = at;
+        tracing::info!(
+            gpu = room.gpu,
+            at = format_args!("{at:#x}"),
+            end = format_args!("{:#x}", at + RT_HEAP),
+            below_reach = at + RT_HEAP <= DIRECTORY_REACH,
+            "a 16 GiB heap's place held from the start (VICTORY_XMEM_RT_LOW)"
+        );
+    }
+}
+
+/// The place held for a placeholder request of `size` bytes with host protection `protect`
+/// (`gpu`: the title's has GPU bits) in `[lowest, highest]`, once.
+fn take_rt_room(size: usize, protect: u32, gpu: bool, lowest: usize, highest: usize) -> Option<usize> {
+    let mut rooms = ROOMS.lock().unwrap_or_else(|e| e.into_inner());
+    let room = rooms.iter_mut().find(|r| r.at != 0 && r.protect == protect && r.gpu == gpu)?;
+    if size != RT_HEAP || room.at < lowest || room.at + RT_HEAP - 1 > highest {
         return None;
     }
-    if size == RT_HEAP && at >= lowest && at + RT_HEAP - 1 <= highest {
-        tracing::info!(at = format_args!("{at:#x}"), "the GPU-only heap is given the place held for it (VICTORY_XMEM_RT_LOW)");
-        return Some(at);
-    }
-    // SAFETY: our own placeholder, nothing in it.
-    unsafe { VirtualFree(at as *mut c_void, 0, MEM_RELEASE) };
-    tracing::warn!(size, "a GPU-only reservation of another size: the place held is given back (VICTORY_XMEM_RT_LOW)");
-    None
+    let at = std::mem::take(&mut room.at);
+    tracing::info!(gpu, at = format_args!("{at:#x}"), "a 16 GiB heap is given the place held for it (VICTORY_XMEM_RT_LOW)");
+    Some(at)
 }
 
 pub extern "system" fn XMemVirtualAlloc(
@@ -217,13 +231,9 @@ pub extern "system" fn XMemVirtualAlloc(
             kind |= MEM_WRITE_WATCH;
         }
     }
-    // `VICTORY_XMEM_RT_LOW`: the title's GPU-only heap gets the place held for it from the start.
-    let held = if constrained
-        && asked & !HOST_PROTECTION != 0
-        && kind == MEM_RESERVE | MEM_RESERVE_PLACEHOLDER
-        && protect == PAGE_NOACCESS
-    {
-        take_rt_room(size, lowest, highest)
+    // `VICTORY_XMEM_RT_LOW`: the title's 16 GiB heaps get the places held for them from the start.
+    let held = if constrained && kind == MEM_RESERVE | MEM_RESERVE_PLACEHOLDER {
+        take_rt_room(size, protect, asked & !HOST_PROTECTION != 0, lowest, highest)
     } else {
         None
     };
