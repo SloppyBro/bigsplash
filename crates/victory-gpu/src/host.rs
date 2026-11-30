@@ -2436,7 +2436,10 @@ struct Deferred {
     /// Textures the list samples with no upload of its own recorded (their
     /// staging buffer was clean): uploaded in the prelude if the
     /// submission's check finds them written ([`crate::texture::late_uploads`]).
-    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)>,
+    /// With the title texture (one the card wrote in another list by then is
+    /// left out, [`crate::texture::card_wrote_elsewhere`]), and whether it is a
+    /// first upload, made whether or not the check finds it written.
+    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, bool)>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -7180,8 +7183,15 @@ impl HostList {
         // Textures the submission's check found written that the list
         // recorded no upload of ([`crate::texture::late_uploads`]): taken
         // here, in submission order, so later lists do not upload them again.
-        let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>)> =
-            std::mem::take(&mut self.deferred().late_uploads).into_iter().filter(|(staging, _)| staging.take_late()).collect();
+        let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, bool)> =
+            std::mem::take(&mut self.deferred().late_uploads)
+                .into_iter()
+                .filter(|(staging, _, resource, first)| {
+                    (*first || staging.take_late())
+                        && !crate::texture::card_wrote_elsewhere(*resource, crate::texture::list_key(self))
+                })
+                .map(|(staging, copy, _, first)| (staging, copy, first))
+                .collect();
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
             let real = u.twin.behind.load(Ordering::Relaxed);
@@ -7203,7 +7213,7 @@ impl HostList {
         let mut to_copy = Vec::new();
         let mut barriers = Vec::new();
         let mut copying = std::collections::HashMap::new();
-        let uploads = late.iter().map(|(_, copy)| (copy, COPY_DEST));
+        let uploads = late.iter().map(|(_, copy, _)| (copy, COPY_DEST));
         let syncing = syncs.iter().flat_map(|(depth, twin, colour)| {
             let (from, to) = if *colour {
                 (depth, &twin.colour)
@@ -7255,13 +7265,33 @@ impl HostList {
         let recorded = unsafe {
             allocator.Reset().and_then(|()| {
                 list.Reset(allocator, None)?;
+                // A first upload into a texture cut from a block, where another
+                // may have lain: as `crate::texture` does before one in a list.
+                let fresh: Vec<D3D12_RESOURCE_BARRIER> = late
+                    .iter()
+                    .filter(|(_, copy, first)| *first && crate::pool::on() && crate::texture::title_written(&copy.texture))
+                    .map(|(_, copy, _)| D3D12_RESOURCE_BARRIER {
+                        Type: D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+                        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                            Aliasing: std::mem::ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
+                                pResourceBefore: std::mem::ManuallyDrop::new(None),
+                                // SAFETY: a borrowed pointer the barrier never releases.
+                                pResourceAfter: std::mem::transmute_copy(&copy.texture),
+                            }),
+                        },
+                    })
+                    .collect();
+                if !fresh.is_empty() {
+                    list.ResourceBarrier(&fresh);
+                }
                 if !to_copy.is_empty() {
                     list.ResourceBarrier(&to_copy);
                 }
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
                 }
-                for (staging, copy) in &late {
+                for (staging, copy, _) in &late {
                     staging.record_copies(list, &copy.texture);
                 }
                 if !barriers.is_empty() {
@@ -7854,10 +7884,14 @@ impl HostList {
         &self,
         staging: std::sync::Arc<crate::texture::Staging>,
         copy: std::sync::Arc<crate::resource::HostTexture>,
+        resource: usize,
+        first: bool,
     ) {
         let mut deferred = self.deferred();
-        if !deferred.late_uploads.iter().any(|(s, _)| std::sync::Arc::ptr_eq(s, &staging)) {
-            deferred.late_uploads.push((staging, copy));
+        if let Some(at) = deferred.late_uploads.iter_mut().find(|(s, ..)| std::sync::Arc::ptr_eq(s, &staging)) {
+            at.3 |= first;
+        } else {
+            deferred.late_uploads.push((staging, copy, resource, first));
         }
     }
 

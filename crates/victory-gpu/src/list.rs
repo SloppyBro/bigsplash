@@ -978,6 +978,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             // A destination made level by level gets its levels' memory
             // ahead of this list (`crate::tiles`).
             crate::texture::card_writes(list, dst, to, None);
+            crate::texture::before_card_write(list, dst);
             crate::texture::host_written(dst);
             crate::facetrace::card_write(list, dst, "copy resource");
             crate::texaddr::diag::copied(list, dst as usize);
@@ -1183,6 +1184,7 @@ extern "system" fn copy_texture_region(
         // of its result into a block-compressed texture of that kind, and
         // a copy into a level without memory is dropped.
         crate::texture::card_writes(list, dst.resource, to, Some(dst.footprint.offset as u32));
+        crate::texture::before_card_write(list, dst.resource);
         crate::texture::host_written(dst.resource);
         crate::facetrace::card_write(list, dst.resource, "copy region");
         crate::texaddr::diag::copied(list, dst.resource as usize);
@@ -1346,6 +1348,7 @@ extern "system" fn resolve(
         crate::texture::card_writes(list, dst, to, Some(dst_sub));
         ensure_state(list, dst, RESOLVE_DEST);
         ensure_state(list, src, RESOLVE_SOURCE);
+        crate::texture::before_card_write(list, dst);
         crate::texture::host_written(dst);
         crate::facetrace::card_write(list, dst, "resolve");
         crate::texaddr::diag::copied(list, dst as usize);
