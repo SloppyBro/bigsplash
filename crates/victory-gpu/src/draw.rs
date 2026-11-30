@@ -1589,6 +1589,10 @@ impl State {
             {
                 crate::texaddr::diag::walker(list);
                 if crate::texaddr::rebind_walkers() {
+                    static ONCE: std::sync::Once = std::sync::Once::new();
+                    ONCE.call_once(|| {
+                        tracing::info!(pass = crate::texaddr::on(), program = %p.name, "texels by address: a walker's bindings are set again at its bind (VICTORY_TEX_REBIND; first one)")
+                    });
                     self.host_pipeline = 0;
                     self.host_roots = [0; 2];
                     self.host_heaps_set = false;
