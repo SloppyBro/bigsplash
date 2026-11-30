@@ -118,6 +118,8 @@ mod ab;
 #[cfg(windows)]
 mod tdr;
 #[cfg(windows)]
+mod trail;
+#[cfg(windows)]
 mod texture;
 pub mod timeline;
 pub mod title_clock;
