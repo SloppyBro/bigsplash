@@ -3421,6 +3421,19 @@ pub(crate) fn placed_filler_twins() -> u64 {
     PLACED_TWINS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Width, height, levels, format, flags and title address of texture `this`
+/// (`None` for a buffer), for `crate::facetrace`'s lines.
+#[cfg(windows)]
+pub(crate) fn texture_brief(this: This) -> Option<(u64, u32, u16, u32, u32, u64)> {
+    if this.is_null() {
+        return None;
+    }
+    let r = resource(this);
+    (r.desc.dimension != BUFFER).then(|| {
+        (r.desc.width, r.desc.height, r.desc.mip_levels, r.desc.format, r.desc.flags, r.data() as u64)
+    })
+}
+
 /// Width, height and format of texture `this` (`None` for a buffer), for
 /// `crate::texback`'s kinds.
 #[cfg(windows)]
@@ -3468,8 +3481,8 @@ pub(crate) fn placed_bytes(desc: &[u32; 14]) -> Option<u64> {
 
 /// The resource [`texture_at`] made for a texture placed at `address` with
 /// the description `desc`, if it has made one: never made here (for the
-/// frame listing, which must not count as a use).
-#[cfg(all(windows, feature = "diagnostics"))]
+/// frame listing and `crate::facetrace`, which must not count as a use).
+#[cfg(windows)]
 pub(crate) fn texture_at_made(address: u64, desc: &[u32; 14]) -> Option<This> {
     let mut key = *desc;
     key[1] = 0;

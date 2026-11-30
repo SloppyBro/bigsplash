@@ -1623,6 +1623,9 @@ impl State {
         }
         // Textures picked by index, before anything asks for them.
         self.early_textures(list, p, compute);
+        if crate::facetrace::on() {
+            self.face_trace(list, p, compute);
+        }
         if crate::host::walls_trace() {
             self.walls_census(p, compute);
         }
@@ -2326,6 +2329,92 @@ impl State {
         }
     }
 
+    /// `VICTORY_FACE_TRACE=1` (`crate::facetrace`): the decoration bakes, and
+    /// the table slots of a draw that samples a texture the card wrote (the
+    /// faces): each slot the shaders read and the texture its title record
+    /// views, at bind time.
+    fn face_trace(&self, list: &HostList, p: &HostPipeline, compute: bool) {
+        if compute {
+            return;
+        }
+        if self.is_bake_draw(p) {
+            crate::facetrace::bake_draw(list, &p.name, &self.targets);
+        }
+        let mut rows = Vec::new();
+        let mut atlas = 0usize;
+        for stage in &p.stages {
+            let t = stage.translated();
+            for group in &t.tables.groups {
+                let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(group.slot)) else {
+                    continue;
+                };
+                let Some(heap) = self.heap_of(table) else {
+                    continue;
+                };
+                if heap.samplers() {
+                    continue;
+                }
+                let mut dwords: Vec<u32> = group
+                    .entries
+                    .iter()
+                    .filter(|u| u.kind == ResourceType::Srv)
+                    .map(|u| u.table_offset_dwords)
+                    .collect();
+                for index in &group.indexed {
+                    let constant =
+                        self.user_value(compute, index.constant_slot, RootType::Constants, index.constant_dword);
+                    dwords.push(index.byte_offset.wrapping_add(constant << index.shift) / 32 * 8);
+                }
+                dwords.sort_unstable();
+                dwords.dedup();
+                for dword in dwords {
+                    let handle = table + u64::from(dword) * 4;
+                    let Some(index) = heap.index(handle) else {
+                        continue;
+                    };
+                    let Some(view) = crate::descriptor::view(handle) else {
+                        continue;
+                    };
+                    let (texture, size, format, address) = match &view {
+                        View::Shader(r, _) => match crate::resource::texture_brief(*r as This) {
+                            Some((w, h, _, f, _, at)) => (*r, (w, h), f, at),
+                            None => continue,
+                        },
+                        View::Placed(false, resource, desc) if resource[0] != 1 => {
+                            let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+                            // The object made for that memory, if one was (not made here).
+                            let made = crate::resource::texture_at_made(address, resource).map_or(0, |t| t as usize);
+                            (
+                                made,
+                                (u64::from(resource[4]) | u64::from(resource[5]) << 32, resource[6]),
+                                resource[8],
+                                address,
+                            )
+                        }
+                        _ => continue,
+                    };
+                    // (A placed view's object may be another than the one the
+                    // card wrote at that address: the line shows both.)
+                    let card = if texture != 0 && crate::texture::host_wrote(texture) {
+                        Some(texture)
+                    } else {
+                        crate::texture::host_written_at(address)
+                    };
+                    if atlas == 0
+                        && let Some(card) = card
+                    {
+                        atlas = card;
+                    }
+                    let made = heap.host().is_some_and(|h| h.texture_slot_made_from(index, handle));
+                    rows.push(crate::facetrace::Row { slot: group.slot, dword, index, texture, size, format, address, made });
+                }
+            }
+        }
+        if atlas != 0 {
+            crate::facetrace::face_draw(list, &p.name, atlas, &rows);
+        }
+    }
+
     /// Whether a graphics draw is a one-shot texture compositor / decoration
     /// bake whose bindless texture inputs must be flushed and up to date
     /// before recording the draw. Matches known bake pixel/geometry shaders
@@ -2929,6 +3018,9 @@ impl State {
                     continue;
                 }
             };
+            if crate::facetrace::on() {
+                crate::facetrace::picked_slot(index, resource as usize);
+            }
             let texture = crate::resource::host_resource(resource);
             if crate::residency::upload_refused() {
                 served = false;

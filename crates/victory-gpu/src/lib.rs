@@ -47,6 +47,8 @@ pub mod device;
 #[cfg(windows)]
 mod draw;
 #[cfg(windows)]
+mod facetrace;
+#[cfg(windows)]
 pub mod dxr;
 pub mod dxgi;
 pub mod fence;
