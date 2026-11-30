@@ -239,6 +239,7 @@ impl HostList {
         };
         let at = to.offset(dst as u64);
         // What the title's CPU wrote around and under it so far goes first.
+        super::prof::mark(self, super::prof::PLACED, 0, String::new);
         to.refresh(self, dst as u64, len as u64);
         // SAFETY (both): an open list; live buffers (the list holds the
         // copies and its scratch memory), ranges inside them.

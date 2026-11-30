@@ -1362,6 +1362,9 @@ pub(crate) struct HostList {
     _alive: Counted,
     /// The recording's number in the list trail ([`crate::trail`]; 0: none).
     trail: AtomicU32,
+    /// The card's time by pass: this recording's timestamps ([`prof`],
+    /// `VICTORY_PROFILE=1`).
+    prof: Mutex<prof::ListStamps>,
     /// The texts of the markers `note_op` set, in order (for device-removed
     /// data without marker texts), with the host GPU range a copy reads.
     #[cfg(feature = "diagnostics")]
@@ -4026,6 +4029,7 @@ pub(crate) mod indirects;
 #[cfg(feature = "diagnostics")]
 mod panel;
 mod place;
+pub(crate) mod prof;
 mod send;
 pub(crate) use send::{goes_as_words, words_under};
 #[cfg(feature = "diagnostics")]
@@ -4467,6 +4471,7 @@ impl Host {
                 epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
                 _alive: Counted::new(),
                 trail,
+                prof: Mutex::default(),
                 #[cfg(feature = "diagnostics")]
                 notes,
                 #[cfg(feature = "diagnostics")]
@@ -6738,6 +6743,9 @@ impl HostList {
                 self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
             }
         }
+        // The card's time by pass (`VICTORY_PROFILE=1`): the end stamp and
+        // the resolve.
+        prof::close(self);
         crate::trail::end(&self.list, self.trail.load(Ordering::Relaxed), &self.pipelines);
         // SAFETY: our list.
         if let Err(e) = unsafe { self.list.Close() } {
@@ -6772,6 +6780,8 @@ impl HostList {
     /// Only after the list's last submission finished (every one is waited
     /// for).
     pub(crate) fn reset(&self) {
+        // Every submission of the recording has run: its stamps are read.
+        prof::harvest(self);
         self.changed_something();
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
@@ -9633,6 +9643,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
+        prof::presented();
         if frame_hist() {
             let now = std::time::Instant::now();
             if let Some(last) = self.last_present.replace(now) {
@@ -9746,6 +9757,7 @@ impl Meter {
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
             log_frame_hist(&mut self.intervals);
+            prof::line();
             tracing::info!(
                 "placed texture views: {} writes of another view of the texture a slot showed (it kept the old view until the new was made)",
                 crate::descriptor::host::KEPT_VIEWS.load(Ordering::Relaxed)
