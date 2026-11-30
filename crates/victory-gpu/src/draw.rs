@@ -1572,39 +1572,43 @@ impl State {
         // `VICTORY_TEX_BY_ADDRESS`: textures written since the last program
         // that reads title memory by address go there first; their pass
         // replaces the list's bindings (`HostList::bindings_replaced`, below).
-        if crate::texaddr::armed() {
+        let armed = crate::texaddr::armed();
+        if armed {
             crate::texaddr::diag::program(&p.name);
-            let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
-            if by_address {
-                crate::texaddr::flush(list);
-            }
-            // A walker (reads by address, not the builder): its bindings are all
-            // set again (`VICTORY_TEX_REBIND=0`: not). rtc lane 11-30: with the
-            // rebind at the frame's first walker the rainbow face came in 0 of 6
-            // user-save runs, without it in 5 of 11 and 1 of 4 with only the
-            // probe's locks; what leaves a walker's bindings stale is not found yet.
-            if by_address
-                && !crate::pipeline::is_builder(self.pipeline as This)
-                && !p.stages.iter().any(|s| s.translated().stores_by_address)
-            {
+        }
+        let by_address = p.stages.iter().any(|s| s.translated().host.root_srvs.contains(&victory_shader::emit::SLOT_MEMORY));
+        if armed && by_address {
+            crate::texaddr::flush(list);
+        }
+        // A walker (reads by address, not the builder): its bindings are all
+        // set again (`VICTORY_TEX_REBIND=0`: not). rtc lane 11-30: with the
+        // rebind at the frame's first walker the rainbow face came in 0 of 6
+        // user-save runs, without it in 5 of 11 and 1 of 4 with only the
+        // probe's locks; what leaves a walker's bindings stale is not found yet.
+        // (Until 11-30 only with `VICTORY_TEX_BY_ADDRESS` set; now on its own.)
+        if by_address
+            && !crate::pipeline::is_builder(self.pipeline as This)
+            && !p.stages.iter().any(|s| s.translated().stores_by_address)
+        {
+            if armed {
                 crate::texaddr::diag::walker(list);
-                if crate::texaddr::rebind_walkers() {
-                    static ONCE: std::sync::Once = std::sync::Once::new();
-                    ONCE.call_once(|| {
-                        tracing::info!(pass = crate::texaddr::on(), program = %p.name, "texels by address: a walker's bindings are set again at its bind (VICTORY_TEX_REBIND; first one)")
-                    });
-                    self.host_pipeline = 0;
-                    self.host_roots = [0; 2];
-                    self.host_heaps_set = false;
-                }
             }
-            if !compute {
-                for &t in &self.targets {
-                    list.texture_out(t);
-                }
-                if self.depth != 0 && self.depth_state & DEPTH_WRITE != 0 {
-                    list.texture_out(self.depth);
-                }
+            if crate::texaddr::rebind_walkers() {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    tracing::info!(pass = crate::texaddr::on(), armed, program = %p.name, "texels by address: a walker's bindings are set again at its bind (VICTORY_TEX_REBIND; first one)")
+                });
+                self.host_pipeline = 0;
+                self.host_roots = [0; 2];
+                self.host_heaps_set = false;
+            }
+        }
+        if armed && !compute {
+            for &t in &self.targets {
+                list.texture_out(t);
+            }
+            if self.depth != 0 && self.depth_state & DEPTH_WRITE != 0 {
+                list.texture_out(self.depth);
             }
         }
         // An internal pass recorded into the list since this list's last

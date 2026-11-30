@@ -697,7 +697,9 @@ fn host_texture(list: &HostList, resource: usize, m: &Marked) -> Option<(ID3D12R
 }
 
 /// Whether a walker's bind sets all its bindings again (`VICTORY_TEX_REBIND`,
-/// default on; `crate::draw::State::bind`).
+/// default on; `crate::draw::State::bind`). Since 11-30 whether
+/// `VICTORY_TEX_BY_ADDRESS` is set or not (before: only while it was set, so
+/// the play launchers set it to `0`).
 pub(crate) fn rebind_walkers() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("VICTORY_TEX_REBIND").map_or(true, |v| v != "0"))
