@@ -3018,6 +3018,9 @@ impl State {
                     continue;
                 }
             };
+            if crate::facetrace::on() {
+                crate::facetrace::picked_slot(index, resource as usize);
+            }
             let texture = crate::resource::host_resource(resource);
             if crate::residency::upload_refused() {
                 served = false;

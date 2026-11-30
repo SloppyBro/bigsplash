@@ -187,6 +187,55 @@ pub(crate) fn card_written(r: usize) -> Option<u64> {
     with(|m| m.get(&r).map(|c| c.over))
 }
 
+/// The title released `r` (`crate::texture::forget`): an object made later
+/// at its address is another texture.
+pub(crate) fn forget(r: usize) {
+    if on() {
+        with(|m| m.remove(&r));
+    }
+}
+
+/// What each heap slot the texture pass made last showed, for slots that
+/// showed a texture the card wrote.
+static PICKED: Mutex<Option<HashMap<u32, usize>>> = Mutex::new(None);
+
+/// The pass over textures picked by index (`crate::draw`) handles view-heap
+/// slot `index`, which views title texture `r`: a line when a slot comes to
+/// show a texture the card wrote, or leaves one for another texture.
+pub(crate) fn picked_slot(index: u32, r: usize) {
+    let card = with(|m| m.get(&r).copied());
+    let mut picked = PICKED.lock().unwrap_or_else(|e| e.into_inner());
+    let picked = picked.get_or_insert_with(Default::default);
+    let was = picked.get(&index).copied();
+    if was == Some(r) {
+        return;
+    }
+    match card {
+        Some(c) => {
+            picked.insert(index, r);
+            tracing::info!(
+                "ftrace picked slot {index} -> {} (card writes submitted {}, uploads over them {}), frame {}; it showed {}",
+                brief(r),
+                c.submitted,
+                c.over,
+                crate::frame::current(),
+                was.map_or("nothing of the card's".to_owned(), brief)
+            );
+        }
+        None => {
+            if let Some(was) = was {
+                picked.remove(&index);
+                tracing::info!(
+                    "ftrace picked slot {index} -> {}, frame {}: it showed {} (a texture the card wrote)",
+                    brief(r),
+                    crate::frame::current(),
+                    brief(was)
+                );
+            }
+        }
+    }
+}
+
 /// One table slot a face draw reads: root parameter, dword in the table, title
 /// slot index, the texture it views (object or 0 for a placed view), size and
 /// format, title address, and whether the host slot was made from the title's

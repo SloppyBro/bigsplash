@@ -2437,9 +2437,10 @@ struct Deferred {
     /// staging buffer was clean): uploaded in the prelude if the
     /// submission's check finds them written ([`crate::texture::late_uploads`]).
     /// With the title texture (one the card wrote in another list by then is
-    /// left out, [`crate::texture::card_wrote_elsewhere`]), and whether it is a
-    /// first upload, made whether or not the check finds it written.
-    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, bool)>,
+    /// left out, [`crate::texture::card_wrote_elsewhere`]), and its kind
+    /// (`crate::texture::LATE_UPLOAD_*`: also made if not found written, and
+    /// the texture's first upload).
+    late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, u8)>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -7186,11 +7187,11 @@ impl HostList {
         let late: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, bool)> =
             std::mem::take(&mut self.deferred().late_uploads)
                 .into_iter()
-                .filter(|(staging, _, resource, first)| {
-                    (*first || staging.take_late())
+                .filter(|(staging, _, resource, kind)| {
+                    (*kind & crate::texture::LATE_UPLOAD_MADE != 0 || staging.take_late())
                         && !crate::texture::card_wrote_elsewhere(*resource, crate::texture::list_key(self))
                 })
-                .map(|(staging, copy, _, first)| (staging, copy, first))
+                .map(|(staging, copy, _, kind)| (staging, copy, kind == crate::texture::LATE_UPLOAD_FIRST))
                 .collect();
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
@@ -7885,13 +7886,13 @@ impl HostList {
         staging: std::sync::Arc<crate::texture::Staging>,
         copy: std::sync::Arc<crate::resource::HostTexture>,
         resource: usize,
-        first: bool,
+        kind: u8,
     ) {
         let mut deferred = self.deferred();
         if let Some(at) = deferred.late_uploads.iter_mut().find(|(s, ..)| std::sync::Arc::ptr_eq(s, &staging)) {
-            at.3 |= first;
+            at.3 |= kind;
         } else {
-            deferred.late_uploads.push((staging, copy, resource, first));
+            deferred.late_uploads.push((staging, copy, resource, kind));
         }
     }
 

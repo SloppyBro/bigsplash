@@ -820,14 +820,25 @@ pub(crate) fn card_wrote_elsewhere(resource: usize, origin: (usize, u64)) -> boo
     elsewhere
 }
 
-/// Whether a list's first upload of a texture is made in the list's prelude
-/// at submission, where [`card_wrote_elsewhere`] can still leave it out
+/// A late upload ([`crate::host::HostList::note_late_upload`]): only if the
+/// submission's check finds the title wrote the texture ([`late_uploads`]);
+/// made in any case ([`upload_in_prelude`]); the same, the texture's first.
+pub(crate) const LATE_UPLOAD_IF_WRITTEN: u8 = 0;
+pub(crate) const LATE_UPLOAD_MADE: u8 = 1;
+pub(crate) const LATE_UPLOAD_FIRST: u8 = 3;
+
+/// Whether a list's upload of a texture is made in the list's prelude at
+/// submission, where [`card_wrote_elsewhere`] can still leave it out
 /// ([`card_writes_kept`]), instead of at its place in the list: one recorded
 /// in a list translated before the list of the title's copy into the texture
-/// and run after it painted title memory over the copy.
-fn first_upload_in_prelude(staging: &Staging, baking: bool) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    card_writes_kept() && !baking && !staging.on_demand && !staging.movie_plane() && !staging.uploaded.load(Relaxed)
+/// and run after it painted title memory over the copy (faces lane 11-30: 93
+/// such uploads in a run by frame 1800, all of them in lists). Both copy what
+/// the staging buffer holds at submission, and a list that writes the texture
+/// itself records no upload after that write (`host_written`). Not: a bake's
+/// (run at once, `BAKING`), levels on demand (their tiles are given in the
+/// list's steps), movie planes.
+fn upload_in_prelude(staging: &Staging, baking: bool) -> bool {
+    card_writes_kept() && !baking && !staging.on_demand && !staging.movie_plane()
 }
 
 /// The texture the host copied into whose title memory holds `address`
@@ -853,6 +864,7 @@ pub(crate) fn forget(resource: usize) {
     if let Some(writers) = HOST_WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         writers.remove(&resource);
     }
+    crate::facetrace::forget(resource);
     let mut through = THROUGH.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(through) = through.as_mut() {
         through.remove(&resource);
@@ -1047,7 +1059,7 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         // samples is what the title wrote before the submission, as on the
         // console, not one list late.
         if late_uploads() && !staging.on_demand && !staging.movie_plane() {
-            list.note_late_upload(staging.clone(), copy.clone(), resource as usize, false);
+            list.note_late_upload(staging.clone(), copy.clone(), resource as usize, LATE_UPLOAD_IF_WRITTEN);
             crate::facetrace::upload(list, resource, "in its prelude, if found written");
         }
         list.defer_texture(staging);
@@ -1062,9 +1074,12 @@ pub(crate) fn upload_from(list: &HostList, resource: This, first: u32) {
         };
         staging.expected.store(there, Relaxed);
     }
-    if first_upload_in_prelude(&staging, baking) {
-        list.note_late_upload(staging.clone(), copy.clone(), resource as usize, true);
-        crate::facetrace::upload(list, resource, "first, in its prelude");
+    if upload_in_prelude(&staging, baking) {
+        // (A first one into a texture cut from a block gets the aliasing
+        // barrier `record_upload` gives it.)
+        let kind = if staging.uploaded.load(Relaxed) { LATE_UPLOAD_MADE } else { LATE_UPLOAD_FIRST };
+        list.note_late_upload(staging.clone(), copy.clone(), resource as usize, kind);
+        crate::facetrace::upload(list, resource, "in its prelude");
     } else {
         record_upload(list, resource, texture, &staging, &staging.buffer, staging.base);
         crate::facetrace::upload(list, resource, "in the list");
