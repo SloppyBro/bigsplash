@@ -85,10 +85,23 @@ const NAMES: [&str; KINDS] = [
 const CHUNK: u32 = 256;
 const CHUNKS: u32 = 4096;
 
-/// Whether the profile is on (`VICTORY_PROFILE=1`).
+/// Whether the profile may run in this process: `VICTORY_PROFILE=1`, or a
+/// live change of it (`VICTORY_LIVE_AT` / `VICTORY_LIVE_FILE` name it).
 pub(crate) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_PROFILE").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| {
+        std::env::var("VICTORY_PROFILE").is_ok_and(|v| v.trim() == "1")
+            || std::env::var("VICTORY_LIVE_AT").is_ok_and(|v| v.contains("VICTORY_PROFILE"))
+            || std::env::var_os("VICTORY_LIVE_FILE").is_some()
+    })
+}
+
+/// Whether list recordings begun now are timed: the start value, or the
+/// live one (`crate::live`: an A/B of the profile's own cost in one run).
+fn timing() -> bool {
+    static START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::live::on(crate::live::Live::Profile)
+        .unwrap_or_else(|| *START.get_or_init(|| std::env::var("VICTORY_PROFILE").is_ok_and(|v| v.trim() == "1")))
 }
 
 /// One list recording in how many frames is timed (`VICTORY_PROFILE_EVERY`,
@@ -214,7 +227,8 @@ pub(crate) fn mark(list: &HostList, kind: u8, key: usize, name: impl FnOnce() ->
         // (Copy lists take timestamps of another heap type: not timed.)
         // SAFETY: a plain query of an open list.
         let kind_of_list = unsafe { list.list.GetType() };
-        s.timed = crate::frame::current() % every() == 0
+        s.timed = timing()
+            && crate::frame::current() % every() == 0
             && (kind_of_list == D3D12_COMMAND_LIST_TYPE_DIRECT || kind_of_list == D3D12_COMMAND_LIST_TYPE_COMPUTE);
     }
     if !s.timed {
@@ -325,7 +339,7 @@ pub(crate) fn harvest(list: &HostList) {
 
 /// A frame was presented (for the per-frame figures of the line).
 pub(crate) fn presented() {
-    if on() {
+    if on() && timing() {
         FRAMES.fetch_add(1, Relaxed);
     }
 }
@@ -338,6 +352,9 @@ pub(crate) fn line() {
     }
     memory_line();
     let frames = FRAMES.swap(0, Relaxed);
+    if frames == 0 && SUMS.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        return;
+    }
     let Some(ticks_per_ms) = with_pool(|pool| pool.ticks_per_s as f64 / 1000.0) else {
         return;
     };

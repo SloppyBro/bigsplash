@@ -31,6 +31,7 @@ pub(crate) enum Live {
     PlacedFills,
     TexByAddress,
     MemoryZero,
+    Profile,
 }
 
 struct Entry {
@@ -40,7 +41,7 @@ struct Entry {
 }
 
 /// The switches, in the order of [`Live`].
-const LIVE: [Entry; 4] = [
+const LIVE: [Entry; 5] = [
     // `host/card_steps.rs::placed_order`: read by each submission's cut and
     // plan; a plan with it on still refuses a copy that stands in the way,
     // so a cut made one way and a plan the other only refuse more.
@@ -54,6 +55,9 @@ const LIVE: [Entry; 4] = [
     // `memory.rs::zero_pages`: looked at once a frame, when the faults are
     // read (off: every entry on the page of zeros is emptied there).
     Entry { name: "VICTORY_MEMORY_ZERO", start: |v| u64::from(v == Some("1")) },
+    // `host/prof.rs::timing`: each list recording decides at its first
+    // stamp whether it is timed (the card profile, `VICTORY_PROFILE=1`).
+    Entry { name: "VICTORY_PROFILE", start: |v| u64::from(v.is_some_and(|v| v.trim() == "1")) },
 ];
 
 /// Per switch: 0 = not changed while running (its start value holds), else
