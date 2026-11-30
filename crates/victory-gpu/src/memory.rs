@@ -117,24 +117,21 @@ fn faults_all() -> usize {
 /// Frames over which every page is looked at once.
 const SWEEP: usize = 128;
 
-/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT=1`, diagnostics, and
-/// with `VICTORY_TEX_BY_ADDRESS` set at all): the
+/// Halves of the faults' buffer (`VICTORY_FAULT_SPLIT`: unset or `1`; any
+/// other value: one buffer, unless `VICTORY_TEX_BY_ADDRESS` is set at all): the
 /// structure builder notes in the first, the programs that only read in the
 /// second, so the memory line tells their pages apart (rtc lane: of 540-590
-/// pages a frame, 95% were the builder's).
+/// pages a frame, 95% were the builder's) and the builder's faults do not take
+/// the readers' room. The play builds had it through `VICTORY_TEX_BY_ADDRESS=0`
+/// (play-rt7, play-rt8); a default of its own since 11-30 (before: diagnostics
+/// builds with `=1` only).
 fn halves() -> usize {
     // (Texels by address are only for pages the readers found empty.)
     if crate::texaddr::armed() {
         return 2;
     }
-    #[cfg(feature = "diagnostics")]
-    {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SPLIT").is_ok_and(|v| v == "1")) {
-            return 2;
-        }
-    }
-    1
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("VICTORY_FAULT_SPLIT").map_or(true, |v| v == "1")) { 2 } else { 1 }
 }
 
 /// `VICTORY_MEMORY_ZERO=1` (off): pages shaders reach by address that cannot

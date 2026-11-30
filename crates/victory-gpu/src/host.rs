@@ -1054,15 +1054,16 @@ fn create() -> windows::core::Result<Host> {
         // Before anything is made with it (`VICTORY_RECORD`).
         #[cfg(feature = "diagnostics")]
         crate::replay::record::from_env(&device);
-        // `VICTORY_D3D12_BACKGROUND=0`: the runtime's background work (the
-        // driver compiling shaders again on the "D3D Background Thread"s,
-        // for minutes after pipelines were made or loaded) is switched off.
-        // An experiment: while those threads ran, the same shot took
-        // 1,000-1,200 ms a frame, and 830-950 ms from the moment they
-        // stopped (run 54, 08:32:01 to 08:32:06). Left as it is by default:
-        // whether the card is slower with the shaders it then keeps is not
-        // known.
-        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+        // `VICTORY_D3D12_BACKGROUND`, unset or `0`: the runtime's background
+        // work (the driver compiling shaders again on the "D3D Background
+        // Thread"s, for minutes after pipelines were made or loaded) is
+        // switched off; any other value (`1`) leaves it. While those threads
+        // ran, the same shot took 1,000-1,200 ms a frame, and 830-950 ms from
+        // the moment they stopped (run 54); with ray tracing they starved our
+        // calls right after the world loads (burstprof2 4.4 s a frame,
+        // burstprof3 with them off 75 ms). Off in the play launchers, and by
+        // default since 11-30.
+        if std::env::var_os("VICTORY_D3D12_BACKGROUND").is_none_or(|v| v == "0")
             && let Ok(device6) = device.cast::<ID3D12Device6>()
         {
             let set = device6.SetBackgroundProcessingMode(
@@ -2291,7 +2292,8 @@ unsafe fn card_pass(list: &ID3D12GraphicsCommandList, span: &crate::shadow::Card
 
 /// Whether the pieces hashed again after ranges were sent up to a copy in
 /// the card's memory are hashed in runs of pieces that touch, each piece
-/// once (`VICTORY_CARD_REHASH_RUNS=1`; off by default), and not in a pass
+/// once (`VICTORY_CARD_REHASH_RUNS`: unset or `1`, the play setting and a
+/// default since 11-30; any other value: off), and not in a pass
 /// per range sent up.
 ///
 /// These passes are ours, they run on the card before every submission's
@@ -2301,7 +2303,7 @@ unsafe fn card_pass(list: &ID3D12GraphicsCommandList, span: &crate::shadow::Card
 /// a fetch that finds nothing and loses no shader write.
 fn rehash_runs() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_none_or(|v| v == "1"))
 }
 
 /// Since the last frame-rate line, of our own passes over copies in the
@@ -2710,7 +2712,8 @@ fn relay_exact() -> bool {
 /// may be in what is fetched, as before.
 fn relay_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_none_or(|v| v == "1"))
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -3335,7 +3338,9 @@ pub(crate) fn joins() -> (usize, usize) {
 fn joins_asked() -> (usize, usize) {
     static MOST: OnceLock<(usize, usize)> = OnceLock::new();
     let of = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<usize>().ok());
-    let (parts, lists) = *MOST.get_or_init(|| (of("VICTORY_JOIN_PARTS").unwrap_or(1).max(1), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
+    // `VICTORY_JOIN_PARTS` unset: 8 (the play setting, cgbase_env.txt; a default since 11-30).
+    let parts = || std::env::var_os("VICTORY_JOIN_PARTS").map_or(8, |_| of("VICTORY_JOIN_PARTS").unwrap_or(1)).max(1);
+    let (parts, lists) = *MOST.get_or_init(|| (parts(), of("VICTORY_JOIN_LISTS").unwrap_or(48).max(1)));
     // In the in-run A/B (diagnostics builds), `VICTORY_JOIN_MORE`: four
     // times the parts (of at least 8) and the lists joined, to see whether
     // fewer, larger submissions spare the submitting thread its work per
@@ -4094,7 +4099,8 @@ mod late_tests {
 /// only the copy that held it did.
 fn join_copies() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_COPIES").is_some_and(|v| v == "1"))
+    // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+    *ON.get_or_init(|| std::env::var_os("VICTORY_JOIN_COPIES").is_none_or(|v| v == "1"))
 }
 
 /// Since the last frame-rate line: title buffer copies recorded, and those

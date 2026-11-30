@@ -102,7 +102,8 @@ const RT_HEAP: usize = 16 << 30;
 /// too, or the first place taken pushes it above 2^37, run brlo1) are reserved top-down in
 /// [4 GiB, 2^37) first thing, with the kind and protection the title's own requests make,
 /// and handed to those requests; `high`: the GPU-only heap's in [2^37, 2^40) only (a test:
-/// the bad placement for certain); unset or `0`: off.
+/// the bad placement for certain); `0` (or any other value): off; unset: `1` (the play
+/// launchers' setting, a default since 11-30).
 /// shortcut: the directory itself still ends at 2^37 (the page pool lands above it).
 static ROOMS: Mutex<[Room; 2]> = Mutex::new([Room { at: 0, protect: PAGE_NOACCESS, gpu: true }, Room {
     at: 0,
@@ -121,9 +122,10 @@ struct Room {
 /// Reserves [`ROOMS`] (`VICTORY_XMEM_RT_LOW`); call it before the host device starts.
 pub fn hold_rt_room() {
     const MEM_TOP_DOWN: u32 = 0x10_0000;
-    let (lowest, highest, top_down, both) = match std::env::var("VICTORY_XMEM_RT_LOW").ok().as_deref().map(str::trim) {
-        Some("1") => (1usize << 32, DIRECTORY_REACH - 1, MEM_TOP_DOWN, true),
-        Some("high") => (DIRECTORY_REACH, (1usize << 40) - 1, 0, false),
+    let asked = std::env::var("VICTORY_XMEM_RT_LOW").ok();
+    let (lowest, highest, top_down, both) = match asked.as_deref().map_or("1", str::trim) {
+        "1" => (1usize << 32, DIRECTORY_REACH - 1, MEM_TOP_DOWN, true),
+        "high" => (DIRECTORY_REACH, (1usize << 40) - 1, 0, false),
         _ => return,
     };
     let mut rooms = ROOMS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1505,7 +1507,8 @@ pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
 
 /// `VICTORY_MAP_FAST`: how the title's mapping calls and the GPU's
 /// page-mapping copies ask the host.
-/// - 0 (default): as before (a page at a time at `VICTORY_MAP_THREADS=1`).
+/// - 0: as before (a page at a time at `VICTORY_MAP_THREADS=1`).
+/// - unset: 2 (the play setting; 0 until 11-30).
 /// - 1: the caller alone, the locks taken once for up to [`GROUP`] pages; a
 ///   page already shown where it is to be is left alone (no unmap and map
 ///   again, no word to the GPU side: nothing it noted changed), and so is an
@@ -1525,7 +1528,9 @@ fn fast() -> u8 {
         return if on { 2 } else { 0 };
     }
     static LEVEL: LazyLock<u8> = LazyLock::new(|| {
-        let level = std::env::var("VICTORY_MAP_FAST").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0).min(2);
+        // Unset: 2, the play launchers' setting (a default since 11-30); a value
+        // that is not a number: 0, as before.
+        let level = std::env::var("VICTORY_MAP_FAST").map_or(2, |v| v.trim().parse::<u8>().unwrap_or(0)).min(2);
         tracing::info!(level, "title page mapping (VICTORY_MAP_FAST)");
         level
     });
@@ -1921,6 +1926,8 @@ fn asked_threads() -> Option<usize> {
     static ASKED: LazyLock<Option<usize>> = LazyLock::new(|| {
         match std::env::var("VICTORY_MAP_THREADS") {
             Ok(v) if v.trim() == "auto" => None,
+            // Unset: 1 (the play setting, cgbase_env.txt; a default since 11-30; 8 before).
+            Err(_) => Some(1),
             v => Some(v.ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8).clamp(1, 32)),
         }
     });

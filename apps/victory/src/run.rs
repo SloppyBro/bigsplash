@@ -80,7 +80,7 @@ pub fn run(
     drop(prepared);
     drop(original);
     victory_hle::runtime::set_main_image(image.base());
-    // VICTORY_TITLE_WATCHDOG=0 / VICTORY_TITLE_POKE (debugging aids).
+    // The title's watchdog stopped (VICTORY_TITLE_WATCHDOG=1 leaves it) / VICTORY_TITLE_POKE.
     victory_hle::runtime::poke_title(
         image.base(),
         image.info().size_of_image as usize,

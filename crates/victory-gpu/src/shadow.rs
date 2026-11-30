@@ -229,7 +229,8 @@ fn card_limits() -> (u64, u64) {
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
         // them crosses the bus.
-        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok())
+        // Unset: 64 (the play setting, cgbase_env.txt; a default since 11-30).
+        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").map_or(Some(64), |v| v.trim().parse::<u64>().ok())
             && kib > 0
         {
             min_bytes = kib << 10;

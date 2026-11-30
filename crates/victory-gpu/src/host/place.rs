@@ -192,7 +192,8 @@ fn shaders_own(src: usize, len: usize) -> Option<std::sync::Arc<Shadow>> {
     crate::shadow::peek(src as u64, len as u64).filter(|s| s.written() && !s.in_place())
 }
 
-/// `VICTORY_PLACED_FILLS=1` (rtperf; off by default): constants a list reads
+/// `VICTORY_PLACED_FILLS` (rtperf; on unless set to something other than `1`:
+/// the play launchers' setting, a default since 11-30): constants a list reads
 /// out of bytes that a copy at its place earlier in the same list wrote are
 /// copied on the card at their place ([`HostList::constants_placed`]) instead
 /// of being filled from title memory at submission. That CPU fill had to wait
@@ -207,7 +208,7 @@ pub(crate) fn placed_fills() -> bool {
         return on;
     }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_FILLS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PLACED_FILLS").is_none_or(|v| v == "1"))
 }
 
 /// Since the last frame-rate line: constants copied on the card behind a copy

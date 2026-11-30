@@ -64,7 +64,8 @@ enum Mode {
 fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("VICTORY_CARD_AWAKE").as_deref() {
-        Ok("1") => Mode::On,
+        // Unset: on (the play setting, cgbase_env.txt; a default since 11-30).
+        Ok("1") | Err(_) => Mode::On,
         Ok("turns") => Mode::ByTurns,
         _ => Mode::Off,
     })
