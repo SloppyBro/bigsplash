@@ -50,7 +50,10 @@ pub fn run(
     if execute {
         check_cpu_features()?;
         // `VICTORY_XMEM_RT_LOW`: before the host device takes its address space.
-        victory_hle::modules::xmem::hold_rt_room();
+        victory_hle::modules::xmem::hold_rt_room(match console {
+            Console::SeriesX => victory_hle::console::Console::SeriesX,
+            Console::SeriesS => victory_hle::console::Console::SeriesS,
+        });
     }
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
