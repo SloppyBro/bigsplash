@@ -106,7 +106,7 @@ const RT_HEAP: usize = 16 << 30;
 /// shortcut: the directory itself still ends at 2^37 (the page pool lands above it).
 static ROOMS: Mutex<[Room; 2]> = Mutex::new([Room { at: 0, protect: PAGE_NOACCESS, gpu: true }, Room {
     at: 0,
-    protect: PAGE_READWRITE,
+    protect: PAGE_NOACCESS,
     gpu: false,
 }]);
 
