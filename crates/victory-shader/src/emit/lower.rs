@@ -1211,6 +1211,13 @@ fn lds_bounds() -> bool {
     *ON.get_or_init(|| std::env::var("VICTORY_LDS_BOUNDS").is_ok_and(|v| v.trim() == "1"))
 }
 
+/// Whether a paired program reads the joins of its lane masks (`Lower::fill_phis`);
+/// `VICTORY_PAIRED_JOINS=0`: off, as before.
+fn paired_joins() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PAIRED_JOINS").is_none_or(|v| v != "0"))
+}
+
 /// Whether LDS atomics in loops go without a meeting of the host waves ([`lds_looped`];
 /// `VICTORY_LDS_LOOP_ATOMICS=0`: they meet, as before).
 fn loop_atomics_on() -> bool {
@@ -14537,7 +14544,19 @@ impl<'a> Lower<'a> {
         // lowered they keep drawing with that zero.
         static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let strict = *STRICT.get_or_init(|| std::env::var_os("VICTORY_STRICT_JOINS").is_some());
-        let mut work: Vec<Value> = if strict {
+        // A paired program reads its EXEC pair as a number wherever the console reads a
+        // first lane (which half holds it). Where that pair comes through a join that only a
+        // loop header's join reads, the zero above said "no lane in the lower half" from the
+        // second iteration on, and the read took the upper half's first lane (or a stale one).
+        // So there the joins of lane masks are read too, whatever the switch: a mask has a
+        // DXIL form, the ballot of its lanes. Other joins keep the shortcut.
+        // Port of VIctory-NVIDIA #3871 (Still-Cam / Peter Grossmann b8f365ad, merged 1d82aac6;
+        // their folded form = our paired one): in `ptfx_CS_lightAtlas_Sprite` the counter of
+        // the loop over the light mask's words never moved in waves of 32 sprites or fewer, the
+        // loop ran to the iteration limit with a light's whole body each round (60-80 ms of
+        // the card a dispatch). `VICTORY_PAIRED_JOINS=0`: off (keyed in the shader cache).
+        let mask_joins = self.paired && paired_joins();
+        let mut work: Vec<Value> = if strict || mask_joins {
             self.read_phis.iter().copied().collect()
         } else {
             Vec::new()
@@ -14547,7 +14566,8 @@ impl<'a> Lower<'a> {
                 continue;
             };
             for &a in &p.blocks[b].phis[i].args {
-                if self.phi_at.contains_key(&a) && self.read_phis.insert(a) {
+                let taken = strict || st.masks.contains_key(&a) || st.highs.contains_key(&a);
+                if taken && self.phi_at.contains_key(&a) && self.read_phis.insert(a) {
                     work.push(a);
                 }
             }

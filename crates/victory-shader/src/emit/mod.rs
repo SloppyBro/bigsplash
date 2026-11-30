@@ -765,7 +765,7 @@ fn emit_once(
                 }
                 // `VICTORY_WAVE_PAIRED_FIRST=1`: the paired form (exact) before the approximate
                 // ones (each half-wave giving its own results), which it otherwise follows.
-                if paired_first() && paired_on() {
+                if paired_first() && paired_on() && !paired_skipped(c) {
                     paired_tried = true;
                     let again = paired_form();
                     report("paired lanes (before the approximate forms)", &again);
@@ -879,6 +879,36 @@ fn emit_once(
 fn paired_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_PAIRED_FIRST").is_none_or(|v| v != "0"))
+}
+
+/// `VICTORY_WAVE_PAIRED_SKIP=<text>,<text>...`: containers holding one of the texts (a
+/// program name) are not tried paired before the approximate local-wave forms
+/// ([`paired_first`]); paired stays their last resort. Unset, the list is
+/// [`UNPAIRED_FIRST_BY_DEFAULT`]; set empty (`VICTORY_WAVE_PAIRED_SKIP=`), nothing is skipped.
+///
+/// Port of VIctory-NVIDIA #3896 (nyxctura 38c1d10a, merged cfb308ea; there the "folded"
+/// form, here the paired one): the particle light atlas programs (`ptfx_CS_lightAtlas_Sprite`
+/// 2561af9577c47289 and `_Trail` c06aa62112ffba4c) are clustered-lighting loops: the wave
+/// takes the min and max of its lanes' light-grid cells, ORs its lanes' light masks one
+/// 32-light word at a time and walks the set bits (`s_ff1`), each lane taking only the
+/// lights of its own mask. Every wave operation is a union, so each 32-lane half doing it on
+/// its own (local waves) gives every lane the same lights: exact, though our idiom check
+/// calls the form approximate. Paired (play-rt10 runs them so) each host lane holds both
+/// halves' registers (past the 255 an NVIDIA thread has, so they spill) and walks the
+/// 64-lane union with both halves' work in every step: upstream measured 13-135 ms a frame
+/// of card time indoors (indoor 4-8 fps -> 26-31 fps on an RTX 5070).
+const UNPAIRED_FIRST_BY_DEFAULT: &[&str] = &["lightAtlas"];
+
+fn paired_skipped(c: &Container) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let skip = SKIP.get_or_init(|| match std::env::var("VICTORY_WAVE_PAIRED_SKIP") {
+        Ok(v) => v.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect(),
+        Err(_) => UNPAIRED_FIRST_BY_DEFAULT.iter().map(|t| t.to_string()).collect(),
+    });
+    skip.iter().any(|t| {
+        let t = t.as_bytes();
+        c.parts.iter().any(|p| p.data.windows(t.len()).any(|w| w == t))
+    })
 }
 
 fn paired_on() -> bool {
