@@ -94,11 +94,10 @@ mod sampler;
 pub mod shader_cache;
 #[cfg(windows)]
 mod memory;
-/// `VICTORY_BUILDER_FAULTS` (diagnostics): the title mapped (or, `mapped`
-/// false, unmapped) `pages` 64 KiB pages at `at`.
-#[cfg(feature = "diagnostics")]
+/// The title mapped (or, `mapped` false, unmapped) `pages` 64 KiB pages at
+/// `at` (title memory by address: `VICTORY_MEMORY_ZERO`, `VICTORY_BUILDER_FAULTS`).
 pub fn note_title_mapping(at: u64, pages: usize, mapped: bool) {
-    memory::note_mapping(at, pages, mapped);
+    memory::title_mapped(at, pages, mapped);
 }
 #[cfg(windows)]
 mod texaddr;

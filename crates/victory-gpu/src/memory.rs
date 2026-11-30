@@ -137,6 +137,36 @@ fn halves() -> usize {
     1
 }
 
+/// `VICTORY_MEMORY_ZERO=1` (off): pages shaders reach by address that cannot
+/// be title memory (below 4 GiB, past the directory) or that no memory backs
+/// (not committed, in no title buffer) read from one page of zeros of ours,
+/// read-only, instead of no copy at all: the same zeros and dropped stores,
+/// but no fault note (a store over the bus by every wave that finds the page
+/// empty, and the page asked about again at every frame's start). The
+/// builder lane (11-30, runs bfm/bfw on play-rt8): most of the 100-600 pages
+/// a frame noted are such pages (null pointers plus offsets, vertex and node
+/// addresses of memory no longer or never mapped). An unbacked page is
+/// looked at again in turn ([`ZERO_SWEEP`] a frame) and as soon as the title
+/// maps pages there; once backed it has no copy again and is noted as before.
+fn zero_pages() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_MEMORY_ZERO").is_ok_and(|v| v == "1"))
+}
+/// Unbacked pages on the zero page looked at again a frame.
+const ZERO_SWEEP: usize = 256;
+
+/// Pages the title mapped since the last frame (`VICTORY_MEMORY_ZERO`).
+static MAPPED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// The title mapped `pages` 64 KiB pages at `at` (or unmapped them).
+pub(crate) fn title_mapped(at: u64, pages: usize, mapped: bool) {
+    if mapped && zero_pages() {
+        MAPPED.lock().unwrap_or_else(|e| e.into_inner()).push((at / PAGE, at / PAGE + pages as u64));
+    }
+    #[cfg(feature = "diagnostics")]
+    bfaults::note_mapping(at, pages, mapped);
+}
+
 /// Sections of the faults' buffer: the halves above, or with
 /// `VICTORY_BUILDER_FAULTS=1` (diagnostics) one per program ([`bfaults`]).
 fn sections() -> usize {
@@ -226,6 +256,14 @@ struct Memory {
     /// burst, burstprof4, at 13 arenas).
     full: Full,
     stats: Stats,
+    /// The page of zeros (`VICTORY_MEMORY_ZERO`): its copy and address, the
+    /// unbacked pages on it (not those below 4 GiB nor the last entry), where
+    /// the look again is, and how many went back to no copy.
+    zero: Option<(usize, usize)>,
+    zeroed: Vec<u64>,
+    zeroed_set: std::collections::HashSet<u64>,
+    zero_sweep: usize,
+    zero_back: u64,
     #[cfg(feature = "diagnostics")]
     dump: dump::Dump,
     #[cfg(feature = "diagnostics")]
@@ -330,6 +368,11 @@ impl Memory {
             building: false,
             full: Full::default(),
             stats: Stats::default(),
+            zero: None,
+            zeroed: Vec::new(),
+            zeroed_set: Default::default(),
+            zero_sweep: 0,
+            zero_back: 0,
             #[cfg(feature = "diagnostics")]
             dump: Default::default(),
             #[cfg(feature = "diagnostics")]
@@ -351,8 +394,108 @@ impl Memory {
         if page >= u64::from(MEMORY_PAGES) {
             return None;
         }
+        if self.on_zero(page) {
+            return None;
+        }
         // SAFETY: an entry of the directory.
         ((unsafe { self.entry(page).read() } & !MEMORY_READ_ONLY) as usize).checked_sub(1)
+    }
+
+    /// Whether `page`'s entry is the page of zeros (`VICTORY_MEMORY_ZERO`):
+    /// no copy, as far as the host is concerned.
+    fn on_zero(&self, page: u64) -> bool {
+        let Some((copy, at)) = self.zero else { return false };
+        // SAFETY: an entry of the directory.
+        let (n, offset) = unsafe { (self.entry(page).read(), self.entry(page).add(1).read()) };
+        n == ((copy as u32 + 1) | MEMORY_READ_ONLY) && u64::from(offset) == at as u64 - self.copies[copy].span().0
+    }
+
+    /// Whether `page`'s entry is empty, or the page of zeros.
+    fn empty(&self, page: u64) -> bool {
+        // SAFETY: an entry of the directory.
+        (unsafe { self.entry(page).read() }) == 0 || self.on_zero(page)
+    }
+
+    /// `page` reads the page of zeros, made the first time: an arena page
+    /// cleared, and every entry below 4 GiB and the last one put on it.
+    fn put_on_zero(&mut self, page: u64) -> bool {
+        if self.zero.is_none() {
+            if self.free.is_empty() && !self.another() {
+                return false;
+            }
+            let Some((copy, at)) = self.free.pop() else { return false };
+            // SAFETY: a page of an arena of ours, under the mutex.
+            unsafe { std::ptr::write_bytes(at as *mut u8, 0, PAGE as usize) };
+            crate::watch::owner_wrote(at, PAGE as usize);
+            let shadow = &self.copies[copy];
+            let base = at - shadow.span().0 as usize;
+            shadow.resend(base, base + PAGE as usize);
+            self.zero = Some((copy, at));
+            let offset = at as u64 - self.copies[copy].span().0;
+            for p in (0..0x1_0000).chain(std::iter::once(u64::from(MEMORY_PAGES) - 1)) {
+                close(self.entry(p), copy, offset);
+            }
+            tracing::info!(at = format_args!("{at:#x}"), "title memory by address: a page of zeros for pages no memory backs (VICTORY_MEMORY_ZERO)");
+        }
+        let Some((copy, at)) = self.zero else { return false };
+        if !self.empty(page) {
+            return false;
+        }
+        close(self.entry(page), copy, at as u64 - self.copies[copy].span().0);
+        true
+    }
+
+    /// Faulted pages no memory backs go on the page of zeros; those on it
+    /// that are backed now (looked at in turn, and those the title mapped)
+    /// have no copy again (`VICTORY_MEMORY_ZERO`). `pages` sorted.
+    fn zero_unbacked(&mut self, pages: &[u64]) {
+        let mapped = std::mem::take(&mut *MAPPED.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut back = Vec::new();
+        for (from, to) in mapped {
+            back.extend((from..to).filter(|p| self.zeroed_set.contains(p)));
+        }
+        for _ in 0..ZERO_SWEEP.min(self.zeroed.len()) {
+            self.zero_sweep = (self.zero_sweep + 1) % self.zeroed.len();
+            let page = self.zeroed[self.zero_sweep];
+            if crate::texture::committed((page * PAGE) as *const u8, PAGE as usize)
+                || crate::shadow::in_buffer(page * PAGE, PAGE).is_some()
+            {
+                back.push(page);
+            }
+        }
+        let gone = !back.is_empty();
+        for page in back {
+            if self.zeroed_set.remove(&page) {
+                if self.on_zero(page) {
+                    // SAFETY: an entry of the directory, under the mutex.
+                    unsafe { self.entry(page).write_volatile(0) };
+                    crate::watch::owner_wrote(self.entry(page) as usize, 8);
+                }
+                self.zero_back += 1;
+            }
+        }
+        if gone {
+            let set = &self.zeroed_set;
+            self.zeroed.retain(|p| set.contains(p));
+        }
+        let mut last = u64::MAX;
+        for &page in pages {
+            if page == last || page < 0x1_0000 || page >= u64::from(MEMORY_PAGES) - 1 {
+                continue;
+            }
+            last = page;
+            if self.zeroed_set.contains(&page)
+                || !self.empty(page)
+                || crate::shadow::in_buffer(page * PAGE, PAGE).is_some()
+                || crate::texture::committed((page * PAGE) as *const u8, PAGE as usize)
+            {
+                continue;
+            }
+            if self.put_on_zero(page) {
+                self.zeroed_set.insert(page);
+                self.zeroed.push(page);
+            }
+        }
     }
 
     /// Whether `page` can be given a place: in the directory, not turned down
@@ -422,15 +565,13 @@ impl Memory {
                 let mut at = first.next_multiple_of(PAGE);
                 while at + PAGE <= first + len && at / PAGE < u64::from(MEMORY_PAGES) - 1 {
                     let entry = self.entry(at / PAGE);
-                    // SAFETY: an entry of the directory.
-                    if unsafe { entry.read() } == 0 {
+                    if self.empty(at / PAGE) {
                         close(entry, n, at - first);
                     }
                     at += PAGE;
                 }
             }
-            // SAFETY: as above.
-            if unsafe { self.entry(page).read() } == 0 {
+            if self.empty(page) {
                 close(self.entry(page), n, start - shadow.span().0);
             }
             return true;
@@ -835,6 +976,11 @@ impl Memory {
             let classes: Vec<(usize, u64, usize)> = noted.iter().map(|&(s, p)| (s, p, self.bf_class(p))).collect();
             self.bf.frame(self.frame, &classes);
         }
+        if zero_pages() {
+            let mut sorted = pages.clone();
+            sorted.sort_unstable();
+            self.zero_unbacked(&sorted);
+        }
         if pages.is_empty() {
             return;
         }
@@ -1004,6 +1150,13 @@ impl Memory {
             s.full_tries as f64 / frames,
             s.full_drops as f64 / frames
         );
+        if self.zero.is_some() {
+            tracing::info!(
+                on_zero = self.zeroed.len(),
+                back = self.zero_back,
+                "title memory by address: pages no memory backs that read the page of zeros without a note (VICTORY_MEMORY_ZERO), and those backed again since the start"
+            );
+        }
         self.stats.from = Some((now, self.frame));
     }
 }
@@ -1547,11 +1700,6 @@ mod tests {
     }
 }
 
-/// The title mapped or unmapped pages ([`bfaults`]).
-#[cfg(feature = "diagnostics")]
-pub(crate) fn note_mapping(at: u64, pages: usize, mapped: bool) {
-    bfaults::note_mapping(at, pages, mapped);
-}
 
 #[cfg(feature = "diagnostics")]
 impl Memory {
