@@ -920,6 +920,12 @@ impl Memory {
         let words = unsafe { std::slice::from_raw_parts(from as *const u64, len / 8) };
         let mut seen = std::collections::HashSet::new();
         for &word in words {
+            // (`VICTORY_BUILDER_FAULTS`: what the structures named are when the list is recorded.)
+            #[cfg(feature = "diagnostics")]
+            if bfaults::on() && word & 0xFF == 0 && (1 << 32..1 << 37).contains(&word) && !seen.contains(&(word / PAGE)) {
+                let class = self.bf_class(word / PAGE);
+                self.bf.upload(class, word);
+            }
             if word & 0xFF == 0 && (1 << 32..1 << 37).contains(&word) && seen.insert(word / PAGE) && self.map(word / PAGE) {
                 let page = word / PAGE;
                 self.bring(page, page + 1);
@@ -1541,6 +1547,12 @@ mod tests {
     }
 }
 
+/// The title mapped or unmapped pages ([`bfaults`]).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn note_mapping(at: u64, pages: usize, mapped: bool) {
+    bfaults::note_mapping(at, pages, mapped);
+}
+
 #[cfg(feature = "diagnostics")]
 impl Memory {
     /// What a page a shader found empty is ([`bfaults`]), asked before it
@@ -1556,7 +1568,11 @@ impl Memory {
         } else if self.copy_of(page).is_some() {
             HELD
         } else if !crate::texture::committed((page * PAGE) as *const u8, PAGE as usize) {
-            UNCOMMITTED
+            match bfaults::mapping(page) {
+                None => UNCOMMITTED,
+                Some((map, unmap)) if unmap > map => UNMAPPED,
+                Some(_) => MAPPED,
+            }
         } else if crate::shadow::in_buffer(page * PAGE, PAGE).is_some() {
             BUFFER
         } else if self.faulted >= faults_all() {
@@ -1594,7 +1610,32 @@ mod bfaults {
     pub(super) const BUFFER: usize = 5;
     pub(super) const CAPPED: usize = 6;
     pub(super) const TITLE: usize = 7;
-    const NAMES: [&str; 8] = ["null", "low", "top", "held", "uncommitted", "buffer", "capped", "title"];
+    /// Not readable, and the title unmapped it last; mapped it last.
+    pub(super) const UNMAPPED: usize = 8;
+    pub(super) const MAPPED: usize = 9;
+    const CLASSES: usize = 10;
+    const NAMES: [&str; CLASSES] = ["null", "low", "top", "held", "uncommitted", "buffer", "capped", "title", "unmapped", "mapped_unreadable"];
+
+    /// Per 64 KiB page the title mapped or unmapped: the frame of the last
+    /// mapping and the last unmapping (1 + frame; 0 none).
+    static MAPPINGS: std::sync::Mutex<Option<HashMap<u64, (u64, u64)>>> = std::sync::Mutex::new(None);
+
+    pub(super) fn note_mapping(at: u64, pages: usize, mapped: bool) {
+        if !on() {
+            return;
+        }
+        let frame = crate::frame::current() + 1;
+        let mut g = MAPPINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let m = g.get_or_insert_with(HashMap::new);
+        for p in at / super::PAGE..(at / super::PAGE + pages as u64) {
+            let e = m.entry(p).or_insert((0, 0));
+            if mapped { e.0 = frame } else { e.1 = frame }
+        }
+    }
+
+    pub(super) fn mapping(page: u64) -> Option<(u64, u64)> {
+        MAPPINGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&page).copied()
+    }
 
     pub(super) fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1607,14 +1648,17 @@ mod bfaults {
         reads: bool,
         /// Dispatches since the last line.
         uses: u64,
-        counts: [u64; 8],
-        distinct: [HashSet<u64>; 8],
+        counts: [u64; CLASSES],
+        distinct: [HashSet<u64>; CLASSES],
         /// Low pages by how often noted.
         low: BTreeMap<u64, u32>,
     }
 
     #[derive(Default)]
     pub(super) struct Bf {
+        /// Pages of structures named in upload memory, by class when recorded, and examples.
+        uploads: [u64; CLASSES],
+        upload_some: BTreeMap<usize, Vec<u64>>,
         by_pipeline: HashMap<usize, usize>,
         sections: Vec<Section>,
         from: u64,
@@ -1626,6 +1670,14 @@ mod bfaults {
             if self.sections.is_empty() {
                 self.sections.resize_with(SECTIONS, Section::default);
                 self.sections[0].name = "shared".into();
+            }
+        }
+
+        pub(super) fn upload(&mut self, class: usize, word: u64) {
+            self.uploads[class] += 1;
+            let some = self.upload_some.entry(class).or_default();
+            if some.len() < 4 {
+                some.push(word);
             }
         }
 
@@ -1693,12 +1745,27 @@ mod bfaults {
                 return;
             }
             let frames = self.frames.max(1) as f64;
+            let per: Vec<String> =
+                (0..CLASSES).filter(|&c| self.uploads[c] > 0).map(|c| format!("{}={:.1}", NAMES[c], self.uploads[c] as f64 / frames)).collect();
+            let some: Vec<String> = self
+                .upload_some
+                .iter()
+                .flat_map(|(&c, v)| {
+                    v.iter().map(move |&w| {
+                        let (m, u) = mapping(w >> 16).unwrap_or_default();
+                        format!("{}:{w:#x}(m{} u{})", NAMES[c], m.saturating_sub(1), u.saturating_sub(1))
+                    })
+                })
+                .collect();
+            tracing::info!(target: "bfault", "bfault_upload frame={frame} per_frame [{}] e.g. [{}]", per.join(" "), some.join(","));
+            self.uploads = [0; CLASSES];
+            self.upload_some.clear();
             for (k, sec) in self.sections.iter_mut().enumerate() {
                 let all: u64 = sec.counts.iter().sum();
                 if all == 0 && sec.uses == 0 {
                     continue;
                 }
-                let per: Vec<String> = (0..8)
+                let per: Vec<String> = (0..CLASSES)
                     .filter(|&c| sec.counts[c] > 0)
                     .map(|c| format!("{}={:.1}/{}", NAMES[c], sec.counts[c] as f64 / frames, sec.distinct[c].len()))
                     .collect();
@@ -1712,13 +1779,20 @@ mod bfaults {
                     v.into_iter().step_by(step).collect()
                 };
                 let unc: Vec<String> = pick(UNCOMMITTED, 3).into_iter().map(|p| format!("{:#x}{}", p << 16, region(p << 16))).collect();
-                let other: Vec<String> = [HELD, BUFFER, CAPPED, TITLE]
+                let unmapped: Vec<String> = pick(UNMAPPED, 3)
+                    .into_iter()
+                    .map(|p| {
+                        let (m, u) = mapping(p).unwrap_or_default();
+                        format!("{:#x}(mapped f{} unmapped f{})", p << 16, m.saturating_sub(1), u.saturating_sub(1))
+                    })
+                    .collect();
+                let other: Vec<String> = [HELD, BUFFER, CAPPED, TITLE, MAPPED]
                     .into_iter()
                     .flat_map(|c| pick(c, 3).into_iter().map(move |p| format!("{}:{:#x}", NAMES[c], p << 16)))
                     .collect();
                 tracing::info!(
                     target: "bfault",
-                    "bfault frame={frame} section={k} prog={} reads={} uses={:.1} pages={:.1} [{}] low=[{}] uncommitted=[{}] other=[{}]",
+                    "bfault frame={frame} section={k} prog={} reads={} uses={:.1} pages={:.1} [{}] low=[{}] uncommitted=[{}] unmapped=[{}] other=[{}]",
                     sec.name,
                     sec.reads,
                     sec.uses as f64 / frames,
@@ -1726,10 +1800,11 @@ mod bfaults {
                     per.join(" "),
                     low.join(","),
                     unc.join(","),
+                    unmapped.join(","),
                     other.join(",")
                 );
                 sec.uses = 0;
-                sec.counts = [0; 8];
+                sec.counts = [0; CLASSES];
                 sec.distinct.iter_mut().for_each(HashSet::clear);
                 sec.low.clear();
             }
@@ -1754,6 +1829,6 @@ mod bfaults {
             MEM_COMMIT => "commit",
             _ => "other",
         };
-        format!("({state} in {:#x} type {:#x})", info.AllocationBase as u64, info.Type)
+        format!("({state} in {:#x} type {:#x} protect {:#x})", info.AllocationBase as u64, info.Type, info.Protect)
     }
 }

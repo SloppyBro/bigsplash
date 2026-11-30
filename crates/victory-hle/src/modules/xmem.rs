@@ -1267,6 +1267,8 @@ pub extern "system" fn XMemMapPhysicalPages(
     // the mapping call that holds them.
     // SAFETY: the title passes `n` page numbers, or null.
     let pages = (!pages.is_null()).then(|| unsafe { std::slice::from_raw_parts(pages, n) }.to_vec());
+    #[cfg(feature = "diagnostics")]
+    victory_gpu::note_title_mapping(base as u64, n, pages.is_some());
     if fast() > 0 && base % PAGE == 0 && n > 0 {
         let slices: Option<Vec<Option<Slice>>> = match &pages {
             None => Some(vec![None; n]),
