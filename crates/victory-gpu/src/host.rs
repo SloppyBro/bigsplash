@@ -9503,6 +9503,61 @@ struct Meter {
     logged: std::time::Instant,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
+    /// [`frame_hist`]: the time of the last present and the times between
+    /// presents since the last frame-time line (milliseconds).
+    last_present: Option<std::time::Instant>,
+    intervals: Vec<f32>,
+}
+
+/// The times between presents, one line every 5 s (`VICTORY_FRAME_HIST=0`:
+/// none; on by default): the frame line's 5-second means cannot tell a
+/// steady rate from one with hitches. A Vec push a present.
+fn frame_hist() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_FRAME_HIST").is_none_or(|v| v != "0"))
+}
+
+/// Upper edges (ms) of the buckets of the frame-time line; the last bucket
+/// is everything longer (the edges of `harness/vg6_judge.py`'s HIST_EDGES).
+const FRAME_HIST_EDGES: [f32; 21] = [
+    20.0, 25.0, 33.4, 40.0, 50.0, 66.7, 83.4, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0, 500.0, 600.0,
+    800.0, 1000.0, 1500.0, 2000.0,
+];
+
+/// One line for `intervals`: count, percentiles, worst, bucket counts (lines
+/// merge exactly at bucket level), the mean, frames over 50 and 100 ms, the
+/// 1% low (frames a second over the slowest 1% of these frames), and every
+/// time in order (a reader merges lines exactly; some 150 numbers a line).
+fn log_frame_hist(intervals: &mut Vec<f32>) {
+    if intervals.is_empty() {
+        return;
+    }
+    let times: Vec<String> = intervals.iter().map(|ms| format!("{ms:.1}")).collect();
+    let mut buckets = [0u32; FRAME_HIST_EDGES.len() + 1];
+    for &ms in intervals.iter() {
+        let i = FRAME_HIST_EDGES.iter().position(|&edge| ms <= edge).unwrap_or(FRAME_HIST_EDGES.len());
+        buckets[i] += 1;
+    }
+    let n = intervals.len();
+    let mean = intervals.iter().map(|&ms| f64::from(ms)).sum::<f64>() / n as f64;
+    let over = |limit: f32| intervals.iter().filter(|&&ms| ms > limit).count();
+    let (over50, over100) = (over(50.0), over(100.0));
+    intervals.sort_by(f32::total_cmp);
+    let at = |q: f64| intervals[((n - 1) as f64 * q).round() as usize];
+    let slowest = n.div_ceil(100);
+    let low = 1000.0 * slowest as f64 / intervals[n - slowest..].iter().map(|&ms| f64::from(ms)).sum::<f64>();
+    let buckets: Vec<String> = buckets.iter().map(u32::to_string).collect();
+    tracing::info!(
+        "frame times (VICTORY_FRAME_HIST): {n} frames, p50 {:.1} p90 {:.1} p99 {:.1} worst {:.1} ms; buckets {}; mean {mean:.1} ms, \
+         over 50 ms {over50}, over 100 ms {over100}, 1% low {low:.1} fps; times {}",
+        at(0.5),
+        at(0.9),
+        at(0.99),
+        intervals[n - 1],
+        buckets.join(","),
+        times.join(",")
+    );
+    intervals.clear();
 }
 
 impl Meter {
@@ -9516,6 +9571,8 @@ impl Meter {
             drawn: crate::draw::drawn(),
             logged: now,
             caption: None,
+            last_present: None,
+            intervals: Vec::new(),
         }
     }
 
@@ -9532,6 +9589,12 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
+        if frame_hist() {
+            let now = std::time::Instant::now();
+            if let Some(last) = self.last_present.replace(now) {
+                self.intervals.push((now - last).as_secs_f32() * 1000.0);
+            }
+        }
         #[cfg(feature = "diagnostics")]
         {
             self.copy_stats_frames += 1;
@@ -9638,6 +9701,7 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            log_frame_hist(&mut self.intervals);
             tracing::info!(
                 "placed texture views: {} writes of another view of the texture a slot showed (it kept the old view until the new was made)",
                 crate::descriptor::host::KEPT_VIEWS.load(Ordering::Relaxed)
