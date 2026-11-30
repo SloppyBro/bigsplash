@@ -126,7 +126,12 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         cost = g.x * g.y * g.z * 64u;
         groups = g;
     } else if (active) {
-        // Mesh dispatches: the console's are one-dimensional.
+        // Mesh dispatches: the console's carry three group counts, and a
+        // translated mesh takes its group index from `SV_GroupID.x`, so a
+        // (x, y, z) grid has to run as one row of x*y*z groups, one group
+        // each. Flattening every record to its x alone ran only the first
+        // slice of the grid and dropped the rest (Marvisak/VIctory#3871,
+        // #2996).
         uint3 g = src_args.Load3(src_at);
         // A record over the most a dispatch runs is a slot the title has
         // not filled (the title leaves all ones there): empty,
@@ -136,8 +141,17 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             g = uint3(0, 0, 0);
         }
         asked = g.x;
-        g = uint3(min(g.x, 65535u), min(g.y, 1u), min(g.z, 1u));
-        cost = g.x * g.y * g.z * 128u;
+        // A grid whose product fits the same bound runs whole; one past it
+        // keeps the x-only fallback.
+        // (An empty y or z is an empty grid, as before: upstream ran x then.)
+        uint flat = g.x;
+        if (g.y == 0 || g.z == 0) {
+            flat = 0;
+        } else if (g.x <= 65535u / g.y && g.x * g.y <= 65535u / g.z) {
+            flat = g.x * g.y * g.z;
+        }
+        g = uint3(flat, 1u, 1u);
+        cost = g.x * 128u;
         groups = g;
     }
     costs[gi] = cost;
