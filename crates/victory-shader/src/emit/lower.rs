@@ -30,6 +30,10 @@ pub(super) mod intersect;
 #[path = "halves.rs"]
 mod halves;
 
+/// Loops whose trip count the program fixes (VIctory-NVIDIA #3844), a child module.
+#[path = "trips.rs"]
+mod trips;
+
 type Why = &'static str;
 
 /// Whether an immediate sampler forces texel coordinates (SQ_IMG_SAMP_WORD0
@@ -435,6 +439,9 @@ struct Lower<'a> {
     /// Loop headers' iteration counters (see [`LOOP_LIMIT`]): the phi by
     /// IR block, and its incoming (value, DXIL block) pairs.
     counters: HashMap<usize, (V, Vec<(V, usize)>)>,
+    /// Loop headers whose trip count the program fixes, with that count
+    /// ([`trips::constant_trip`]): above the stage's cap, it is theirs.
+    trips: HashMap<usize, u32>,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// Paired ([`with_paired`]): the half being lowered (0: console lanes 0..31, 1: 32..63),
@@ -1216,6 +1223,13 @@ fn lds_bounds() -> bool {
 fn paired_joins() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_PAIRED_JOINS").is_none_or(|v| v != "0"))
+}
+
+/// Whether a loop whose trip count the program fixes runs that count, past the stage's
+/// iteration cap (`Lower::iteration_limit`, [`trips`]); `VICTORY_LOOP_TRIPS=0`: off, as before.
+fn loop_trips() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LOOP_TRIPS").is_none_or(|v| v != "0"))
 }
 
 /// Whether LDS atomics in loops go without a meeting of the host waves ([`lds_looped`];
@@ -2471,6 +2485,7 @@ impl<'a> Lower<'a> {
             section_out: HashSet::new(),
             code_table: None,
             counters: HashMap::new(),
+            trips: HashMap::new(),
             abort: None,
             paired,
             half: 0,
@@ -3318,6 +3333,9 @@ impl<'a> Lower<'a> {
                 let phi = self.s.m.phi(blk, self.s.t.i32);
                 self.counters.insert(b, (phi, Vec::new()));
             }
+        }
+        if loop_trips() {
+            self.find_trips();
         }
         // (compute programs whose code asks the wave only: a pixel stopped at the limit is
         // discarded, and a lane of any other program leaves it, in `abort_block`)
@@ -14377,7 +14395,7 @@ impl<'a> Lower<'a> {
                 // (`LimitExits`).
                 for h in self.limit.tests.get(&b).cloned().unwrap_or_default() {
                     let Some(&(count, _)) = self.counters.get(&h) else { continue };
-                    let last = self.s.m.i32(self.iteration_limit() - 1);
+                    let last = self.s.m.i32(self.iteration_limit(h) - 1);
                     cond = if self.limit.bodies[&h].contains(&taken) {
                         let under = self.s.m.cmp(self.cur, pred::IULT, count, last);
                         self.s.m.tag(under, Tag::Counter);
@@ -14434,7 +14452,7 @@ impl<'a> Lower<'a> {
     /// [`LOOP_LIMIT`] by `p` (below: go on; at or above: stop).
     fn count_iteration(&mut self, to: usize, p: u8) -> V {
         let next = self.next_iteration(to);
-        let limit = self.s.m.i32(self.iteration_limit());
+        let limit = self.s.m.i32(self.iteration_limit(to));
         let over = self.s.m.cmp(self.cur, p, next, limit);
         self.s.m.tag(over, Tag::Counter);
         over
@@ -14456,8 +14474,35 @@ impl<'a> Lower<'a> {
         next
     }
 
-    /// The iterations a lane makes of a loop it entered before it is taken out of it.
-    fn iteration_limit(&self) -> u32 {
+    /// Loop headers' constant trip counts ([`Self::trips`]): loops of one
+    /// back edge only.
+    fn find_trips(&mut self) {
+        if self.counters.is_empty() {
+            return;
+        }
+        let p = self.x.p;
+        let defs = trips::defs(p);
+        let mut headers: Vec<usize> = self.counters.keys().copied().collect();
+        headers.sort_unstable();
+        for h in headers {
+            let (back, entries): (Vec<usize>, Vec<usize>) = p.blocks[h]
+                .preds
+                .iter()
+                .copied()
+                .filter(|&q| self.block[q].is_some())
+                .partition(|&q| self.rpo[h] <= self.rpo[q]);
+            if let [latch] = back[..]
+                && let Some(n) = trips::constant_trip(p, &defs, h, latch, &entries)
+            {
+                self.trips.insert(h, n);
+            }
+        }
+    }
+
+    /// The iterations a lane makes of loop `h` (by its header) before it is taken out of it:
+    /// the stage's cap, or the loop's own trip count where the program fixes it
+    /// ([`Self::trips`]) and no switch names a limit.
+    fn iteration_limit(&self, h: usize) -> u32 {
         // Per stage unless the switch names one: a loop that never meets its
         // exit (a count read from a buffer the host has not got yet, say)
         // runs to the limit in every lane. A million iterations a pixel
@@ -14468,11 +14513,16 @@ impl<'a> Lower<'a> {
         // 1,024, 4,096 and 65,536: the opening cutscene then lost the card
         // 14-25 frames in, in a minimap or shadow mesh draw; with every
         // loop cut at 64 it ran 90 frames. Raise them again once shaders
-        // stop reading data that is not there yet.)
+        // stop reading data that is not there yet.) A loop whose count the
+        // program fixes cannot run away on missing data, so it runs that
+        // count (at most `trips::TRIP_CEILING`): PS_IntegrateEnvBRDF
+        // a467d848ace5810d's 256 and 512 samples a texel were cut to 128
+        // (VIctory-NVIDIA #3844).
+        let own = self.trips.get(&h).copied().unwrap_or(0);
         match super::loop_limit() {
-            LOOP_LIMIT if self.s.pixel => 1 << 7,
-            LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => 1 << 8,
-            LOOP_LIMIT => 1 << 12,
+            LOOP_LIMIT if self.s.pixel => own.max(1 << 7),
+            LOOP_LIMIT if self.s.mesh.is_some() || self.s.threads.is_none() => own.max(1 << 8),
+            LOOP_LIMIT => own.max(1 << 12),
             named => named,
         }
     }
