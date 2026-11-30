@@ -2443,6 +2443,10 @@ struct Deferred {
     /// (`crate::texture::LATE_UPLOAD_*`: also made if not found written, and
     /// the texture's first upload).
     late_uploads: Vec<(std::sync::Arc<crate::texture::Staging>, std::sync::Arc<crate::resource::HostTexture>, usize, u8)>,
+    /// Title textures the list copies or resolves into
+    /// ([`crate::texture::before_card_write`]): it becomes their writer when
+    /// its prelude is made ([`crate::texture::card_writes_submitted`]).
+    card_writes: Vec<usize>,
     uploads: Vec<ID3D12Resource>,
     /// Standalone upload footprints kept through this list's fence (movie planes).
     plane_uploads: Vec<(Chunk, u64)>,
@@ -7199,6 +7203,10 @@ impl HostList {
                 })
                 .map(|(staging, copy, _, kind)| (staging, copy, kind == crate::texture::LATE_UPLOAD_FIRST))
                 .collect();
+        // This list's copies into title textures run after the uploads above
+        // and before those of lists that run after it.
+        let card_writes = std::mem::take(&mut self.deferred().card_writes);
+        crate::texture::card_writes_submitted(card_writes, crate::texture::list_key(self));
         let twins = self.twins.lock().unwrap_or_else(|e| e.into_inner());
         for u in twins.values() {
             let real = u.twin.behind.load(Ordering::Relaxed);
@@ -7884,6 +7892,14 @@ impl HostList {
     /// submitted, keeping it alive until the list is reset.
     pub(crate) fn defer_texture(&self, staging: std::sync::Arc<crate::texture::Staging>) {
         self.deferred().copies.push(Step::Texture(staging));
+    }
+
+    /// See [`Deferred::card_writes`].
+    pub(crate) fn note_card_write(&self, resource: usize) {
+        let mut deferred = self.deferred();
+        if !deferred.card_writes.contains(&resource) {
+            deferred.card_writes.push(resource);
+        }
     }
 
     /// See [`Deferred::late_uploads`].
