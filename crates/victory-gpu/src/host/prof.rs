@@ -164,8 +164,10 @@ pub(crate) struct ListStamps {
     /// Whether this recording was looked at for [`every`], and is timed.
     decided: bool,
     timed: bool,
-    /// Pipeline keys this recording already made sure are named.
-    named: Vec<usize>,
+    /// Pipeline keys this recording already made sure are named, and the
+    /// last one (draws of one pipeline come in runs).
+    named: std::collections::HashSet<usize>,
+    last_named: usize,
 }
 
 // SAFETY: a free-threaded heap, behind the list's lock.
@@ -238,10 +240,12 @@ pub(crate) fn mark(list: &HostList, kind: u8, key: usize, name: impl FnOnce() ->
     let slot = s.chunks[s.chunks.len() - 1] * CHUNK + s.used;
     s.used += 1;
     s.marks.push((slot, kind, key));
-    if key != 0 && !s.named.contains(&key) {
-        s.named.push(key);
-        let mut names = NAMES_SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        names.get_or_insert_with(Default::default).entry(key).or_insert_with(name);
+    if key != 0 && key != s.last_named {
+        s.last_named = key;
+        if s.named.insert(key) {
+            let mut names = NAMES_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+            names.get_or_insert_with(Default::default).entry(key).or_insert_with(name);
+        }
     }
     if let Some(heap) = &s.heap {
         // SAFETY: an open list, our heap, a slot of this recording.
@@ -280,6 +284,7 @@ pub(crate) fn harvest(list: &HostList) {
     let (marks, chunks) = (std::mem::take(&mut s.marks), std::mem::take(&mut s.chunks));
     (s.used, s.decided, s.timed) = (0, false, false);
     s.named.clear();
+    s.last_named = 0;
     drop(s);
     if chunks.is_empty() {
         return;
