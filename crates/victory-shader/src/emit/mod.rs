@@ -197,6 +197,40 @@ pub fn group_sync() -> u8 {
     })
 }
 
+/// `DB_SHADER_CONTROL` bits (RDNA2) a pixel program's stage data carries.
+const DB_Z_EXPORT: u32 = 1 << 0;
+const DB_DEPTH_BEFORE_SHADER: u32 = 1 << 12;
+
+/// `VICTORY_EARLY_DEPTH`: which pixel programs the host runs after the depth
+/// and stencil tests (`[earlydepthstencil]`, ShaderFlags bit 3), as the
+/// console does for a program whose `DB_SHADER_CONTROL` has
+/// DEPTH_BEFORE_SHADER: `1` (default) every such program, `uav` only those
+/// that write memory, `0` none (the host's late tests: occluded pixels of a
+/// program writing memory still write it, a discarded pixel writes no depth).
+/// Part of the translation: the shader cache keys on it.
+pub fn early_depth_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VICTORY_EARLY_DEPTH").ok().as_deref().map(str::trim) {
+        Some("0") => 0,
+        Some("uav") => 2,
+        _ => 1,
+    })
+}
+
+/// Whether a pixel program with this `DB_SHADER_CONTROL` runs after the
+/// depth and stencil tests on the host ([`early_depth_mode`]). A program
+/// that exports depth never does (the console's control has no such
+/// program with DEPTH_BEFORE_SHADER either).
+pub(crate) fn early_depth(control: u32, writes_memory: bool) -> bool {
+    control & DB_DEPTH_BEFORE_SHADER != 0
+        && control & DB_Z_EXPORT == 0
+        && match early_depth_mode() {
+            0 => false,
+            2 => writes_memory,
+            _ => true,
+        }
+}
+
 /// Whether buffer atomics of the ray-tracing structure builder stand between
 /// two fences (`VICTORY_BVH_FENCES=0`: they do not). Part of the
 /// translation: the shader cache keys on it.
@@ -1802,6 +1836,102 @@ mod tests {
         let mut unmarked = [&section[..], &end].concat();
         unmarked.remove(16);
         assert!(lower(unmarked).is_err());
+    }
+
+    /// A pixel program whose `DB_SHADER_CONTROL` has DEPTH_BEFORE_SHADER
+    /// (the title's forward programs that mark a tile mask: 0x1450) runs
+    /// after the depth test on the host too: its module declares
+    /// ForceEarlyDepthStencil, which only that bit changes, and which a
+    /// program exporting depth never declares.
+    #[test]
+    fn depth_before_shader_declares_early_depth() {
+        let words = [
+            0xBE82_0300u32, // s_mov_b32 s2, s0
+            0xBE83_0380,    // s_mov_b32 s3, 0
+            0xF40C_0201,    // s_load_dwordx8 s[8:15], s[2:3], 0
+            0xFA00_0000,
+            0xBF8C_C07F, // s_waitcnt lgkmcnt(0)
+            0x7E00_0280, // v_mov_b32 v0, 0
+            0x7E02_0280, // v_mov_b32 v1, 0
+            0x7E04_02F2, // v_mov_b32 v2, 1.0
+            0x7E06_02F2, // v_mov_b32 v3, 1.0
+            0x7E08_02F2, // v_mov_b32 v4, 1.0
+            0x7E0A_02F2, // v_mov_b32 v5, 1.0
+            0xF020_3F08, // image_store v[2:5], v[0:1], s[8:15] dmask:0xf 2D glc
+            0x0002_0200,
+            0xF800_180F, // exp mrt0 v2, v2, v2, v2 done vm
+            0x0202_0202,
+            0xBF81_0000, // s_endpgm
+        ];
+        let lower = |control: u32| {
+            let native = NativeProgram {
+                stage: HwStage::Ps,
+                wave64: false,
+                vgprs: 8,
+                layout: vec![crate::native::RootParam {
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    sgprs: 1,
+                    base_register: 0,
+                    user_data: 0,
+                    slot: 0,
+                }],
+                used: vec![crate::native::UsedResource {
+                    kind: crate::native::ResourceType::Uav,
+                    root: RootType::Table,
+                    table_offset_dwords: 0,
+                    lower_bound: 0,
+                    stride: 4,
+                    dwords: 8,
+                    user_data: 0,
+                    slot: 0,
+                }],
+                io: StageIo::Ps {
+                    inputs: vec![],
+                    input_addr: 0,
+                    db_shader_control: control,
+                    patches: vec![],
+                },
+                code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            };
+            let target = SigElement {
+                name: "SV_Target".into(),
+                index: 0,
+                kind: 16,
+                comp: 9,
+                interp: 0,
+                row: Some(0),
+                col: 0,
+                cols: 4,
+                usage: 15,
+                half: false,
+            };
+            let osg1 = container::signature(&[target], false);
+            let bytes = crate::dxbc::build(&[(FourCC::OSG1, &osg1)]);
+            let c = Container::parse(&bytes).unwrap();
+            let p = ir::build(&native.patched_code(), native.wave64, native.vgprs).unwrap();
+            let st = structure::structure(&p).unwrap();
+            let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+            let io = io::raise(&p, &native).unwrap();
+            let out = emit(&c, &native, &p, &st, &io, &res).unwrap();
+            #[cfg(windows)]
+            if let Ok(mut v) = super::validator::Validator::load(
+                super::validator::Validator::default_path().as_deref(),
+            ) {
+                v.validate(&mut out.dxil.clone()).unwrap();
+            }
+            out.dxil
+        };
+        if early_depth_mode() != 1 {
+            return;
+        }
+        // Early-then-late Z, kill: the tests run late.
+        let late = lower(0x50);
+        assert_eq!(late, lower(0x450), "EXEC_ON_NOOP changes nothing");
+        let early = lower(0x1450);
+        assert_ne!(late, early, "DEPTH_BEFORE_SHADER: early tests");
+        assert_eq!(late, lower(0x1451), "a depth export keeps the tests late");
+        assert!(early_depth(0x1450, false) && !early_depth(0x50, true));
     }
 
     #[test]
