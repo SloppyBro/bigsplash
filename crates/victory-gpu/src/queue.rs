@@ -972,7 +972,10 @@ extern "system" fn present(
     #[cfg(all(windows, feature = "diagnostics"))]
     {
         crate::capture::frame_drew(frame, crate::draw::drawn());
-        if crate::capture::listed(frame) {
+        // The noted targets are read back with everything before them run:
+        // only with `VICTORY_DUMP_TARGETS` (a listed frame alone waits for
+        // nothing: its picture is saved after its present).
+        if crate::capture::listed(frame) && crate::capture::dump_on() {
             before_sync();
             crate::capture::dump_targets(frame);
         }

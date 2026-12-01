@@ -10122,14 +10122,11 @@ impl Host {
             let Ok(back) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
                 return None;
             };
-            // Sent ahead ([`late_free_present`]) unless the frame is to be
-            // read back at once (a saved or listed frame): then a list of
-            // its own, one whose last flight has finished or a new one.
-            #[cfg(feature = "diagnostics")]
-            let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
-            #[cfg(not(feature = "diagnostics"))]
-            let read_now = false;
-            let slot = if late_free_present() && !read_now {
+            // Sent ahead ([`late_free_present`]) in a list of its own, one
+            // whose last flight has finished or a new one; a saved frame
+            // too: its read-back is saved once that flight has run
+            // ([`crate::capture::sent`]), so a capture never settles.
+            let slot = if late_free_present() {
                 let finished = FINISHED.load(Ordering::Acquire);
                 p.ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
                     let list = self.new_list().ok()?;
@@ -10240,7 +10237,9 @@ impl Host {
                 list.CopyResource(&back, texture);
             }
             #[cfg(feature = "diagnostics")]
-            let capture = crate::capture::wanted(frame)
+            let wanted = crate::capture::wanted(frame);
+            #[cfg(feature = "diagnostics")]
+            let capture = wanted
                 .then(|| {
                     if composed {
                         list.ResourceBarrier(&[transition(
@@ -10248,7 +10247,7 @@ impl Host {
                             D3D12_RESOURCE_STATE_COPY_DEST,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
                         )]);
-                        let res = crate::capture::read_back(&self.device, list, &back);
+                        let res = crate::capture::read_back_later(&self.device, list, &back);
                         list.ResourceBarrier(&[transition(
                             &back,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -10256,15 +10255,18 @@ impl Host {
                         )]);
                         res
                     } else {
-                        crate::capture::read_back(&self.device, list, texture)
+                        crate::capture::read_back_later(&self.device, list, texture)
                     }
                 })
                 .flatten();
+            // The probe of a frame waited for is judged at once; a saved
+            // frame sent ahead has its probe judged with its picture.
             #[cfg(feature = "diagnostics")]
-            let probe = if slot.is_some() || composed {
-                None
+            let (probe, probe_later) = if composed || (slot.is_some() && !wanted) {
+                (None, None)
             } else {
-                crate::capture::probe(&self.device, list, texture)
+                let taken = crate::capture::probe(&self.device, list, texture);
+                if slot.is_some() { (None, taken) } else { (taken, None) }
             };
             #[cfg(feature = "diagnostics")]
             let watched = if composed {
@@ -10327,9 +10329,7 @@ impl Host {
             #[cfg(not(feature = "diagnostics"))]
             let _ = flown;
             #[cfg(feature = "diagnostics")]
-            if let Some((buffer, footprint)) = capture {
-                crate::capture::save_read_back(frame, &buffer, &footprint);
-            }
+            crate::capture::sent(crate::capture::Shot { picture: capture, probe: probe_later }, flown, frame);
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
