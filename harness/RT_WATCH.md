@@ -1,0 +1,1057 @@
+# RT_WATCH: DexNom (all commits/PRs) + ray-tracing commits from every upstream (lead, 2026-11-26)
+- Baseline 11-26: DexNom RayTime (AMD) last commit 64bd58f 11-25 19:12. Real RT via translated BVH build/traverse, ~1.1-1.3 fps warm on RX 7900 XTX (Series X, 1440p+FSR4); NVIDIA untested; --rt-static-bvh partial mode.
+- 11-26 16:12 DexNom PRs updated:
+  - #74 [OPEN] GPU: reject truncated pipeline stream subobjects before reading their contents
+  - #73 [OPEN] GPU: keep drop diagnostics for the full report window
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+- 11-26 16:43 DexNom PRs updated:
+  - #75 [OPEN] GPU: use the normal texture staging budget under commit pressure
+  - #49 [OPEN] GPU: sample deferred character material textures
+- 11-26 17:13 DexNom PRs updated:
+  - #77 [OPEN] PE: validate TLS callback termination and preserve zero-filled slots
+  - #76 [OPEN] DirectStorage: write page destinations where their array points at the end
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+  - #5 [OPEN] docs: low-VRAM test results — RTX 5070 Laptop 8 GB (world loads, movement breakpoint +0x5149aec)
+- 11-26 17:24 vg6:
+  - e4245f3c 11-26 11:18 Card hashing a group of threads a piece (measured: card -10 ms a frame), 4 KiB dirty tracking, gather segments, the black-face texture fixes, shadow and translator fixes from pull requests
+- 11-26 17:25 DexNom PRs updated:
+  - #80 [OPEN] Tests: retry the decommit in the WARP placed-buffer test while the adapter lets go of the pages
+  - #79 [OPEN] Findings: NVIDIA RTX 5080 test of the Experimental NVIDIA mode (+ DualSense rumble)
+  - #78 [OPEN] Findings (not for merge): VICTORY_INPLACE over the page pool on RX 7800 XT / 32 GB
+  - #75 [OPEN] GPU: use the normal texture staging budget under commit pressure
+  - #72 [OPEN] Textures: detile again only the mips and slices a write reached
+- 11-26 17:40 DexNom PRs updated:
+  - #82 [OPEN] Input: mouse look, mouse buttons and key rebinding for keyboard play
+  - #81 [OPEN] Shaders: honor op_sel[3] and modifiers in f16 interpolation
+  - #70 [OPEN] GPU: configurable write-watch range grouping with synthetic benchmarks
+- 11-26 17:55 DexNom PRs updated:
+  - #84 [OPEN] HLE: fit the title window's client area so the frame doesn't squash the picture
+  - #83 [OPEN] Warm-up: progress every 10 s, out of the last warm-up's total
+  - #80 [OPEN] Tests: retry the decommit in the WARP placed-buffer test while the adapter lets go of the pages
+  - #78 [OPEN] Findings (not for merge): VICTORY_INPLACE over the page pool on RX 7800 XT / 32 GB
+  - #5 [OPEN] docs: low-VRAM test results — RTX 5070 Laptop 8 GB (world loads, movement breakpoint +0x5149aec)
+- 11-26 18:26 DexNom PRs updated:
+  - #86 [OPEN] Findings: RTX 4070 run of the Experimental NVIDIA mode
+  - #85 [OPEN] GPU: Preserve texture rechecks when descriptor slots are reused
+- 11-26 18:41 avatarmanz:
+  - 2de9980 11-26 11:26 README: the goal is now the Series X version at 4K with ray tracing, picture first (textures, lighting), then frame rate; measured versions
+- 11-26 18:56 DexNom PRs updated:
+  - #91 [OPEN] Docs: add CONTRIBUTING.md
+  - #90 [OPEN] Docs: document fidelityfx_dir and data_dir
+  - #89 [OPEN] Docs: BCPack and XMA2 are implemented in victory-formats
+  - #88 [OPEN] Add TODO.md as a shared contributor task list
+  - #87 [OPEN] Fix the card_limits doc comment's defaults
+  - #79 [OPEN] Findings: NVIDIA RTX 5080 test of the Experimental NVIDIA mode (+ DualSense rumble)
+- 11-27 13:59 vg6:
+  - 9a9091d1 11-27 00:28 Ray tracing runs: the structure builder no longer stalls the title; rays see the structures
+  - 1320dfd7 11-26 22:28 Structure builder's prefix sums translate (bvh51): a shared-memory read at a uniform address is lane-uniform (PR #36 recut); the first-lane read takes the first lane within the DispatchX count
+  - 1170216f 11-26 22:28 Structure builder's prefix sums translate (bvh51): a shared-memory read at a uniform address is lane-uniform (PR #36 recut); the first-lane read takes the first lane within the DispatchX count
+  - 4966cd67 11-26 21:37 The ray-tracing structure builder runs by default (VICTORY_BVH_BUILDER=0 off); ray node tests answer no hit only while it is off
+  - d154dcb1 11-26 19:36 README: status of 2026-11-27 01:00; the CS_RaytracingResolve hash list for VICTORY_DENY_PIPELINES_FILE
+  - f9e0371a 11-26 19:23 VICTORY_DENY_PIPELINES_FILE: hashes from a file too (a set); for the 1,000 CS_RaytracingResolve programs, built 30-80 ms before card losses in runs 281, 318 and 359, refused by the pipeline library each time
+  - b1d777a8 11-26 19:06 Wide raw loads guarded at a view's end and on by default; ds_bpermute within its half (after Belobug #363), pixel quad reads (after Belobug 03629f3f), helper-lane first-lane reads (after upstream 0601955), NaN tests on the bits, VICTORY_SHADER_FAST_BITS; ray node tests answer no hit by default; pull requests #1397 (paired wave64, off), #1399, #1400 merged by hand; VICTORY_CARD_FILLS and VICTORY_MESH_LAUNCH (off); kept threads for texture checks; README status
+- 11-27 13:59 avatarmanz:
+  - 014d52d 11-26 16:33 Renderer port RT: a test that the switch takes the placed order; the bench without the directory
+  - d13e9e0 11-26 16:06 Renderer port RT: a bench of title-memory reads by address (views per lane against one view), where the walked copies lie (PC memory or the card) in the memory line
+  - 84917c3 11-26 15:53 Renderer port RT (VICTORY_PORT_RT=1, off by default), part 1: the lane's wait for a constant buffer behind a copy at its place
+  - 1e72861 11-26 14:48 Merge avatarmanz/VIctory-7900XTX 126acb35 onto Belobug's rx9070xt: tree/palm and lamp-lit room flicker fixed (VICTORY_PORT_CONSTANTS_ORDER), dark rooms with ray tracing (VICTORY_AMBIENT_RT), diagnostics
+  - 126acb3 11-26 14:29 README: tree and lamp-lit room flicker fixed (VICTORY_PORT_CONSTANTS_ORDER), dark rooms with ray tracing (VICTORY_AMBIENT_RT); what is still open
+  - 77137b9 11-26 11:33 Stand-in for the indirect light with ray tracing too, in a band (VICTORY_AMBIENT_RT=<least>,<most>[,<level>], off by default)
+  - e823263 11-26 11:16 docs: VICTORY_BVH_FAULTS_ALL, and why the bound stays (run rtf-2)
+  - b0ba5fa 11-26 09:35 Title memory by address: the bound on pages taken from faults as a switch (VICTORY_BVH_FAULTS_ALL), and what it leaves out in the log
+- 11-27 13:59 dexnom:
+  - 8114ff7 11-26 17:11 Update README title with community link
+- 11-27 13:59 trustno1:
+  - 3f60eee 11-27 01:45 Merge pull request #29 from Ahyildiz/fix/ambient-probe-garbage
+  - 826ba15 11-27 12:28 Ambient: drop violet probe garbage before the raise (purple blotch on lit paper)
+  - 6395727 11-26 17:56 CGBJ's renderer, DLSS, an F1 settings menu, frame generation, ray tracing switch
+  - 9b91d27 11-27 02:15 Reflections stand-in: the depth is the picture's, twice the rays' image each way
+  - bda6e59 11-27 02:06 Light stand-ins: placed texture views resolved; the stencil check reads the view's plane, not its levels
+  - f89b79d 11-27 01:51 Reflections stand-in: the rays' image and depth found by kind where a miss variant binds them elsewhere
+  - ff18de2 11-27 01:26 Merge agent/reflect: A stand-in for reflections without rays (VICTORY_AMBIENT_SPECULAR=<share>[,<sky>], off by default)
+  - 2db59d4 11-27 01:26 A stand-in for reflections without rays (VICTORY_AMBIENT_SPECULAR=<share>[,<sky>], off by default)
+  - 6a58b96 11-26 17:24 Merge agent/image: VICTORY_FILTER_3D (3D table filtering in shader code), capture probe
+  - db2308a 11-25 14:01 Structure builder: the wait for sizes is off (VICTORY_BVH_SIZES_WAIT=1 turns it on): it mended nothing and costs some 20 ms a frame (light-15)
+  - 90c5925 11-25 13:45 Look-first stubs for moves and vector stores (VICTORY_WRITE_SITES); descriptors copied onto themselves are not written (VICTORY_SAME_RECORDS=0: they are); of tracked pages the parts written are taken (VICTORY_TAKE_PARTS=0: pages); waits for the trackers' locks and the heap sync's parts counted
+  - 78228ea 11-25 12:57 Structure builder: accesses stay near the root views, a size that cannot be one counts as none (VICTORY_BVH_BOUNDS=0: neither)
+  - 8a1058c 11-25 12:19 Ray tracing document: the stand-in, the sizes, what is known
+  - 1316d08 11-25 11:09 A stand-in for the title's traced indirect light (VICTORY_AMBIENT, off): estimated from the light visible surfaces send out
+  - c2d5598 11-25 11:09 Structure builder: submissions that ask for structures' sizes are waited for (VICTORY_BVH_SIZES_WAIT=0: not); a packed structure is one node longer; VICTORY_BVH_TRACE
+  - b223789 11-25 11:09 Structure builder: fences around its buffer atomics (VICTORY_BVH_FENCES=0: none)
+  - bc83b16 11-25 09:39 Structure builder and rays: dispatches counted in threads, empty slots never entered, pages that are not there never hit; vertex signatures as DXC orders them
+  - ca714f1 11-25 05:48 docs: ray tracing, the state after the first runs
+  - 85b6fb5 11-25 01:15 Crash tracing that can stay on: VICTORY_D3D12_DRED=light and =faults; lost texture writes named
+  - 0618f88 11-25 01:23 XGameSave: a stray or unreadable version folder never costs the save
+  - eea3b01 11-24 20:20 gfx10: resolve the opcode name once, at decode time
+  - 7fed695 11-24 16:20 policy: resolve a `..` in the not-yet-existing part of a path
+  - 4e0591f 11-24 18:23 loader(crash): verify unwind against known caller frames when RtlCaptureStackBackTrace returns empty
+  - 394cc9a 11-24 00:37 xtask: count \x escapes and 0x hex arrays as encoded runs in the policy check
+  - 7a2b0b0 11-25 00:00 Addresses of ray-tracing structures: views of a structure have no buffer
+  - a12b78b 11-24 21:58 Skip first-half use tracking when no interpolation is present
+  - af8f4c6 11-24 13:48 Shadow and trace programs translate, lint clean, ray-tracing write-up
+  - 03bf20f 11-24 09:20 Merge pull request #666 from lameloball2813-ui/fix/load-probe-target-dir
+  - 0226b24 11-24 08:59 Merge pull request #276 from Dufftwt/fix/s-ttracedata-imm-opcode
+  - dfec739 11-24 15:42 GPU: unbind vertex buffer slots for null view arrays
+  - 6182227 11-23 23:24 Loader tests: build the probe fixture under CARGO_TARGET_TMPDIR
+  - 2b7748a 11-24 00:25 Test probe: compare direct and joined reads of a shader timestamp
+  - 61e9bb4 11-24 01:09 Shaders: trace descriptors chosen by s_cselect and s_cmov
+  - 02e4504 11-24 02:45 Shaders: s_ttracedata_imm is SOPP opcode 0x28, not 0x26
+- 11-27 13:59 DexNom PRs updated:
+  - #133 [OPEN] Reject zero shader workers in translate and warm
+  - #132 [OPEN] Avoid clearing a fully overwritten GPU directory
+  - #131 [OPEN] Stage only resident mip tails for sparse textures
+  - #130 [OPEN] Coolfox 16gb
+  - #129 [OPEN] Reduce contention between texture upload size classes
+  - #128 [OPEN] Preserve untouched bytes in boxed texture readbacks
+  - #127 [OPEN] Bound capture mappings to readback buffer size
+  - #126 [OPEN] Skip redundant snapshots for dense texture readbacks
+  - #125 [OPEN] Allocate each texture staging buffer once under contention
+  - #124 [OPEN] Decode packed 16-bit BGR formats in diagnostic capture PNGs
+  - #123 [OPEN] Copy XMA frame payloads by packet span
+  - #122 [OPEN] CPU: cache XMA transform rotations and avoid scratch allocations
+  - #121 [OPEN] Structure builder: queue its pipelines at creation and make them in parallel (VICTORY_BVH_BUILDER_EARLY)
+  - #120 [OPEN] GPU: build and test the D3D12 crate off Windows
+  - #119 [OPEN] Findings (not for merge): Experimental NVIDIA mode on an RTX 4060 8 GB, Windows 10
+  - #118 [OPEN] Share immutable texture address tables
+  - #117 [OPEN] Speed up XMA coefficient codebook lookup
+  - #116 [OPEN] Bound discovered and packed shaders to their containers
+  - #115 [OPEN] Merge 7900xtx
+  - #114 [OPEN] Main 16gb v2
+  - #113 [CLOSED] Reuse XMA inverse-transform rotations
+  - #112 [OPEN] Include shader-lowering switches in cache identity
+  - #111 [OPEN] Keep translated shaders when cache publication fails
+  - #110 [CLOSED] Prevent pipeline cache rollback after a deferred save
+  - #109 [OPEN] Speed up render-XOR texture copies
+  - #108 [OPEN] Reuse fetched-range exclusions during capture copy-back
+  - #106 [OPEN] GPU: discard unsubmitted waits when command lists are released
+  - #107 [OPEN] GPU: stop shared UAV counters retaining freed view backlinks
+  - #105 [OPEN] docs: reorganize RayTime documentation
+  - #104 [OPEN] Findings: RTX 5070 Laptop 8 GB — current main crashes in --no-rt with the +0x5149aec pool-exhaustion breakpo
+- 11-27 14:30 DexNom PRs updated:
+  - #134 [OPEN] Add opt-in AMD Frame Generation to the DexNom FSR preset
+- 11-27 16:46 vg6:
+  - 52dfd12e 11-27 10:42 Ray-tracing fixes and a lock stall fix; README says where ray tracing is
+- 11-27 16:47 DexNom PRs updated:
+  - #135 [OPEN] GPU: give buffer-to-texture copies slices of the lists' scratch chunks
+- 11-27 17:02 vg6:
+  - 3e573d25 11-27 11:01 Ray tracing: pages for the ray programs are a recycled budget, not a limit for the run
+  - 91957800 11-27 10:48 Ray tracing on by default
+  - a0767765 11-27 10:43 Ray-tracing branch: the lock stall fix is on by default here (VICTORY_DYNAMIC_WAIT=1)
+  - bfca0bea 11-27 10:42 Merge branch 'public' into raytracing
+  - bd6fbce4 11-27 10:07 Ray-tracing build (work in progress): the title's own ray tracing on by default
+- 11-27 17:02 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+  - #96 [OPEN] Audio: retain XMA frames after continuation-only packets (upstream #96)
+  - #77 [OPEN] PE: validate TLS callback termination and preserve zero-filled slots
+- 11-27 17:17 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 17:32 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 18:18 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 18:33 DexNom PRs updated:
+  - #70 [OPEN] GPU: configurable write-watch range grouping with synthetic benchmarks
+- 11-27 18:48 DexNom PRs updated:
+  - #136 [OPEN] GPU diagnostics: count copy-back waits by fill caller and write declarations by binding
+- 11-27 19:03 vg6:
+  - f299fba1 11-27 12:52 Water light on 32-lane cards, cheaper ray walkers, no dropped draws; README updated
+- 11-27 19:49 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 20:04 DexNom PRs updated:
+  - #64 [OPEN] Run wave64 compute programs in a paired form on 32-lane hosts, and make 0x218 compute pipelines (stacked on #6
+- 11-27 20:19 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 20:50 dexnom:
+  - 4ad8692 11-27 13:44 Revise README header and project description
+- 11-27 20:50 DexNom PRs updated:
+  - #140 [OPEN] Shaders: v_writelane_b32 takes its lane from S1[4:0] (wave32) or S1[5:0] (wave64)
+  - #139 [OPEN] Shaders: s_min/s_max set SCC when S0 is chosen, not when the result is non-zero
+  - #138 [OPEN] GPU: GetDeviceRemovedReason reports the host device's state instead of E_NOTIMPL (restore 13185f5)
+  - #137 [OPEN] Shaders: a loop whose count the code fixes runs to its end
+  - #130 [OPEN] Coolfox 16gb
+- 11-27 21:05 DexNom PRs updated:
+  - #148 [OPEN] XAsync: canceling a call that already completed leaves it alone, as documented (restore 44ce067)
+  - #147 [OPEN] GPU: every object answers for IUnknown (restore 92f2c60)
+  - #146 [OPEN] Shaders: a signed 64-bit operand sign-extends its 32-bit literal (restore 7d04943)
+  - #145 [OPEN] Shaders: lower v_cvt_off_f32_i4 (restore 78c1267)
+  - #144 [OPEN] GPU: interpolate normalized rectangle vertex attributes (restore 6f36cdf)
+  - #143 [OPEN] GPU: fix CreateSamplerX mip-none base level, LOD range, bias clamp, and invalid enum values (restore e6fe8ec)
+  - #142 [OPEN] Shaders: preserve mip point filtering in anisotropic static samplers (restore e45bacd)
+  - #141 [OPEN] GPU: fences answer for ID3D12Fence1 as documented (restore bbdc3ca)
+- 11-27 22:36 DexNom PRs updated:
+  - #64 [OPEN] Run wave64 compute programs in a paired form on 32-lane hosts, and make 0x218 compute pipelines (stacked on #6
+- 11-27 23:52 DexNom PRs updated:
+  - #149 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+- 11-28 00:53 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 01:08 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 02:39 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+  - #2 [CLOSED] gpu: isolate AMD driver compiler crashes (crashed.txt) and skip self-CopyResource
+- 11-28 03:10 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 03:55 trustno1:
+  - 800dada 11-27 21:29 docs: what was learned on an RTX 5080, with and without the title's ray tracing
+- 11-28 04:11 DexNom PRs updated:
+  - #149 [OPEN] Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 04:26 DexNom PRs updated:
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 04:56 vg6:
+  - 6b3ce6ce 11-27 22:53 README: the ray guide's first session left objects out of the rays' scene; its frame rate is not a gain
+  - de57b010 11-27 22:50 Ray guide: the card's ray-tracing hardware finds candidates for the title's walkers (VICTORY_RAY_GUIDE, off unless set)
+- 11-28 05:11 DexNom PRs updated:
+  - #150 [OPEN] Series S menus, watchdog on slow runs, and Steam Deck notes
+  - #130 [OPEN] Coolfox 16gb
+- 11-28 08:13 DexNom PRs updated:
+  - #151 [OPEN] Add 720p scene render options
+- 11-28 11:16 DexNom PRs updated:
+  - #152 [OPEN] Make first-use host copies outside the heap lock; skip failing write-watch asks on view memory
+- 11-28 14:18 DexNom PRs updated:
+  - #153 [OPEN] Write InitHeaders' stores into title memory from a record of them (0.5 → 2.2 fps on RX 7900 XTX)
+- 11-28 14:34 vg6:
+  - 368967f8 11-28 08:25 The run-403 build with the water fixed: VIctory-NVIDIA 959dcaf, ray tracing on by default, the water's own light on
+- 11-28 15:20 DexNom PRs updated:
+  - #154 [OPEN] Keep the early pipeline list under Proton; document Linux and Proton
+- 11-28 15:35 DexNom PRs updated:
+  - #155 [OPEN] Findings (not for merge): wave64 on 32-lane hosts, DexNom 4ad8692 and Marvisak/VIctory#2633
+- 11-28 16:36 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+  - #172 [OPEN] XStore: wire offline *Result slots and fix OOB XStoreShowProductPageUIResult slot (restore 2c22e2b)
+  - #171 [OPEN] HLE: require two hex digits in percent escapes (restore 75fe6c0)
+  - #170 [OPEN] XAsync: end the call that finished, not whatever call the block holds now (restore d01b170)
+  - #169 [OPEN] XTaskQueue: terminating a queue cancels its delayed callbacks too (restore b9ff219)
+  - #168 [OPEN] Kernel: a title image's file name that fits clears the last error (restore 3c7d845)
+  - #167 [OPEN] Audio: an XMA loop's skip is of its first frame, not of its last (restore 985d8d4)
+  - #166 [OPEN] Media: a share is refused however it is spelled (restore 11ca3ce)
+  - #165 [OPEN] XAsync: a new block where a result was left behind begins a call (restore 5cff000)
+  - #164 [OPEN] Audio: an XMA read block past the ring's end wraps instead of filling forever (restore 1054fe8)
+  - #163 [OPEN] HLE: a '>' in a quoted manifest attribute does not end its tag (restore d549b63)
+  - #162 [OPEN] fix(pe): validate section raw data bounds (restore e57e76a)
+  - #161 [OPEN] fix(pe): keep every name for a shared export ordinal (restore d0dd9fc)
+  - #160 [OPEN] fix(hle): read manifest fields past inline XML comments (restore ca362a4)
+  - #159 [OPEN] fix(hle): honor the requested executable on relaunch (restore 71e8866)
+  - #158 [OPEN] policy: resolve a `..` in the not-yet-existing part of a path (restore 52f0a09)
+  - #157 [OPEN] HLE: guard dialog commands before initialization (restore 9ccb83c)
+  - #156 [OPEN] HLE clears the result of blocked address lookups (restore 2b13ae4)
+- 11-28 16:51 DexNom PRs updated:
+  - #181 [OPEN] XStore: a store id without an installed package is an invalid argument (restore e3bef08)
+  - #180 [OPEN] fix(pipeline): retry collisions when creating cache staging files (restore a32eacd)
+  - #179 [OPEN] Shaders: do not parse VS inputs when reading mesh shader stage I/O (restore 4e155a3)
+  - #178 [OPEN] Loader: clzero loops in one exception; rdpru (restore 0de9efc)
+  - #177 [OPEN] Formats: reject multisampled linear texture layouts (restore 350f91c)
+  - #176 [OPEN] GPU: guard zero/overflowing stride in expand_rects and add primitive.rs unit tests (restore e3c9dd0)
+  - #175 [OPEN] GPU: speed up hot PSO prebuild by hashing small descriptions in one frame
+  - #174 [OPEN] Files: a title run by its file name alone gets its own folder as G: (restore 01ae55a)
+- 11-28 19:27 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 19:42 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 19:57 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 20:12 trustno1:
+  - e29d2c0 11-27 18:48 fix(scripts): resolve -Exe and DLSS folders before the launcher changes folder
+  - 0721b91 11-27 20:16 Rays miss every node while the structure builder is off (purple plants on NVIDIA)
+  - ac24e23 11-27 07:38 perf(rt): add opt-in VICTORY_BVH_NO_HIT and dead-RT compute pass skipping
+- 11-28 20:12 dgcoolfox:
+  - 2077612 11-28 19:51 Merge PR #113: scripts/play.ps1: -SkipRayWork leaves out the passes that only prepare for ray tracing (128 to 67 ms of card time on an RTX 3050 4 GB)
+  - cd45ea2 11-28 19:49 Merge PR #130: Shaders: LDS atomic subtracts as an add of x * WaveReadLaneFirst(-1) — NVIDIA refuses group-shared atomic subtracts (fixes #129)
+  - 5b8e20c 11-28 16:21 Shaders: LDS atomic subtracts as an add of x * WaveReadLaneFirst(-1) (NVIDIA refuses them; fixes #129)
+  - 92dee80 11-27 20:11 scripts/play.ps1: -SkipRayWork leaves out the passes that only prepare for ray tracing
+  - 3ba9541 11-28 01:10 gpu: bind depth only in ambient resolve passes
+- 11-28 20:12 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 20:43 trustno1:
+  - a30a228 11-27 22:42 Shaders: calculateLOD leaves an array's slice coordinate undef
+  - afa1343 11-27 23:36 Add optional scene-only gray shadow lift before interface composition
+  - 89c56d3 11-27 23:36 Add opt-in neutral diffuse probe light for false colored flashes
+  - d8b247d 11-27 20:05 Merge remote-tracking branch 'origin/main' into port/open-world-slot
+  - e1681b6 11-28 00:54 fix(ambient,play): scrub NaN/Inf probes in raise and reserve VRAM headroom for multi-FG
+  - e2d7854 11-27 23:17 Reflections: no sky for opaque and transparent rays that found nothing (white grain on floors)
+  - a60f2cc 11-27 22:54 Merge remote-tracking branch 'origin/main' into perf/host-texture-reclaim
+  - e409856 11-27 22:31 perf(gpu): stack-allocate RTV descriptor handle array in set_targets
+- 11-28 20:43 DexNom PRs updated:
+  - #202 [OPEN] Preserve legacy saves when migration cannot read every blob
+- 11-28 21:28 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 21:43 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 21:58 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:14 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:44 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-28 22:59 DexNom PRs updated:
+  - #203 [OPEN] Add standalone data-gathering tools for the low-end work
+- 11-28 23:14 DexNom PRs updated:
+  - #105 [CLOSED] docs: reorganize RayTime documentation
+- 11-28 23:29 DexNom PRs updated:
+  - #203 [CLOSED] Add standalone data-gathering tools for the low-end work
+- 11-28 23:45 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 00:15 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 00:31 DexNom PRs updated:
+  - #206 [OPEN] Shaders: float inline constants in 64-bit operands are doubles
+  - #205 [OPEN] Shaders: the v_mad_u64_u32 carry on its dwords (AMD answers the i64 compare wrong when the addend shares a reg
+  - #204 [OPEN] Shaders: 64-bit integer compares on their dwords (AMD orders a shared-dword i64 compare wrong)
+- 11-29 01:16 DexNom PRs updated:
+  - #207 [OPEN] Shaders: pixel programs the console depth-tests before they run declare early depth
+- 11-29 01:31 trustno1:
+  - a642251 11-28 12:35 F1 menu: the ray tracing item is called RAY TRACING
+  - 76a0bb3 11-28 12:03 F3 panel: FPS first, then console, build, picture sizes, DLSS, frame gen, ray tracing
+  - 9790ba0 11-28 16:33 Shaders: preserve SCC on signed scalar add and subtract
+  - 3cf71f5 11-28 16:21 BVH trace: a summary every 600 frames of copies made from stale sizes and copies landing on others
+  - 1788f11 11-28 05:30 fix(gpu): builder compacted sizes reach the title's copies (VICTORY_BVH_SIZE_COPY=1, off by default)
+  - 6ba7fa8 11-28 16:12 gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and unmapped RT reclamation
+  - bc34ae7 11-28 11:19 victory-gpu: ray-tracing arenas on the card count against their own most, not the windows' 1024 MB
+  - a6991d1 11-28 07:12 Merge remote-tracking branch 'origin/main' into fix/arc-mesh-pso-rest
+  - 0925efd 11-28 10:05 Keep ray-tracing scans inside their upload allocation
+  - a265798 11-27 22:48 shader, gpu: port 32-lane BVH builder lowering, structure views, and GPURT node answer
+  - f7de45e 11-27 22:04 perf(shader): reuse 64 KiB page directory lookups in ray walkers (VICTORY_MEMORY_NEAR)
+- 11-29 01:31 DexNom PRs updated:
+  - #208 [OPEN] Shaders: a first interpolation half no second half completes is P0 + i P10 (it drew zero or was refused)
+- 11-29 01:46 DexNom PRs updated:
+  - #207 [CLOSED] Shaders: pixel programs the console depth-tests before they run declare early depth
+- 11-29 02:17 DexNom PRs updated:
+  - #209 [OPEN] Shaders: dword 0 of root constants is an offset, not an address base (port of upstream #2154)
+- 11-29 02:32 trustno1:
+  - 3ff0a46 11-28 17:19 Merge remote-tracking branch 'mine/main' into batchW
+- 11-29 03:17 dgcoolfox:
+  - 0cf771c 11-29 02:41 Merge PR #158: GPU: skip impossible small-resource alignment probes
+  - 0289d1f 11-29 09:09 GPU: skip impossible small-resource alignment probes
+- 11-29 03:33 DexNom PRs updated:
+  - #210 [OPEN] Make every shader first on a new version's first start, and go by whether MFG Unlocker loaded
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 03:48 DexNom PRs updated:
+  - #212 [OPEN] A mods folder: load every DLL in %LOCALAPPDATA%\victory\mods before the title runs
+  - #211 [OPEN] Shaders: lanes that skip a compare's region read 0 of its lane mask (port of upstream 4a3166e)
+- 11-29 04:03 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 04:18 DexNom PRs updated:
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+  - #8 [OPEN] docs: RDNA4 (RX 9070 XT) results — setup holds 30 fps, world load crashes in amdxc64
+- 11-29 04:33 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 04:48 DexNom PRs updated:
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+- 11-29 05:03 DexNom PRs updated:
+  - #215 [OPEN] Shaders: key immediate sampler slots by descriptor words and comparison mode (restores upstream 2286e03)
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+- 11-29 06:04 DexNom PRs updated:
+  - #216 [OPEN] Shaders: v_cndmask_b32 takes uniform and constant lane masks (restores upstream 67c4f53, narrowed)
+- 11-29 06:19 DexNom PRs updated:
+  - #217 [OPEN] Shaders: lower v_cvt_off_f32_i4 (restores upstream 78c1267)
+  - #216 [OPEN] Shaders: v_cndmask_b32 takes uniform and constant lane masks (restores upstream 67c4f53, narrowed)
+  - #214 [OPEN] Shaders: tbuffer_load_format_d16 loads pack two 16-bit channels per VGPR (port of upstream c430b1d)
+  - #213 [OPEN] Shaders: lower v_sad_*, v_msad_u8, v_mul_hi_*_24 and s_quadmask (ports of upstream 5d6889e, 344704e, c3a04e2)
+  - #211 [OPEN] Shaders: lanes that skip a compare's region read 0 of its lane mask (port of upstream 4a3166e)
+  - #208 [OPEN] Shaders: a first interpolation half no second half completes is P0 + i P10 (it drew zero or was refused)
+- 11-29 07:20 DexNom PRs updated:
+  - #218 [OPEN] Shaders: normalized buffer codes load as the float nearest their quotient (port of upstream da82e44, restores 
+- 11-29 08:21 DexNom PRs updated:
+  - #219 [OPEN] Shaders: lower v_dot4_i32_i8 and v_dot4c_i32_i8 (restores upstream 0b35b7f's dot4, with clamp)
+- 11-29 09:21 trustno1:
+  - a1fe8350 11-29 00:13 Revert "Merge remote-tracking branch 'pr/479' into wave-1"
+  - 5624d66b 11-28 20:36 streamline: #527's probes pass wave 6's mfg_loaded and fill #1106's Noted pose and scale
+  - 562e7397 11-28 20:36 pipeline: #506's loose compute passes no #1681 loose trace to hand_out
+  - 86a1681a 11-28 19:33 Merge remote-tracking branch 'pr/1909' into wave-6
+  - 60600429 11-28 19:33 Merge remote-tracking branch 'pr/1908' into wave-6
+  - 3e3b4f79 11-28 19:33 Merge remote-tracking branch 'pr/1904' into wave-6
+  - 6cb1894f 11-28 19:33 Merge remote-tracking branch 'pr/1903' into wave-6
+  - 6486076a 11-28 19:33 Merge remote-tracking branch 'pr/1901' into wave-6
+  - e85fbe0d 11-28 19:33 Merge remote-tracking branch 'pr/1897' into wave-6
+  - e055f9dc 11-28 19:33 Merge remote-tracking branch 'pr/1888' into wave-6
+  - a332fa37 11-28 19:33 Merge remote-tracking branch 'pr/1887' into wave-6
+  - 446d7f34 11-28 19:33 Merge remote-tracking branch 'pr/1886' into wave-6
+  - ea1c1d24 11-28 19:32 Merge remote-tracking branch 'pr/1879' into wave-6
+  - 10f458be 11-28 19:32 Merge remote-tracking branch 'pr/1878' into wave-6
+  - e52b8fbe 11-28 19:32 Merge remote-tracking branch 'pr/1876' into wave-6
+  - 68c08a57 11-28 19:32 Merge remote-tracking branch 'pr/1874' into wave-6
+  - 01d41cee 11-28 19:32 Merge remote-tracking branch 'pr/1872' into wave-6
+  - 4a9ec0ff 11-28 19:32 Merge remote-tracking branch 'pr/1870' into wave-6
+  - 309471a3 11-28 19:32 Merge remote-tracking branch 'pr/1869' into wave-6
+  - 89406b29 11-28 19:32 Merge remote-tracking branch 'pr/1866' into wave-6
+  - 0dc61431 11-28 19:32 Merge remote-tracking branch 'pr/1857' into wave-6
+  - 947e440d 11-28 19:32 Merge remote-tracking branch 'pr/1856' into wave-6
+  - 76c744d1 11-28 19:32 Merge remote-tracking branch 'pr/1854' into wave-6
+  - 4111a0ed 11-28 19:24 Merge remote-tracking branch 'pr/1409' into wave-3
+  - 3ecbf168 11-28 19:24 Merge remote-tracking branch 'pr/1408' into wave-3
+  - 5dafeea5 11-28 19:24 Merge remote-tracking branch 'pr/1393' into wave-3
+  - 20adcd04 11-28 19:24 Merge remote-tracking branch 'pr/1392' into wave-3
+  - fe846763 11-28 19:24 Merge remote-tracking branch 'pr/1355' into wave-3
+  - 0d5b7de2 11-28 19:24 Merge remote-tracking branch 'pr/1345' into wave-3
+  - 6835a678 11-28 19:24 Merge remote-tracking branch 'pr/1335' into wave-3
+  - b2b16e59 11-28 19:24 Merge remote-tracking branch 'pr/1322' into wave-3
+  - 95702f82 11-28 19:14 Merge remote-tracking branch 'pr/1618' into wave-4
+  - 685d33f6 11-28 19:14 Merge remote-tracking branch 'pr/1617' into wave-4
+  - 461a0fd8 11-28 19:14 Merge remote-tracking branch 'pr/1757' into wave-5
+  - 2a24283d 11-28 19:14 Merge remote-tracking branch 'pr/1756' into wave-5
+  - 20bd5dcb 11-28 19:14 Merge remote-tracking branch 'pr/1616' into wave-4
+  - 5fb3564a 11-28 19:14 Merge remote-tracking branch 'pr/1615' into wave-4
+  - 404b1e93 11-28 19:14 Merge remote-tracking branch 'pr/1614' into wave-4
+  - 40693d2a 11-28 19:13 Merge remote-tracking branch 'pr/1755' into wave-5
+  - 4803bd24 11-28 19:13 Merge remote-tracking branch 'pr/1753' into wave-5
+  - 08d0d6fa 11-28 19:13 Merge remote-tracking branch 'pr/1610' into wave-4
+  - a06751bf 11-28 19:12 Merge remote-tracking branch 'pr/1609' into wave-4
+  - 78c71e5c 11-28 19:12 Merge remote-tracking branch 'pr/1607' into wave-4
+  - 50c0512c 11-28 19:11 Merge remote-tracking branch 'pr/1750' into wave-5
+  - b8ed59d0 11-28 19:10 Merge remote-tracking branch 'pr/1749' into wave-5
+  - 7d80f997 11-28 19:10 Merge remote-tracking branch 'pr/1606' into wave-4
+  - 657a95ee 11-28 19:10 Merge remote-tracking branch 'pr/1602' into wave-4
+  - 06585a0e 11-28 19:10 Merge remote-tracking branch 'pr/1601' into wave-4
+  - 02b00e47 11-28 19:10 Merge remote-tracking branch 'pr/1748' into wave-5
+  - a7bed2cd 11-28 19:09 Merge remote-tracking branch 'pr/1598' into wave-4
+  - 4baeb43e 11-28 19:09 Merge remote-tracking branch 'pr/1747' into wave-5
+  - 589dc29c 11-28 19:09 Merge remote-tracking branch 'pr/1746' into wave-5
+  - 51998baf 11-28 19:09 Merge remote-tracking branch 'pr/1745' into wave-5
+  - 662e203d 11-28 19:09 Merge remote-tracking branch 'pr/1744' into wave-5
+  - d866f4f4 11-28 19:08 Merge remote-tracking branch 'pr/1743' into wave-5
+  - 4b823e1c 11-28 19:08 Merge remote-tracking branch 'pr/1597' into wave-4
+  - a5fadd88 11-28 19:08 Merge remote-tracking branch 'pr/1742' into wave-5
+  - a68640af 11-28 19:07 Merge remote-tracking branch 'pr/1596' into wave-4
+  - 340a0b1b 11-28 19:07 Merge remote-tracking branch 'pr/1741' into wave-5
+  - 1ffcc571 11-28 19:07 Merge remote-tracking branch 'pr/1592' into wave-4
+  - 5713224d 11-28 19:06 Merge remote-tracking branch 'pr/1740' into wave-5
+  - 5e223588 11-28 19:05 Merge remote-tracking branch 'pr/1735' into wave-5
+  - cc6823e1 11-28 19:05 Merge remote-tracking branch 'pr/1734' into wave-5
+  - e581bdb6 11-28 19:04 Merge remote-tracking branch 'pr/1591' into wave-4
+  - 676c3c3c 11-28 19:04 Merge remote-tracking branch 'pr/1588' into wave-4
+  - 26ef4076 11-28 19:04 Merge remote-tracking branch 'pr/1587' into wave-4
+  - 210ae7ce 11-28 19:04 Merge remote-tracking branch 'pr/1586' into wave-4
+  - a3b6f54f 11-28 19:04 Merge remote-tracking branch 'pr/1585' into wave-4
+  - eb2ccc88 11-28 19:04 Merge remote-tracking branch 'pr/1584' into wave-4
+  - 7e032903 11-28 19:04 Merge remote-tracking branch 'pr/1583' into wave-4
+  - b088a5e3 11-28 19:04 Merge remote-tracking branch 'pr/1733' into wave-5
+  - 0544bdab 11-28 19:04 Merge remote-tracking branch 'pr/1732' into wave-5
+  - 1a491d65 11-28 19:04 Merge remote-tracking branch 'pr/1731' into wave-5
+  - cd602244 11-28 19:04 Merge remote-tracking branch 'pr/1730' into wave-5
+  - 8dd555e1 11-28 19:04 Merge remote-tracking branch 'pr/1729' into wave-5
+  - 4a3dda8d 11-28 19:04 Merge remote-tracking branch 'pr/1728' into wave-5
+  - d9f79964 11-28 19:04 Merge remote-tracking branch 'pr/1726' into wave-5
+  - 7bd42afb 11-28 19:04 Merge remote-tracking branch 'pr/1725' into wave-5
+  - 4b99d137 11-28 19:04 Merge remote-tracking branch 'pr/1724' into wave-5
+  - 241a5362 11-28 19:03 Merge remote-tracking branch 'pr/1573' into wave-4
+  - ac5dd230 11-28 19:01 Merge remote-tracking branch 'pr/1570' into wave-4
+  - 0f8de747 11-28 19:01 Merge remote-tracking branch 'pr/1723' into wave-5
+  - 236f9395 11-28 19:01 Merge remote-tracking branch 'pr/1569' into wave-4
+  - 776100ff 11-28 19:00 Merge remote-tracking branch 'pr/1566' into wave-4
+  - 87439d52 11-28 18:58 Merge remote-tracking branch 'pr/1722' into wave-5
+  - 3dfab248 11-28 18:58 Merge remote-tracking branch 'pr/1564' into wave-4
+  - 7dafbc0c 11-28 18:57 Merge remote-tracking branch 'pr/1850' into wave-6
+  - de8fb4da 11-28 18:57 Merge remote-tracking branch 'pr/1721' into wave-5
+  - fe55d7cf 11-28 18:57 Merge remote-tracking branch 'pr/1849' into wave-6
+  - 1ab24812 11-28 18:57 Merge remote-tracking branch 'pr/1720' into wave-5
+  - 97bba032 11-28 18:57 Merge remote-tracking branch 'pr/668' into wave-1
+  - 7e470dec 11-28 18:56 Merge remote-tracking branch 'pr/653' into wave-1
+  - c5207c53 11-28 18:56 Merge remote-tracking branch 'pr/1718' into wave-5
+  - 61b5cfdd 11-28 18:56 Merge remote-tracking branch 'pr/1717' into wave-5
+  - 35c85734 11-28 18:56 Merge remote-tracking branch 'pr/679' into wave-1
+  - 0fd70cc4 11-28 18:56 Merge remote-tracking branch 'pr/1716' into wave-5
+  - 20ef343a 11-28 18:56 Merge remote-tracking branch 'pr/1715' into wave-5
+  - 6124bb1c 11-28 18:56 Merge remote-tracking branch 'pr/1560' into wave-4
+  - e32d481e 11-28 18:56 Merge remote-tracking branch 'pr/700' into wave-1
+  - f0b40bb0 11-28 18:56 Merge remote-tracking branch 'pr/1558' into wave-4
+  - c2135dc5 11-28 18:56 Merge remote-tracking branch 'pr/1557' into wave-4
+  - 664b3002 11-28 18:56 Merge remote-tracking branch 'pr/698' into wave-1
+  - 2fbf1627 11-28 18:55 Merge remote-tracking branch 'pr/693' into wave-1
+  - e8a5ead2 11-28 18:55 Merge remote-tracking branch 'pr/1848' into wave-6
+  - 76ca5cd4 11-28 18:55 Merge remote-tracking branch 'pr/687' into wave-1
+  - f1250a40 11-28 18:55 Merge remote-tracking branch 'pr/1714' into wave-5
+  - 6013d4ff 11-28 18:55 Merge remote-tracking branch 'pr/1713' into wave-5
+  - 4d3ce240 11-28 18:55 Merge remote-tracking branch 'pr/1712' into wave-5
+  - a39e0cfa 11-28 18:55 Merge remote-tracking branch 'pr/1711' into wave-5
+  - ce49f605 11-28 18:55 Merge remote-tracking branch 'pr/1847' into wave-6
+  - 20913c9d 11-28 18:55 Merge remote-tracking branch 'pr/1846' into wave-6
+  - feb0022d 11-28 18:55 Merge remote-tracking branch 'pr/681' into wave-1
+  - 1f66aefc 11-28 18:55 Merge remote-tracking branch 'pr/1845' into wave-6
+  - 049a1732 11-28 18:55 Merge remote-tracking branch 'pr/1554' into wave-4
+  - 67678761 11-28 18:55 Merge remote-tracking branch 'pr/677' into wave-1
+  - 5347fb7f 11-28 18:55 Merge remote-tracking branch 'pr/674' into wave-1
+  - 573c3294 11-28 18:55 Merge remote-tracking branch 'pr/1844' into wave-6
+  - 7467dd4d 11-28 18:55 Merge remote-tracking branch 'pr/673' into wave-1
+  - 3ea030d1 11-28 18:55 Merge remote-tracking branch 'pr/1552' into wave-4
+  - b986feb5 11-28 18:55 Merge remote-tracking branch 'pr/1551' into wave-4
+  - 41527608 11-28 18:55 Merge remote-tracking branch 'pr/670' into wave-1
+  - a2b429a1 11-28 18:54 Merge remote-tracking branch 'pr/667' into wave-1
+  - f765e69d 11-28 18:54 Merge remote-tracking branch 'pr/1710' into wave-5
+  - 942bb688 11-28 18:54 Merge remote-tracking branch 'pr/666' into wave-1
+  - da8b882d 11-28 18:54 Merge remote-tracking branch 'pr/1709' into wave-5
+  - f2c06810 11-28 18:54 Merge remote-tracking branch 'pr/1708' into wave-5
+  - 4dfeda4f 11-28 18:54 Merge remote-tracking branch 'pr/1707' into wave-5
+  - a98aba12 11-28 18:54 Merge remote-tracking branch 'pr/1706' into wave-5
+  - 6595b9ca 11-28 18:54 Merge remote-tracking branch 'pr/1705' into wave-5
+  - c49bb286 11-28 18:54 Merge remote-tracking branch 'pr/1704' into wave-5
+  - 6e2f1358 11-28 18:54 Merge remote-tracking branch 'pr/665' into wave-1
+  - 8d2d77c4 11-28 18:54 Merge remote-tracking branch 'pr/646' into wave-1
+  - de2574d0 11-28 18:54 Merge remote-tracking branch 'pr/1547' into wave-4
+  - 7c8f1bd9 11-28 18:54 Merge remote-tracking branch 'pr/1546' into wave-4
+  - 7f2bd9cc 11-28 18:54 Merge remote-tracking branch 'pr/1701' into wave-5
+  - ae306b10 11-28 18:54 Merge remote-tracking branch 'pr/644' into wave-1
+  - b39542c7 11-28 18:54 Merge remote-tracking branch 'pr/641' into wave-1
+  - f2db7361 11-28 18:53 Merge remote-tracking branch 'pr/1841' into wave-6
+  - bbf66f61 11-28 18:53 Merge remote-tracking branch 'pr/1840' into wave-6
+  - d2a3b166 11-28 18:53 Merge remote-tracking branch 'pr/1839' into wave-6
+  - c55a2076 11-28 18:53 Merge remote-tracking branch 'pr/1838' into wave-6
+  - 7ced570d 11-28 18:53 Merge remote-tracking branch 'pr/1837' into wave-6
+  - e19b4cab 11-28 18:53 Merge remote-tracking branch 'pr/1700' into wave-5
+  - f8f42ba8 11-28 18:52 Merge remote-tracking branch 'pr/1545' into wave-4
+  - bbaf9932 11-28 18:52 Merge remote-tracking branch 'pr/1543' into wave-4
+  - 06478fe0 11-28 18:52 Merge remote-tracking branch 'pr/629' into wave-1
+  - a9f52960 11-28 18:52 Merge remote-tracking branch 'pr/1542' into wave-4
+  - 36bab4e1 11-28 18:52 Merge remote-tracking branch 'pr/1836' into wave-6
+  - 76306b6a 11-28 18:52 Merge remote-tracking branch 'pr/1835' into wave-6
+  - d6a3d78a 11-28 18:52 Merge remote-tracking branch 'pr/1831' into wave-6
+  - db0602dd 11-28 18:52 Merge remote-tracking branch 'pr/622' into wave-1
+  - 2944c2f6 11-28 18:52 Merge remote-tracking branch 'pr/621' into wave-1
+  - ad1f3b54 11-28 18:51 Merge remote-tracking branch 'pr/1059' into wave-2
+  - 1cabab82 11-28 18:51 Merge remote-tracking branch 'pr/1050' into wave-2
+  - ce821609 11-28 18:51 Merge remote-tracking branch 'pr/1541' into wave-4
+  - baca315e 11-28 18:51 Merge remote-tracking branch 'pr/637' into wave-1
+  - 45ee38b3 11-28 18:51 Merge remote-tracking branch 'pr/617' into wave-1
+  - 33f2c416 11-28 18:51 Merge remote-tracking branch 'pr/613' into wave-1
+  - cdba2d4d 11-28 18:51 Merge remote-tracking branch 'pr/1699' into wave-5
+  - 86d5539a 11-28 18:51 Merge remote-tracking branch 'pr/1539' into wave-4
+  - fa1b0b23 11-28 18:51 Merge remote-tracking branch 'pr/1698' into wave-5
+  - cfb57476 11-28 18:51 Merge remote-tracking branch 'pr/1697' into wave-5
+  - 31af390f 11-28 18:50 Merge remote-tracking branch 'pr/1696' into wave-5
+  - 7538220a 11-28 18:50 Merge remote-tracking branch 'pr/1695' into wave-5
+  - ca5366bb 11-28 18:50 Merge remote-tracking branch 'pr/1690' into wave-5
+  - b8e4dd4e 11-28 18:50 Merge remote-tracking branch 'pr/1538' into wave-4
+  - 99226c23 11-28 18:50 Merge remote-tracking branch 'pr/588' into wave-1
+  - b8a2a7eb 11-28 18:50 Merge remote-tracking branch 'pr/1537' into wave-4
+  - e12d494d 11-28 18:50 Merge remote-tracking branch 'pr/601' into wave-1
+  - df4bbe03 11-28 18:50 Merge remote-tracking branch 'pr/598' into wave-1
+  - af5b447b 11-28 18:50 Merge remote-tracking branch 'pr/594' into wave-1
+  - b6f09982 11-28 18:50 Merge remote-tracking branch 'pr/592' into wave-1
+  - 4723694a 11-28 18:50 Merge remote-tracking branch 'pr/584' into wave-1
+  - 0857defa 11-28 18:49 Merge remote-tracking branch 'pr/1689' into wave-5
+  - 6fea23c0 11-28 18:49 Merge remote-tracking branch 'pr/572' into wave-1
+  - d9fae4e9 11-28 18:49 Merge remote-tracking branch 'pr/568' into wave-1
+  - 2d40dbd6 11-28 18:49 Merge remote-tracking branch 'pr/1530' into wave-4
+  - 9f7a8149 11-28 18:49 Merge remote-tracking branch 'pr/1830' into wave-6
+  - 7edc6492 11-28 18:49 Merge remote-tracking branch 'pr/1527' into wave-4
+  - 0fc19dd1 11-28 18:49 Merge remote-tracking branch 'pr/1688' into wave-5
+  - 6800d593 11-28 18:49 Merge remote-tracking branch 'pr/1828' into wave-6
+  - 74821012 11-28 18:49 Merge remote-tracking branch 'pr/1827' into wave-6
+  - c9aadc39 11-28 18:49 Merge remote-tracking branch 'pr/1826' into wave-6
+  - 2421dca6 11-28 18:49 Merge remote-tracking branch 'pr/1687' into wave-5
+  - 42fe8913 11-28 18:49 Merge remote-tracking branch 'pr/1825' into wave-6
+  - f5fa635f 11-28 18:48 Merge remote-tracking branch 'pr/1823' into wave-6
+  - 9223f994 11-28 18:48 Merge remote-tracking branch 'pr/1821' into wave-6
+  - 7b46785a 11-28 18:48 Merge remote-tracking branch 'pr/1321' into wave-3
+  - a19f2a7c 11-28 18:48 Merge remote-tracking branch 'pr/1316' into wave-3
+  - 0e523e14 11-28 18:48 Merge remote-tracking branch 'pr/1286' into wave-3
+  - dc49a30f 11-28 18:48 Merge remote-tracking branch 'pr/1284' into wave-3
+  - cb6443ea 11-28 18:48 Merge remote-tracking branch 'pr/1282' into wave-3
+  - 7199f413 11-28 18:48 Merge remote-tracking branch 'pr/550' into wave-1
+  - 1f68f7cb 11-28 18:48 Merge remote-tracking branch 'pr/1818' into wave-6
+  - bdf9acfa 11-28 18:47 Merge remote-tracking branch 'pr/559' into wave-1
+  - 4ef4807d 11-28 18:47 Merge remote-tracking branch 'pr/542' into wave-1
+  - 2558bd1a 11-28 18:47 Merge remote-tracking branch 'pr/563' into wave-1
+  - 7cb14529 11-28 18:47 Merge remote-tracking branch 'pr/1817' into wave-6
+  - af37c3de 11-28 18:47 Merge remote-tracking branch 'pr/1816' into wave-6
+  - 3e6e1247 11-28 18:47 Merge remote-tracking branch 'pr/1809' into wave-6
+  - f8165180 11-28 18:46 Merge remote-tracking branch 'pr/1042' into wave-2
+  - c6bb4fb0 11-28 18:46 Merge remote-tracking branch 'pr/1041' into wave-2
+  - 0c1e1056 11-28 18:46 Merge remote-tracking branch 'pr/1524' into wave-4
+  - b977dbc6 11-28 18:46 Merge remote-tracking branch 'pr/1038' into wave-2
+  - bb45e56c 11-28 18:46 Merge remote-tracking branch 'pr/1033' into wave-2
+  - d5cadc49 11-28 18:46 Merge remote-tracking branch 'pr/1517' into wave-4
+  - 23c879dd 11-28 18:46 Merge remote-tracking branch 'pr/1515' into wave-4
+  - caedf835 11-28 18:46 Merge remote-tracking branch 'pr/1514' into wave-4
+  - 56cf3e20 11-28 18:46 Merge remote-tracking branch 'pr/546' into wave-1
+  - 841d0713 11-28 18:46 Merge remote-tracking branch 'pr/510' into wave-1
+  - 8c9ad531 11-28 18:46 Merge remote-tracking branch 'pr/1226' into wave-3
+  - 2824e212 11-28 18:46 Merge remote-tracking branch 'pr/1022' into wave-2
+  - 327da4d0 11-28 18:46 Merge remote-tracking branch 'pr/1017' into wave-2
+  - e433f0a9 11-28 18:45 Merge remote-tracking branch 'pr/512' into wave-1
+  - 2d53cf8e 11-28 18:45 Merge remote-tracking branch 'pr/1014' into wave-2
+  - 7b901923 11-28 18:45 Merge remote-tracking branch 'pr/1009' into wave-2
+  - 029e252c 11-28 18:45 Merge remote-tracking branch 'pr/1006' into wave-2
+  - 218896e4 11-28 18:45 Merge remote-tracking branch 'pr/1253' into wave-3
+  - 1fd3dedc 11-28 18:45 Merge remote-tracking branch 'pr/548' into wave-1
+  - 96379a72 11-28 18:45 Merge remote-tracking branch 'pr/1686' into wave-5
+  - aec28b30 11-28 18:45 Merge remote-tracking branch 'pr/1005' into wave-2
+  - ef2a4235 11-28 18:45 Merge remote-tracking branch 'pr/538' into wave-1
+  - 0cabfe32 11-28 18:45 Merge remote-tracking branch 'pr/527' into wave-1
+  - 9ecdef22 11-28 18:45 Merge remote-tracking branch 'pr/1808' into wave-6
+  - c146c120 11-28 18:45 Merge remote-tracking branch 'pr/1805' into wave-6
+  - 87430d71 11-28 18:45 Merge remote-tracking branch 'pr/471' into wave-1
+  - cfd0f93b 11-28 18:45 Merge remote-tracking branch 'pr/1003' into wave-2
+  - 6ee15af7 11-28 18:45 Merge remote-tracking branch 'pr/1002' into wave-2
+  - f2387f02 11-28 18:45 Merge remote-tracking branch 'pr/1685' into wave-5
+  - bc964343 11-28 18:45 Merge remote-tracking branch 'pr/1268' into wave-3
+  - 8688d18f 11-28 18:45 Merge remote-tracking branch 'pr/1271' into wave-3
+  - dda28fb1 11-28 18:45 Merge remote-tracking branch 'pr/1510' into wave-4
+  - 328362e8 11-28 18:45 Merge remote-tracking branch 'pr/1684' into wave-5
+  - 56cb726d 11-28 18:45 Merge remote-tracking branch 'pr/506' into wave-1
+  - 6ed4006f 11-28 18:44 Merge remote-tracking branch 'pr/996' into wave-2
+  - 99d5c0c1 11-28 18:44 Merge remote-tracking branch 'pr/994' into wave-2
+  - 3d8c3359 11-28 18:44 Merge remote-tracking branch 'pr/993' into wave-2
+  - 355ad6b4 11-28 18:44 Merge remote-tracking branch 'pr/1804' into wave-6
+  - adf80165 11-28 18:44 Merge remote-tracking branch 'pr/1274' into wave-3
+  - 1b89654b 11-28 18:44 Merge remote-tracking branch 'pr/1509' into wave-4
+  - cc249adb 11-28 18:44 Merge remote-tracking branch 'pr/1508' into wave-4
+  - d61b5423 11-28 18:44 Merge remote-tracking branch 'pr/987' into wave-2
+  - afb129a0 11-28 18:44 Merge remote-tracking branch 'pr/981' into wave-2
+  - cd1c0637 11-28 18:44 Merge remote-tracking branch 'pr/978' into wave-2
+  - 06f9f588 11-28 18:44 Merge remote-tracking branch 'pr/1682' into wave-5
+  - 7d9bb349 11-28 18:44 Merge remote-tracking branch 'pr/1681' into wave-5
+  - f9f88c83 11-28 18:44 Merge remote-tracking branch 'pr/1679' into wave-5
+  - 7b24c580 11-28 18:44 Merge remote-tracking branch 'pr/1678' into wave-5
+  - bee419d0 11-28 18:44 Merge remote-tracking branch 'pr/1506' into wave-4
+  - 4be2e8c9 11-28 18:44 Merge remote-tracking branch 'pr/1677' into wave-5
+  - d89eb644 11-28 18:44 Merge remote-tracking branch 'pr/1803' into wave-6
+  - d38c28ee 11-28 18:44 Merge remote-tracking branch 'pr/974' into wave-2
+  - 22395d42 11-28 18:44 Merge remote-tracking branch 'pr/1802' into wave-6
+  - e8c0984c 11-28 18:44 Merge remote-tracking branch 'pr/1273' into wave-3
+  - 92d00fbf 11-28 18:44 Merge remote-tracking branch 'pr/1801' into wave-6
+  - a9ad1b85 11-28 18:44 Merge remote-tracking branch 'pr/972' into wave-2
+  - 80f43d5d 11-28 18:44 Merge remote-tracking branch 'pr/1505' into wave-4
+  - 0f0ec9d4 11-28 18:44 Merge remote-tracking branch 'pr/1504' into wave-4
+  - e15770d9 11-28 18:44 Merge remote-tracking branch 'pr/1265' into wave-3
+  - 4a6f0779 11-28 18:44 Merge remote-tracking branch 'pr/1797' into wave-6
+  - d75a0b5b 11-28 18:44 Merge remote-tracking branch 'pr/953' into wave-2
+  - 35499c4c 11-28 18:44 Merge remote-tracking branch 'pr/1246' into wave-3
+  - 43657143 11-28 18:44 Merge remote-tracking branch 'pr/1796' into wave-6
+  - da36ecbe 11-28 18:44 Merge remote-tracking branch 'pr/1240' into wave-3
+  - 2bc81df8 11-28 18:44 Merge remote-tracking branch 'pr/1224' into wave-3
+  - 39ea1386 11-28 18:44 Merge remote-tracking branch 'pr/1795' into wave-6
+  - 63e7c249 11-28 18:44 Merge remote-tracking branch 'pr/1793' into wave-6
+  - cdcbc92f 11-28 18:44 Merge remote-tracking branch 'pr/1792' into wave-6
+  - 9d35f86e 11-28 18:44 Merge remote-tracking branch 'pr/1791' into wave-6
+  - 706f8130 11-28 18:44 Merge remote-tracking branch 'pr/943' into wave-2
+  - c270955d 11-28 18:44 Merge remote-tracking branch 'pr/942' into wave-2
+  - 6c062cb4 11-28 18:44 Merge remote-tracking branch 'pr/941' into wave-2
+  - 67b26d0e 11-28 18:43 Merge remote-tracking branch 'pr/935' into wave-2
+  - dba7be68 11-28 18:43 Merge remote-tracking branch 'pr/1503' into wave-4
+  - 561fc512 11-28 18:43 Merge remote-tracking branch 'pr/1497' into wave-4
+  - 5cfc57b2 11-28 18:43 Merge remote-tracking branch 'pr/928' into wave-2
+  - 82d4004b 11-28 18:43 Merge remote-tracking branch 'pr/926' into wave-2
+  - 90a230ce 11-28 18:43 Merge remote-tracking branch 'pr/921' into wave-2
+  - 3c039eb4 11-28 18:43 Merge remote-tracking branch 'pr/1790' into wave-6
+  - 2d578023 11-28 18:43 Merge remote-tracking branch 'pr/1495' into wave-4
+  - 83e1b3b0 11-28 18:43 Merge remote-tracking branch 'pr/1493' into wave-4
+  - 26ae1a20 11-28 18:43 Merge remote-tracking branch 'pr/1491' into wave-4
+  - 834fed1f 11-28 18:43 Merge remote-tracking branch 'pr/898' into wave-2
+  - 05b5d3c0 11-28 18:43 Merge remote-tracking branch 'pr/896' into wave-2
+  - 81f69acc 11-28 18:43 Merge remote-tracking branch 'pr/894' into wave-2
+  - 147da059 11-28 18:43 Merge remote-tracking branch 'pr/891' into wave-2
+  - 357550f1 11-28 18:34 Merge remote-tracking branch 'pr/501' into wave-1
+  - b74ba2b9 11-28 18:42 Merge remote-tracking branch 'pr/1490' into wave-4
+  - f9e52e9c 11-28 18:42 Merge remote-tracking branch 'pr/1489' into wave-4
+  - f3772ed7 11-28 18:42 Merge remote-tracking branch 'pr/1488' into wave-4
+  - 9927d569 11-28 18:42 Merge remote-tracking branch 'pr/1473' into wave-4
+  - ce198bc7 11-28 18:42 Merge remote-tracking branch 'pr/1471' into wave-4
+  - 16bec2e1 11-28 18:34 Merge remote-tracking branch 'pr/479' into wave-1
+  - a914cdaa 11-28 18:33 Merge remote-tracking branch 'pr/502' into wave-1
+  - 0e68f36e 11-28 18:33 Merge remote-tracking branch 'pr/492' into wave-1
+  - 55750ca6 11-28 18:33 Merge remote-tracking branch 'pr/481' into wave-1
+  - 607738d4 11-28 18:33 Merge remote-tracking branch 'pr/477' into wave-1
+  - 7e6f9224 11-28 18:33 Merge remote-tracking branch 'pr/444' into wave-1
+  - 8c6cc8b9 11-28 18:33 Merge remote-tracking branch 'pr/1204' into wave-3
+  - 4c00367f 11-28 18:33 Merge remote-tracking branch 'pr/1220' into wave-3
+  - 395ffffb 11-28 18:33 Merge remote-tracking branch 'pr/1217' into wave-3
+  - f666a630 11-28 18:33 Merge remote-tracking branch 'pr/1215' into wave-3
+  - 7108ee33 11-28 18:33 Merge remote-tracking branch 'pr/1213' into wave-3
+  - 1429cd9c 11-28 18:33 Merge remote-tracking branch 'pr/1211' into wave-3
+  - 5cda61d6 11-28 18:33 Merge remote-tracking branch 'pr/1205' into wave-3
+  - 558d65f8 11-28 18:33 Merge remote-tracking branch 'pr/1675' into wave-5
+  - d0d7f259 11-28 18:32 Merge remote-tracking branch 'pr/1182' into wave-3
+  - 9ed6d1a4 11-28 18:32 Merge remote-tracking branch 'pr/1199' into wave-3
+  - 64683d86 11-28 18:32 Merge remote-tracking branch 'pr/1185' into wave-3
+  - b99ea2b2 11-28 18:32 Merge remote-tracking branch 'pr/1170' into wave-3
+  - c8897176 11-28 18:32 Merge remote-tracking branch 'pr/1671' into wave-5
+  - e78b7e30 11-28 18:32 Merge remote-tracking branch 'pr/1668' into wave-5
+  - 0e7a27ef 11-28 18:32 Merge remote-tracking branch 'pr/1667' into wave-5
+  - 35a479cb 11-28 18:32 Merge remote-tracking branch 'pr/1666' into wave-5
+  - 45a4024b 11-28 18:32 Merge remote-tracking branch 'pr/1665' into wave-5
+  - 4bc8c324 11-28 18:32 Merge remote-tracking branch 'pr/1664' into wave-5
+  - a908ddce 11-28 18:32 Merge remote-tracking branch 'pr/1662' into wave-5
+  - d40525c8 11-28 18:31 Merge remote-tracking branch 'pr/1661' into wave-5
+  - c9513703 11-28 18:31 Merge remote-tracking branch 'pr/884' into wave-2
+  - 12cc48b1 11-28 18:31 Merge remote-tracking branch 'pr/882' into wave-2
+  - b6563947 11-28 18:31 Merge remote-tracking branch 'pr/879' into wave-2
+  - 0ba67746 11-28 18:31 Merge remote-tracking branch 'pr/876' into wave-2
+  - ce18396e 11-28 18:31 Merge remote-tracking branch 'pr/875' into wave-2
+  - fe94aa5c 11-28 18:30 Merge remote-tracking branch 'pr/404' into wave-1
+  - 988fb313 11-28 18:30 Merge remote-tracking branch 'pr/873' into wave-2
+  - 9e27c1dd 11-28 18:30 victory-gpu: barstat is windows-only again, as #1789 has it (lost in its merge beside alias_rt)
+  - 3ef7028b 11-28 18:30 Merge remote-tracking branch 'pr/1789' into wave-6
+  - 270b2d2f 11-28 18:30 Merge remote-tracking branch 'pr/1161' into wave-3
+  - 06cd70b5 11-28 18:30 Merge remote-tracking branch 'pr/347' into wave-1
+  - 4b0ab475 11-28 18:30 Merge remote-tracking branch 'pr/869' into wave-2
+  - 880ccb56 11-28 18:29 Merge remote-tracking branch 'pr/856' into wave-2
+  - 88501a7c 11-28 18:29 Merge remote-tracking branch 'pr/1164' into wave-3
+  - 9798e53d 11-28 18:29 Merge remote-tracking branch 'pr/1788' into wave-6
+  - b9e4b03c 11-28 18:29 Merge remote-tracking branch 'pr/847' into wave-2
+  - 0cdf405b 11-28 18:29 Merge remote-tracking branch 'pr/1163' into wave-3
+  - 4dc86ef9 11-28 18:29 Merge remote-tracking branch 'pr/1162' into wave-3
+  - 1e77feae 11-28 18:29 Merge remote-tracking branch 'pr/366' into wave-1
+  - 670c9737 11-28 18:29 Merge remote-tracking branch 'pr/1787' into wave-6
+  - c4a8a3a8 11-28 18:29 Merge remote-tracking branch 'pr/1147' into wave-3
+  - ae92a8cc 11-28 18:28 Merge remote-tracking branch 'pr/1658' into wave-5
+  - bc22954f 11-28 18:28 Merge remote-tracking branch 'pr/426' into wave-1
+  - 43413f17 11-28 18:28 Merge remote-tracking branch 'pr/419' into wave-1
+  - 4633fd4a 11-28 18:28 Merge remote-tracking branch 'pr/1657' into wave-5
+  - be203aa3 11-28 18:28 Merge remote-tracking branch 'pr/1155' into wave-3
+  - 99d3a2eb 11-28 18:28 Merge remote-tracking branch 'pr/1656' into wave-5
+  - 5bd91413 11-28 18:28 Merge remote-tracking branch 'pr/392' into wave-1
+  - 39dfea3d 11-28 18:28 Merge remote-tracking branch 'pr/1154' into wave-3
+  - ec3b8fcc 11-28 18:28 Merge remote-tracking branch 'pr/1653' into wave-5
+  - 5a98b5a0 11-28 18:28 Merge remote-tracking branch 'pr/1786' into wave-6
+  - 8ca17ae9 11-28 18:28 Merge remote-tracking branch 'pr/385' into wave-1
+  - 80ca422c 11-28 18:28 Merge remote-tracking branch 'pr/1143' into wave-3
+  - d4c73298 11-28 18:28 Merge remote-tracking branch 'pr/1785' into wave-6
+  - 8c78f95a 11-28 18:28 Merge remote-tracking branch 'pr/368' into wave-1
+  - 621210ae 11-28 18:28 Merge remote-tracking branch 'pr/1784' into wave-6
+  - 6042c333 11-28 18:28 Merge remote-tracking branch 'pr/1783' into wave-6
+  - 4a4ea352 11-28 18:27 Merge remote-tracking branch 'pr/1137' into wave-3
+  - d04438d2 11-28 18:27 Merge remote-tracking branch 'pr/1782' into wave-6
+  - 427b0fd5 11-28 18:27 Merge remote-tracking branch 'pr/843' into wave-2
+  - 309137ee 11-28 18:27 Merge remote-tracking branch 'pr/842' into wave-2
+  - 0a52f7d7 11-28 18:27 Merge remote-tracking branch 'pr/841' into wave-2
+  - 6c1da78f 11-28 18:27 Merge remote-tracking branch 'pr/840' into wave-2
+  - 96a5295a 11-28 18:27 Merge remote-tracking branch 'pr/839' into wave-2
+  - 2b6eb838 11-28 18:27 Merge remote-tracking branch 'pr/838' into wave-2
+  - 39ea7543 11-28 18:27 Merge remote-tracking branch 'pr/837' into wave-2
+  - dba877a7 11-28 18:27 Merge remote-tracking branch 'pr/836' into wave-2
+  - 7a88bfcc 11-28 18:26 Merge remote-tracking branch 'pr/835' into wave-2
+  - db643f97 11-28 18:26 Merge remote-tracking branch 'pr/834' into wave-2
+  - 7328f208 11-28 18:26 Merge remote-tracking branch 'pr/825' into wave-2
+  - 73c5d26e 11-28 18:26 Merge remote-tracking branch 'pr/342' into wave-1
+  - 437b003e 11-28 18:26 Merge remote-tracking branch 'pr/1781' into wave-6
+  - a0de005e 11-28 18:26 Merge remote-tracking branch 'pr/820' into wave-2
+  - a5a511e1 11-28 18:26 Merge remote-tracking branch 'pr/815' into wave-2
+  - 391f8b75 11-28 18:26 Merge remote-tracking branch 'pr/805' into wave-2
+  - 1f191611 11-28 18:26 Merge remote-tracking branch 'pr/1652' into wave-5
+  - 642fc49e 11-28 18:26 Merge remote-tracking branch 'pr/1651' into wave-5
+  - 061470e9 11-28 18:26 Merge remote-tracking branch 'pr/799' into wave-2
+  - e40bdb29 11-28 18:26 Merge remote-tracking branch 'pr/304' into wave-1
+  - 6219a537 11-28 18:26 Merge remote-tracking branch 'pr/1649' into wave-5
+  - 703c7465 11-28 18:26 Merge remote-tracking branch 'pr/785' into wave-2
+  - b60d2894 11-28 18:26 Merge remote-tracking branch 'pr/779' into wave-2
+  - 22129d33 11-28 18:26 Merge remote-tracking branch 'pr/1645' into wave-5
+  - 7c8fbfad 11-28 18:26 Merge remote-tracking branch 'pr/1780' into wave-6
+  - 6ceb000e 11-28 18:26 Merge remote-tracking branch 'pr/1779' into wave-6
+  - 82b66f5d 11-28 18:25 Merge remote-tracking branch 'pr/1778' into wave-6
+  - 4d58a0be 11-28 18:25 Merge remote-tracking branch 'pr/1776' into wave-6
+  - daf8d41f 11-28 18:25 Merge remote-tracking branch 'pr/343' into wave-1
+  - 5ab21985 11-28 18:25 Merge remote-tracking branch 'pr/339' into wave-1
+  - c951b569 11-28 18:25 Merge remote-tracking branch 'pr/321' into wave-1
+  - dae59ac8 11-28 18:25 Merge remote-tracking branch 'pr/293' into wave-1
+  - a6eb3966 11-28 18:25 Merge remote-tracking branch 'pr/283' into wave-1
+  - 59ae74f7 11-28 18:25 Merge remote-tracking branch 'pr/1128' into wave-3
+  - dd86544d 11-28 18:25 Merge remote-tracking branch 'pr/1775' into wave-6
+  - 99ceae93 11-28 18:25 Merge remote-tracking branch 'pr/1774' into wave-6
+  - 4ca5b59a 11-28 18:25 Merge remote-tracking branch 'pr/774' into wave-2
+  - 7139a683 11-28 18:24 Merge remote-tracking branch 'pr/1470' into wave-4
+  - 6b050617 11-28 18:24 Merge remote-tracking branch 'pr/1132' into wave-3
+  - eb181546 11-28 18:24 Merge remote-tracking branch 'pr/770' into wave-2
+  - 1c147dab 11-28 18:24 Merge remote-tracking branch 'pr/1642' into wave-5
+  - d5c8861f 11-28 18:24 Merge remote-tracking branch 'pr/1133' into wave-3
+  - 6da58551 11-28 18:24 Merge remote-tracking branch 'pr/758' into wave-2
+  - a5c3b489 11-28 18:24 Merge remote-tracking branch 'pr/1131' into wave-3
+  - 22dd3580 11-28 18:24 Merge remote-tracking branch 'pr/1126' into wave-3
+  - bc1546b4 11-28 18:24 Merge remote-tracking branch 'pr/265' into wave-1
+  - 7787fe1a 11-28 18:24 Merge remote-tracking branch 'pr/1118' into wave-3
+  - aa24adcf 11-28 18:24 Merge remote-tracking branch 'pr/753' into wave-2
+  - b66e3e36 11-28 18:24 Merge remote-tracking branch 'pr/750' into wave-2
+  - d99c17f1 11-28 18:24 Merge remote-tracking branch 'pr/1640' into wave-5
+  - ae04968c 11-28 18:24 Merge remote-tracking branch 'pr/1637' into wave-5
+  - f830cc2a 11-28 18:24 Merge remote-tracking branch 'pr/747' into wave-2
+  - e9591d69 11-28 18:23 Merge remote-tracking branch 'pr/250' into wave-1
+  - 24a941a6 11-28 18:23 Merge remote-tracking branch 'pr/246' into wave-1
+  - bc7a8009 11-28 18:23 Merge remote-tracking branch 'pr/237' into wave-1
+  - 9bd8da1c 11-28 18:23 Merge remote-tracking branch 'pr/1633' into wave-5
+  - 6c9ad7cc 11-28 18:23 Merge remote-tracking branch 'pr/1124' into wave-3
+  - d1589ad5 11-28 18:23 Merge remote-tracking branch 'pr/1123' into wave-3
+  - 9c317f33 11-28 18:23 Merge remote-tracking branch 'pr/1121' into wave-3
+  - ab4ea6d2 11-28 18:23 Merge remote-tracking branch 'pr/734' into wave-2
+  - e3d6f60f 11-28 18:23 Merge remote-tracking branch 'pr/1627' into wave-5
+  - 60a1ab7f 11-28 18:23 Merge remote-tracking branch 'pr/1626' into wave-5
+  - dd8ac7f5 11-28 18:23 Merge remote-tracking branch 'pr/1772' into wave-6
+  - b816bfe5 11-28 18:23 Merge remote-tracking branch 'pr/1469' into wave-4
+  - f1a5b860 11-28 18:23 Merge remote-tracking branch 'pr/1468' into wave-4
+  - d0b33258 11-28 18:23 Merge remote-tracking branch 'pr/215' into wave-1
+  - 1a7fa58e 11-28 18:23 Merge remote-tracking branch 'pr/1467' into wave-4
+  - b1a374f5 11-28 18:23 Merge remote-tracking branch 'pr/210' into wave-1
+  - 87f283c1 11-28 18:23 Merge remote-tracking branch 'pr/1465' into wave-4
+  - a013322b 11-28 18:23 Merge remote-tracking branch 'pr/1464' into wave-4
+  - d9ec9e1c 11-28 18:23 Merge remote-tracking branch 'pr/1462' into wave-4
+  - ffe3b4b6 11-28 18:23 Merge remote-tracking branch 'pr/1461' into wave-4
+  - 5b6d31ec 11-28 18:22 Merge remote-tracking branch 'pr/1771' into wave-6
+  - 3230316e 11-28 18:22 Merge remote-tracking branch 'pr/1770' into wave-6
+  - 35b0ff2c 11-28 18:22 Merge remote-tracking branch 'pr/1625' into wave-5
+  - 8a6cfac1 11-28 18:22 Merge remote-tracking branch 'pr/1460' into wave-4
+  - d64ebdb7 11-28 18:22 Merge remote-tracking branch 'pr/1766' into wave-6
+  - 88ede907 11-28 18:22 Merge remote-tracking branch 'pr/1765' into wave-6
+  - 1d5c8779 11-28 18:22 Merge remote-tracking branch 'pr/1106' into wave-3
+  - bc4507f2 11-28 18:22 Merge remote-tracking branch 'pr/1764' into wave-6
+  - e296bec2 11-28 18:22 Merge remote-tracking branch 'pr/1763' into wave-6
+  - 3c3aed3a 11-28 18:22 Merge remote-tracking branch 'pr/1624' into wave-5
+  - 9c2ed178 11-28 18:22 Merge remote-tracking branch 'pr/139' into wave-1
+  - ab161346 11-28 18:22 Merge remote-tracking branch 'pr/1623' into wave-5
+  - 88929dab 11-28 18:22 Merge remote-tracking branch 'pr/728' into wave-2
+  - 67bf3db1 11-28 18:22 Merge remote-tracking branch 'pr/724' into wave-2
+  - a91f9b1e 11-28 18:22 Merge remote-tracking branch 'pr/1459' into wave-4
+  - 34cc4fc8 11-28 18:22 Merge remote-tracking branch 'pr/1114' into wave-3
+  - 7edf6b7a 11-28 18:22 Merge remote-tracking branch 'pr/1619' into wave-5
+  - 1389a221 11-28 18:22 Merge remote-tracking branch 'pr/1112' into wave-3
+  - 994f6ea9 11-28 18:22 Merge remote-tracking branch 'pr/1108' into wave-3
+  - c7ad22ab 11-28 18:22 Merge remote-tracking branch 'pr/1104' into wave-3
+  - bbac6154 11-28 18:21 Merge remote-tracking branch 'pr/1101' into wave-3
+  - 85964c04 11-28 18:21 Merge remote-tracking branch 'pr/1458' into wave-4
+  - 437b73e8 11-28 18:21 Merge remote-tracking branch 'pr/713' into wave-2
+  - a83daead 11-28 18:21 Merge remote-tracking branch 'pr/1450' into wave-4
+  - 63e1bcca 11-28 18:21 Merge remote-tracking branch 'pr/711' into wave-2
+  - 861c2a74 11-28 18:21 Merge remote-tracking branch 'pr/709' into wave-2
+  - 3bca1000 11-28 18:21 Merge remote-tracking branch 'pr/1762' into wave-6
+  - 474c8a17 11-28 18:21 Merge remote-tracking branch 'pr/1099' into wave-3
+  - b7165cf3 11-28 18:21 Merge remote-tracking branch 'pr/214' into wave-1
+  - 2a255a2c 11-28 18:21 Merge remote-tracking branch 'pr/1096' into wave-3
+  - b35cc854 11-28 18:21 Merge remote-tracking branch 'pr/142' into wave-1
+  - 326b59b5 11-28 18:21 Merge remote-tracking branch 'pr/1448' into wave-4
+  - 78d9ede4 11-28 18:21 Merge remote-tracking branch 'pr/1089' into wave-3
+  - 0cbaecf2 11-28 18:21 Merge remote-tracking branch 'pr/708' into wave-2
+  - 092ec054 11-28 18:21 Merge remote-tracking branch 'pr/1444' into wave-4
+  - 28791e50 11-28 18:21 Merge remote-tracking branch 'pr/1761' into wave-6
+  - 42161359 11-28 18:21 Merge remote-tracking branch 'pr/1442' into wave-4
+  - 4c919ede 11-28 18:21 Merge remote-tracking branch 'pr/1760' into wave-6
+  - fb0a48b6 11-28 18:20 Merge remote-tracking branch 'pr/1441' into wave-4
+  - 8dae57aa 11-28 18:20 Merge remote-tracking branch 'pr/1098' into wave-3
+  - 931585e6 11-28 18:20 Merge remote-tracking branch 'pr/1758' into wave-6
+  - 0d2fea1a 11-28 18:20 Merge remote-tracking branch 'pr/1097' into wave-3
+  - 2a399362 11-28 18:20 Merge remote-tracking branch 'pr/1438' into wave-4
+  - 66fbf262 11-28 18:20 Merge remote-tracking branch 'pr/705' into wave-2
+  - 6a3e77c3 11-28 18:20 Merge remote-tracking branch 'pr/1431' into wave-4
+  - d522cb21 11-28 18:20 Merge remote-tracking branch 'pr/1426' into wave-4
+  - 0ba6bf2f 11-28 18:20 Merge remote-tracking branch 'pr/704' into wave-2
+  - 33a49419 11-28 18:20 Merge remote-tracking branch 'pr/1088' into wave-3
+  - 66566be2 11-28 18:20 Merge remote-tracking branch 'pr/1425' into wave-4
+  - a700ae12 11-28 18:20 Merge remote-tracking branch 'pr/1418' into wave-4
+  - 3e104546 11-28 18:20 Merge remote-tracking branch 'pr/1417' into wave-4
+  - 2132b626 11-28 18:20 Merge remote-tracking branch 'pr/1086' into wave-3
+  - 9867c077 11-28 18:20 Merge remote-tracking branch 'pr/1085' into wave-3
+  - daec943a 11-28 18:20 Merge remote-tracking branch 'pr/1084' into wave-3
+  - 5db162cd 11-28 18:20 Merge remote-tracking branch 'pr/1080' into wave-3
+  - b5c5bbb2 11-28 18:20 Merge remote-tracking branch 'pr/1414' into wave-4
+  - a2a227f4 11-28 18:20 Merge remote-tracking branch 'pr/1411' into wave-4
+  - b9d87dfa 11-28 18:19 Merge remote-tracking branch 'pr/702' into wave-2
+  - 199b4ec2 11-28 18:19 Merge remote-tracking branch 'pr/1077' into wave-3
+  - dad57112 11-28 17:28 Shaders: VICTORY_RAW_HIGH=1 has an untracked high half in compute read memory as it stands
+  - 51e82ba8 11-27 13:43 GPU: VICTORY_MEM_PROBE times reads and writes of memory shared with the card beside plain memory
+  - bf8a6d6b 11-29 02:30 fix(gpu): track physical-page ownership for alias_rt D3D12 aliasing barriers
+  - 9b7804f3 11-29 02:06 Limit loose pipeline tracing to validated shader metadata
+  - 9f8e4cf7 11-28 18:37 Merge remote-tracking branch 'trustno1/main' into nv/same-tables
+  - 920e4eef 11-29 01:00 Translate bindless buffer address reads in ray-tracing shaders
+  - 45387403 11-28 15:45 Add live F1 percentage control for gray shadow lift
+  - 79d91fbb 11-29 00:44 Bound loose pipeline tracing to declared shader code
+  - b4e8a757 11-28 23:27 Shaders: the ray-tracing structure builder's three wave64 programs on 32-lane hosts
+  - 1ed955ca 11-29 00:25 Trace native program identities for loose pipeline requests
+  - 5e014441 11-28 23:15 perf: resolve shader dump directory once
+  - 33a9ee74 11-28 17:01 Resolve zero-length release extents and page-align GPU-RO tracking
+  - f6c29923 11-28 16:37 feat(diagnostics): trace relay stalls and memory pressure
+  - 6e0fec1f 11-28 15:35 Merge upstream main (d459907: issue forms, PR template) into rt/ambient-band-v2
+  - 5b32f482 11-28 16:27 feat(diagnostics): trace Xbox physical page backing lifetimes
+  - 539f55d3 11-28 15:16 Merge branch 'main' of https://github.com/trustno1-coder/VIctory-NVIDIA into rt/ambient-band-v2
+  - 655611b6 11-28 05:30 fix(gpu): builder compacted sizes reach the title's copies (VICTORY_BVH_SIZE_COPY=1, off by default)
+  - d6781b02 11-28 09:27 fix(kernel): a probe of a title DLL not loaded yet is not a refused host DLL
+  - 724e51fe 11-28 16:12 gpu: physical-page transient RT aliasing, lazy depth-UAV twins, and unmapped RT reclamation
+  - 4fd7f4db 11-28 18:03 Read shader cache entries without a separate metadata probe
+  - 388714ee 11-28 09:56 Ambient: keep the traced diffuse light in a band while ray tracing runs (VICTORY_AMBIENT_RT, off by default)
+  - 14209276 11-28 21:23 Shader cache: ray tracing on and off have keys of their own
+  - 60bd360e 11-28 16:41 Add a fenced D3D12 resource retention probe
+  - c6d243fc 11-28 14:14 Merge remote-tracking branch 'upstream/main' into dlss-enabler-launcher
+  - 8763c0ca 11-28 17:32 Merge remote-tracking branch 'origin/main' into experimental/fsr4-frame-generation
+  - 958ee24a 11-28 14:06 fix(diagnostics): preserve traces and report frame and scan results accurately
+  - 2e9212d8 11-28 11:47 Bench: scripts/bench.ps1 (PR #617) with options for ray tracing, DLSS and frame generation; frame times on the frame log
+  - bc11036e 11-28 19:35 test(gpu): add bounded recovery and combined probe acceptance controls
+  - cd82f231 11-28 10:53 ci: resolve the two Clippy errors inherited from main
+  - 111c14ee 11-28 14:08 test(gpu): strict initialized DLSS-G probe with focus, pacing and DXGI cross-check
+  - 6a913beb 11-28 13:03 test(gpu): decouple probe capability lookup and record validation
+  - b2a3daba 11-28 12:21 Extract branch-state helpers to keep the lowerer within repository policy
+- 11-29 09:21 DexNom PRs updated:
+  - #223 [OPEN] loader: validate unsafe pointers and sizes in the crash handler and DLL resolution
+  - #222 [OPEN] formats: clamp xma bit counts and skip non-frame-start packets
+  - #221 [OPEN] formats: reject under-sized and overlapping texture layouts
+  - #220 [OPEN] pe: bounds-check section and TLS parsing against malformed images
+- 11-29 11:38 DexNom PRs updated:
+  - #224 [OPEN] Shaders: in a pixel loop, a helper lane's v_readfirstlane_b32 reads its own value
+- 11-29 12:23 DexNom PRs updated:
+  - #225 [OPEN] Tests: overlapping POPS fragments update their pixel in primitive order (stacked on #61)
+- 11-29 13:09 DexNom PRs updated:
+  - #226 [OPEN] Shaders: a conditional branch to the next instruction is one edge (restores upstream 1ed26e5)
+- 11-29 13:24 DexNom PRs updated:
+  - #217 [CLOSED] Shaders: lower v_cvt_off_f32_i4 (restores upstream 78c1267)
+- 11-29 14:25 DexNom PRs updated:
+  - #227 [OPEN] Shaders: LDS accesses past the program's allocation read 0 and drop writes (port of upstream eabb6b8)
+- 11-29 15:10 dgcoolfox:
+  - 56edd9f 11-29 06:30 README: credit Dathinel/victory-4gb for the 4 GB measurements and -SkipRayWork
+- 11-29 16:56 DexNom PRs updated:
+  - #173 [OPEN] Vanviro 16gb
+- 11-29 17:12 DexNom PRs updated:
+  - #228 [OPEN] GPU: the snapshot pool's limit can be raised with VICTORY_SNAPSHOT_POOL_MB
+- 11-29 18:12 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 11-29 19:28 foxhound:
+  - d871a99 11-29 23:55 Experiments: texture block size and packing, WC_BAR minimum, upload-heap probe
+- 11-29 21:29 DexNom PRs updated:
+  - #130 [CLOSED] Coolfox 16gb
+- 11-29 22:00 DexNom PRs updated:
+  - #230 [OPEN] GPU: typed buffer views off their host copy's elements read a copy of their own
+- 11-29 22:15 DexNom PRs updated:
+  - #231 [OPEN] Shaders: test the VOP3 modifiers of v_cvt_f16_f32 and v_cvt_f32_f16, and drop their unreachable arms
+- 11-29 23:00 DexNom PRs updated:
+  - #232 [OPEN] Shaders: DPP and ds_swizzle_b32 read nothing from source lanes outside EXEC (port of upstream b51011a)
+- 11-29 23:31 DexNom PRs updated:
+  - #233 [OPEN] Shaders: DPP16 row masks name the console's rows in host waves of 32
+- 11-29 23:46 DexNom PRs updated:
+  - #237 [OPEN] docs: what was found running under Linux and Proton
+  - #236 [OPEN] Linux: profiling the runtime under Proton without perf or root
+  - #235 [OPEN] Linux: an LD_PRELOAD shim that lets amdgpu import Wine's memfd sections as userptr
+  - #234 [OPEN] xtask policy: allow .c and .py for small Linux tools
+- 11-30 00:01 trustno1:
+  - 3a9bb049 11-29 15:07 Limit split write-watch probes to their merged page range
+- 11-30 00:17 dgcoolfox:
+  - ea59cc0 11-30 00:12 Merge PR #176: Shaders: read program constant tables from a root SRV, not a per-thread array
+  - 1178d2e 11-29 11:56 Shaders: read program constant tables from a root SRV, not a per-thread array (#140)
+- 11-30 02:03 DexNom PRs updated:
+  - #238 [OPEN] Shaders: a discarded pixel stays a helper of its quad's derivatives (restores part of upstream 77053a0)
+- 11-30 02:18 DexNom PRs updated:
+  - #238 [OPEN] Shaders: a discarded pixel stays a helper of its quad's derivatives (restores part of upstream 77053a0)
+- 11-30 02:48 DexNom PRs updated:
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 04:04 DexNom PRs updated:
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+- 11-30 04:19 DexNom PRs updated:
+  - #241 [OPEN] Shaders: v_cmp_f and v_cmp_tru are the constants false and true (restores upstream 77053a0)
+- 11-30 11:09 DexNom PRs updated:
+  - #242 [OPEN] Perf/opt 01 card reserve
+- 11-30 15:27 trustno1:
+  - 9a427c14 11-30 05:11 No UNIFIED copy-back under HW RT (DXR flicker), panel RT label, port arrange log lines
+  - 09b7e913 11-30 04:13 Ray_queries field in stack9 test initializers (#3706 merge)
+  - ffdc55fa 11-30 04:09 Merge PR #3706 (dyshay): [GPU][HLE] Hardware ray tracing: DXR 1.1 structures for XboxBvhBuilder and traversal loops lifted to RayQuery (VICTORY_HW_RT, off)
+  - 121d0dc8 11-30 12:39 hwrt: BLAS memory budget, least recently named out, fence-safe (#3706)
+  - cfb308ea 11-30 03:39 Merge PR #3896 (nyxctura): Shaders: run the particle light atlas programs as local waves, not folded (indoor 4-8 fps -> 26-31 fps on NVIDIA)
+  - d7ff6cb6 11-30 03:39 Merge PR #3874 (stasadance): Shadow rays without structures are occluded, not lit: no grid of white dots in the shade
+  - 1d82aac6 11-30 03:39 Merge PR #3871 (Still-Cam): fix(shader): folded light-atlas lane-mask joins (24/7 interior stall, #3835)
+  - 38c1d10a 11-30 11:43 Shaders: the particle light atlas programs run as local waves, not folded
+  - a950fae3 11-30 10:15 hwrt: per-frame BLAS budget, FIFO backlog, not-ready instances masked, chunks with DRED markers (#3706)
+  - 7bbd5e56 11-30 09:52 hwrt: VICTORY_HW_RT_LIFT=0 diagnostic, no traversal loop lifted (#3706)
+  - 8e53c2c5 11-30 07:46 Shadow rays without structures are occluded, not lit: no grid of white dots in the shade
+  - 3496e742 11-29 23:39 Merge PR #3780 (Mikey970): 1D, 3D and cube slots waiting for their texture show a gray stand-in of their kind, not black (VICTORY_NEUTRAL_ALL_KINDS)
+  - 41c11df7 11-30 07:12 Hardware RT: loops left on the software walk always miss with VICTORY_HW_RT=1; DRED markers on the structure builds
+  - b4c33f1b 11-30 01:07 1D, 3D and cube slots waiting for their texture show a gray stand-in of their kind, not black (VICTORY_NEUTRAL_ALL_KINDS, on)
+  - c835a45b 11-29 20:36 Merge PR #2108 (Ondra97): Skip page faults for unread BVH nodes
+  - f98b0d67 11-30 04:37 Docs: hardware ray tracing (VICTORY_HW_RT=1, off) in fork-ray-tracing.md
+  - 1a9c96e4 11-30 04:28 Hardware ray tracing: the light stand-ins stand aside when its rays are real
+  - c7ec53a8 11-30 04:28 Host side of hardware ray tracing: DXR 1.1 structures for XboxBvhBuilder (VICTORY_HW_RT, off)
+  - 1f07fbe3 11-30 04:28 Shader side of hardware ray tracing: traversal loops lifted to RayQuery (VICTORY_HW_RT, off)
+  - 35c0730e 11-29 18:50 Revert "Merge PR #1995 (Yoshi-233): gpu: fade unusually bright diffuse probes on dim surfaces"
+  - 9727c6cf 11-29 15:12 Merge PR #1949 (SXM081115): mnk: a held mouse button counts through both GetAsyncKeyState and GetKeyState, so LT and RT can be held together
+  - ed8bb2e0 11-29 15:09 Merge PR #2608 (nidea1): gpu: gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - 1c933158 11-29 15:05 Merge PR #2577 (steven-seagull27): Deduplicate LIVE pipeline tracking and honor VICTORY_LIBRARY_DIR + writer lock in compact()
+  - 1f1ef68c 11-29 11:47 Merge PR #2591 (yanggx98): victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - ac848749 11-29 10:50 Merge PR #2497 (fuzeofficlal): Shaders: require EXEC coverage when tracing VALU address operands
+  - 4408399e 11-29 10:50 Merge PR #2491 (fuzeofficlal): Shaders: track SGPR origins across cancelling s_xor_b32/b64 swaps
+  - a1c22505 11-29 10:50 Merge PR #2522 (fuzeofficlal): Shaders: decode cube-array slice and face in image lowering
+  - a26b120b 11-29 10:50 Merge PR #2487 (fuzeofficlal): Shaders: track s_add_u32 with src_scc in address high halves
+  - 87dd67e1 11-29 10:45 Revert "Merge PR #1939": main already makes an atomic subtraction on group memory a compare-exchange loop (f1e81b43), and the bitcode pass needs the Rmw::Sub main removed
+  - 7dd053ef 11-29 10:43 Merge PR #2665 (yumaste): GPU: reduce submit-thread work tracking pending refreshes
+  - 2bbbccda 11-29 10:43 Merge PR #2387 (FIocker): shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - ae53fb15 11-29 10:43 Merge PR #2305 (Wazzabeee): draw: clear the host tracking when the host list or its epoch changed
+  - 448a0e7e 11-29 10:43 Merge PR #2266 (FIocker): Resolve descriptor-derived shader addresses once per stage
+  - f85d65a9 11-29 10:43 Merge PR #1995 (Yoshi-233): gpu: fade unusually bright diffuse probes on dim surfaces
+  - d611fccb 11-29 10:42 Merge PR #1773 (Remorc-e): Water and Light Probe Shader Fix (Wave32 LDS Safety Proofs)
+  - d62c7d55 11-29 10:42 Merge PR #1939 (futurepro62): Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA (port of Marvisak/VIctory#3619)
+  - 51db545d 11-29 16:44 GPU: track only pending refreshes during flight checks
+  - d17fd452 11-29 22:42 victory-gpu: restore VRAM eviction under host RAM pressure and recycle alias_rt overflow tiles
+  - 01a01ee7 11-29 17:38 fix(gpu): gate sampled_lately on consumed readback, accelerate held sweeps, and prioritize visible missing textures
+  - 9f46c04c 11-29 15:32 Deduplicate live pipeline tracking and honor shared dir/writer lock in compact()
+  - bb81cda3 11-29 22:49 Shaders: decode cube-array slice and face in image lowering
+  - a1f619d0 11-29 22:39 Shaders: require EXEC coverage when tracing VALU address operands
+  - 8e64da13 11-29 22:33 Shaders: track SGPR origins across cancelling s_xor_b32/b64 swaps
+  - bf2350bd 11-29 22:31 Shaders: track s_add_u32 with src_scc in address high halves
+  - 8c6744aa 11-29 15:42 tests(gpu): verify expected_raw guard and slot unpinning for dead RT eviction
+  - 1799baa6 11-29 00:00 shader: v_fmac/v_mac's accumulator takes its VOP3 abs/neg bits; a level query reads no array slice
+  - deee533a 11-29 12:38 draw: clear the host tracking when the host list or its epoch changed
+  - 9057375f 11-29 14:03 Present queue: VICTORY_PRESENT_TRACE=<file> writes when each frame was handed over and presented
+  - e6e27f16 11-29 17:46 Merge remote-tracking branch 'origin/main' into HEAD
+  - 371b6fb6 11-29 10:33 Skip page faults for unread BVH nodes
+  - d6d755ea 11-29 10:17 Resolve descriptor-derived shader addresses once per stage
+  - ceacb436 11-29 17:18 gpu: keep the traced radiance bound when filtering dim untraced probes
+  - 9c3c0652 11-28 11:10 Preserve ordinary bytes in partially tracked texture memory
+  - f4665d33 11-29 10:26 fix(gpu): make VICTORY_ALIAS_TARGETS opt-in (=1) until DiscardResource/DCC tracking is verified
+  - 188a96ea 11-29 14:23 gpu: fade unusually bright diffuse probe samples on dim surfaces
+  - b6ce5d7e 11-27 16:32 Shaders: an atomic subtraction on group memory is a compare-exchange loop on NVIDIA
+- 11-30 15:57 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+- 11-30 17:13 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 17:43 DexNom PRs updated:
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+- 11-30 17:58 DexNom PRs updated:
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+  - #242 [OPEN] Perf/opt 01 card reserve
+  - #236 [OPEN] Linux: profiling the runtime under Proton without perf or root
+- 11-30 18:44 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+- 11-30 18:59 DexNom PRs updated:
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+- 11-30 19:14 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+- 11-30 19:29 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #245 [OPEN] gpu: prefer high-performance DXGI adapter on multi-GPU systems
+- 11-30 19:45 DexNom PRs updated:
+  - #246 [OPEN] shader/gpu: add compute-to-draw fallback for mesh shaders
+  - #244 [OPEN] Shaders: quad reads in a pixel program's lane branch see the lanes outside EXEC
+  - #239 [OPEN] Shaders: VICTORY_F16_NEAREST rounds packed and mixed-precision 16-bit results too, and follows the program's r
+  - #237 [OPEN] docs: what was found running under Linux and Proton
+- 11-30 20:45 DexNom PRs updated:
+  - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+- 11-30 23:17 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 12-01 00:03 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+  - #102 [OPEN] Views guarded while they are mapped stay writable
+- 12-01 00:19 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 12-01 00:49 trustno1:
+  - 3152cbb7 11-30 15:37 Merge remote-tracking branch 'origin/main'
+- 12-01 02:05 foxhound:
+  - d2022ff 11-30 19:59 Launcher: reuse the shader scan when changing DLSS preset or BVH execution
+- 12-01 02:05 DexNom PRs updated:
+  - #247 [OPEN] Views: placed views' shapes leave out description padding, so the view table stops leaking
+- 12-01 02:20 foxhound:
+  - 597858a 11-30 19:59 Launcher: reuse the shader scan when changing DLSS preset or BVH execution
+  - 0d862a7 11-29 23:55 Experiments: texture block size and packing, WC_BAR minimum, upload-heap probe
+- 12-01 03:36 trustno1:
+  - de21ed57 11-30 18:26 README: every VICTORY_ setting explained under the F1 guide (values, default, what it does, performance); NEUTRAL PROBE LIGHT and REFLECTION ESTIMATE default to OFF
+- 12-01 05:37 dexnom:
+  - 5683783 11-30 22:33 Mark project as outdated in README
+- 12-01 08:55 vg6:
+  - 9f5dcdf3 12-01 02:46 The title's ray tracing on the PC's own ray-tracing hardware is on by default (play --set VICTORY_RT_NATIVE=0: the old path)
+  - e609d207 12-01 02:43 README: the first session with native ray tracing ended with the card out of memory after 13.6 minutes
+  - 2c535748 12-01 02:42 The title's ray tracing on the PC's own ray-tracing hardware (VICTORY_RT_NATIVE=1, off by default); title memory on the card
+- 12-01 09:25 vg6:
+  - beb6bc4c 12-01 03:19 README: the second session with native ray tracing (20 minutes, no error); what holds the frame rate now
+  - c6061064 12-01 02:54 Native ray tracing: PC bottom levels no top level names are given up, and made again when one is named
+- 12-01 09:40 vg6:
+  - 90f62a6a 12-01 03:26 Native ray tracing: a pool with nothing in it for 120 frames goes back to the card
+- 12-01 11:50 dgcoolfox:
+  - b0906d4 12-01 11:24 ambient: VICTORY_AMBIENT_CLEAN=1, the near-surface probe fix and clamps of #151
+- 12-01 13:06 foxhound:
+  - 94c3c5f 12-01 17:13 Ray-tracing notes and four comments name programs by role and no place
+- 12-01 15:53 DexNom PRs updated:
+  - #242 [OPEN] Perf/opt 01 card reserve
