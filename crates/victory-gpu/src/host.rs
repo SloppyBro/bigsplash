@@ -2960,6 +2960,47 @@ fn line() -> std::sync::MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The settles for a synchronous submission, a present or the sweep
+/// ([`WHY_SYNC`]) by the place in our code that asked for them (the first
+/// caller outside `#[track_caller]` functions): calls, those that stood 0.1 ms
+/// or more, and microseconds stood. The frame-rate line names the costliest.
+static SYNC_SITES: std::sync::Mutex<Vec<(&'static std::panic::Location<'static>, u64, u64, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn sync_site(site: &'static std::panic::Location<'static>, us: u64) {
+    let mut all = SYNC_SITES.lock().unwrap_or_else(|e| e.into_inner());
+    let i = match all.iter().position(|(s, ..)| *s == site) {
+        Some(i) => i,
+        None => {
+            all.push((site, 0, 0, 0));
+            all.len() - 1
+        }
+    };
+    all[i].1 += 1;
+    all[i].2 += u64::from(us >= 100);
+    all[i].3 += us;
+}
+
+/// "where: calls/f, stood/f, ms/f" for the costliest places, emptied.
+fn sync_sites_line(frames: f64) -> String {
+    let mut all = std::mem::take(&mut *SYNC_SITES.lock().unwrap_or_else(|e| e.into_inner()));
+    all.sort_by(|a, b| b.3.cmp(&a.3));
+    all.iter()
+        .take(8)
+        .map(|(s, n, stood, us)| {
+            format!(
+                "{}:{} {:.2} calls {:.2} stood {:.2} ms",
+                s.file().rsplit(['/', '\\']).next().unwrap_or(""),
+                s.line(),
+                *n as f64 / frames,
+                *stood as f64 / frames,
+                *us as f64 / 1000.0 / frames
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// Why flights were settled ([`LATE_STATS`]' places from 2 on).
 const WHY_SYNC: usize = 2;
 const WHY_CARD_DONE: usize = 3;
@@ -3512,6 +3553,7 @@ pub fn wave_settings(device: &ID3D12Device) -> Option<(u32, bool)> {
     Some((o1.WaveLaneCountMax, amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64))
 }
 
+#[track_caller]
 pub(crate) fn settle_now(why: usize) {
     if !late() {
         return;
@@ -3524,9 +3566,11 @@ pub(crate) fn settle_now(why: usize) {
 }
 
 /// [`settle_now`] at a present, and for a fence the title blocks on.
+#[track_caller]
 pub(crate) fn settle_for_present() {
     settle_now(WHY_SYNC);
 }
+#[track_caller]
 pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
 }
@@ -3960,6 +4004,10 @@ fn late_line(frames: f64) {
             w[WHY_MOST],
             w[WHY_WRITES],
             w[WHY_FENCE],
+        );
+        tracing::info!(
+            "settles for a synchronous submission, a present or the sweep by who asked, per frame (calls, those that stood 0.1 ms or more, ms in all): {}",
+            sync_sites_line(frames)
         );
     }
     if relay() {
@@ -5551,6 +5599,7 @@ impl Host {
 
     /// Runs closed lists and waits for them, and with [`late`] for
     /// everything sent to the card before them, which is settled first.
+    #[track_caller]
     pub(crate) fn execute(&self, runs: &[&HostList]) {
         // Behind what the title's queues were given before it.
         crate::queue::before_sync();
@@ -5561,6 +5610,7 @@ impl Host {
     /// draining title queues (`queue::before_sync`), so it is deadlock-safe
     /// when invoked from `VICTORY_THIN=1` worker threads. Settles in-flight
     /// GPU work and waits for the upload list's fence before returning.
+    #[track_caller]
     pub(crate) fn execute_sync_internal(&self, list: &HostList) {
         let _ = self.submit(&[list], &[], false);
     }
@@ -5713,7 +5763,18 @@ impl Host {
     /// Everything in the air is settled, never the first flights alone:
     /// the merge writes the copies' CPU side, which a flight still on the
     /// card may be writing too.
+    #[track_caller]
     fn settle(&self, submitted: &mut u64, why: usize) {
+        if why != WHY_SYNC || !late() {
+            return self.settle_inner(submitted, why);
+        }
+        let site = std::panic::Location::caller();
+        let began = std::time::Instant::now();
+        self.settle_inner(submitted, why);
+        sync_site(site, began.elapsed().as_micros() as u64);
+    }
+
+    fn settle_inner(&self, submitted: &mut u64, why: usize) {
         if !late() {
             return;
         }
@@ -5910,6 +5971,7 @@ impl Host {
     /// `parts`: the lists of `runs` at which another part begins
     /// ([`joins`]): those go to the queue in calls of their own, one after the
     /// other, as they would have.
+    #[track_caller]
     fn submit<'a>(&'a self, runs: &[&HostList], parts: &[usize], late: bool) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
         #[cfg(feature = "diagnostics")]
         let called = std::time::Instant::now();
