@@ -339,6 +339,16 @@ pub(crate) struct Shot {
     pub(crate) probe: Option<ID3D12Resource>,
 }
 
+/// `VICTORY_CAPTURE_SETTLE=1`: a saved frame's present goes to the card
+/// synchronously, settling everything in the air first, as before saved
+/// frames were read back after their present. For A/B runs only: it is a
+/// full drain on every saved frame (1 in 8 in the world with
+/// `VICTORY_CAPTURE_WORLD`), which the players' launchers never have.
+pub(crate) fn settles() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_CAPTURE_SETTLE").is_some_and(|v| v == "1"))
+}
+
 /// Read-back buffers of saved frames no longer in use: one is made again only
 /// for another size or format.
 static SPARE: std::sync::Mutex<Vec<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>> =

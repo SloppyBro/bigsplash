@@ -2841,7 +2841,7 @@ fn late_most() -> usize {
 /// what they waited for, in microseconds: [0] the card had not yet run the
 /// flight whose landing brings the count under the cap; [1] it had, and
 /// the flights were being landed (our copy-back, not the card); [2] the
-/// card reached it between two looks (one landing apart: either); [3] waits
+/// card reached it between two looks (0.5 ms apart at most); [3] waits
 /// that began with the card already past that flight.
 static MOST_SPLIT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
@@ -2900,7 +2900,7 @@ fn most_wait(fence: &ID3D12Fence) {
             }
         }
         last = Some((now, ran));
-    });
+    }, Some(std::time::Duration::from_micros(500)));
 }
 
 /// Whether a submission with bottom-of-pipe writes may fly
@@ -3802,12 +3802,19 @@ fn late_threads() {
 /// as waiting for the card. The caller may hold the submission lock: the
 /// thread that lands flights never takes it.
 fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
-    relay_wait_seen(why, done, |_| {});
+    relay_wait_seen(why, done, |_| {}, None);
 }
 
 /// As [`relay_wait`]; `seen` is shown the line when the wait begins and
-/// after each landing that does not end it, and once more when it ends.
-fn relay_wait_seen(why: usize, done: impl Fn(&Line) -> bool, mut seen: impl FnMut(&Line)) {
+/// after each landing that does not end it, and once more when it ends;
+/// with `look`, also at least that often (a count that needs the card's
+/// progress between landings).
+fn relay_wait_seen(
+    why: usize,
+    done: impl Fn(&Line) -> bool,
+    mut seen: impl FnMut(&Line),
+    look: Option<std::time::Duration>,
+) {
     let mut line = line();
     if done(&line) {
         return;
@@ -3827,7 +3834,10 @@ fn relay_wait_seen(why: usize, done: impl Fn(&Line) -> bool, mut seen: impl FnMu
         _ => "waiting for landings: another reason",
     });
     while !done(&line) {
-        line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
+        line = match look {
+            Some(every) => LINE_LANDED.wait_timeout(line, every).map_or_else(|e| e.into_inner().0, |(l, _)| l),
+            None => LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner()),
+        };
         seen(&line);
     }
     drop(line);
@@ -4089,7 +4099,7 @@ fn late_line(frames: f64) {
         tracing::info!(
             "waits at {} lists in the air per frame, by what held them: {:.2} ms the card had not yet run the flight whose landing \
              lets the submission go, {:.2} ms it had and the flights were being landed (our copy-back), {:.2} ms it got there between \
-             two landings; {:.2} waits a frame began with the card already past it",
+             two looks (0.5 ms); {:.2} waits a frame began with the card already past it",
             late_most(),
             m[0] / 1000.0,
             m[1] / 1000.0,
@@ -10261,7 +10271,11 @@ impl Host {
             // whose last flight has finished or a new one; a saved frame
             // too: its read-back is saved once that flight has run
             // ([`crate::capture::sent`]), so a capture never settles.
-            let slot = if late_free_present() {
+            #[cfg(feature = "diagnostics")]
+            let read_now = crate::capture::settles() && (crate::capture::wanted(frame) || crate::capture::listed(frame));
+            #[cfg(not(feature = "diagnostics"))]
+            let read_now = false;
+            let slot = if late_free_present() && !read_now {
                 let finished = FINISHED.load(Ordering::Acquire);
                 p.ahead.iter().position(|(_, flown)| *flown <= finished).or_else(|| {
                     let list = self.new_list().ok()?;
