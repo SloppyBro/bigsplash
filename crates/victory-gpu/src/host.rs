@@ -2837,6 +2837,72 @@ fn late_most() -> usize {
     })
 }
 
+/// The waits at [`late_most`] lists in the air (relay stage 2), split by
+/// what they waited for, in microseconds: [0] the card had not yet run the
+/// flight whose landing brings the count under the cap; [1] it had, and
+/// the flights were being landed (our copy-back, not the card); [2] the
+/// card reached it between two looks (one landing apart: either); [3] waits
+/// that began with the card already past that flight.
+static MOST_SPLIT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// The fence value behind the flight whose landing brings the lists in
+/// the air under the cap (0: those being landed do already).
+fn most_target(line: &Line, most: usize) -> u64 {
+    let queued: usize = line
+        .line
+        .iter()
+        .map(|l| match l {
+            Late::Run(f) => f.order.len().max(1),
+            _ => 0,
+        })
+        .sum();
+    // Lists of flights taken out of the line to be landed: still counted.
+    let in_hand = line.lists.saturating_sub(queued);
+    let needed = (line.lists + 1).saturating_sub(most);
+    if in_hand >= needed {
+        return 0;
+    }
+    let mut landed = in_hand;
+    for l in &line.line {
+        if let Late::Run(f) = l {
+            landed += f.order.len().max(1);
+            if landed >= needed {
+                return f.fence;
+            }
+        }
+    }
+    line.target
+}
+
+/// The wait at [`late_most`] lists in the air, its time split by whether
+/// the card or the landing held it ([`MOST_SPLIT`]).
+fn most_wait(fence: &ID3D12Fence) {
+    let mut target = None;
+    let mut last: Option<(std::time::Instant, bool)> = None;
+    relay_wait_seen(WHY_MOST, |line| line.lists < late_most(), |line| {
+        let target = *target.get_or_insert_with(|| most_target(line, late_most()));
+        // SAFETY: a plain query.
+        let ran = unsafe { fence.GetCompletedValue() } >= target;
+        let now = std::time::Instant::now();
+        match last {
+            None if ran => {
+                MOST_SPLIT[3].fetch_add(1, Ordering::Relaxed);
+            }
+            None => {}
+            Some((then, before)) => {
+                let us = now.duration_since(then).as_micros() as u64;
+                let i = match (before, ran) {
+                    (false, false) => 0,
+                    (true, _) => 1,
+                    (false, true) => 2,
+                };
+                MOST_SPLIT[i].fetch_add(us, Ordering::Relaxed);
+            }
+        }
+        last = Some((now, ran));
+    });
+}
+
 /// Whether a submission with bottom-of-pipe writes may fly
 /// (`VICTORY_LATE_WAIT_WRITES=0`: it is settled as soon as it is sent, so
 /// the title is told at once, as before; for telling a title that polls
@@ -3736,10 +3802,17 @@ fn late_threads() {
 /// as waiting for the card. The caller may hold the submission lock: the
 /// thread that lands flights never takes it.
 fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
+    relay_wait_seen(why, done, |_| {});
+}
+
+/// As [`relay_wait`]; `seen` is shown the line when the wait begins and
+/// after each landing that does not end it, and once more when it ends.
+fn relay_wait_seen(why: usize, done: impl Fn(&Line) -> bool, mut seen: impl FnMut(&Line)) {
     let mut line = line();
     if done(&line) {
         return;
     }
+    seen(&line);
     LATE_STATS[1].fetch_add(1, Ordering::Relaxed);
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
     let was_working = working(false);
@@ -3755,6 +3828,7 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     });
     while !done(&line) {
         line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
+        seen(&line);
     }
     drop(line);
     stood(waiting);
@@ -4010,6 +4084,19 @@ fn late_line(frames: f64) {
             sync_sites_line(frames)
         );
     }
+    if relay_exact() {
+        let m: Vec<f64> = MOST_SPLIT.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+        tracing::info!(
+            "waits at {} lists in the air per frame, by what held them: {:.2} ms the card had not yet run the flight whose landing \
+             lets the submission go, {:.2} ms it had and the flights were being landed (our copy-back), {:.2} ms it got there between \
+             two landings; {:.2} waits a frame began with the card already past it",
+            late_most(),
+            m[0] / 1000.0,
+            m[1] / 1000.0,
+            m[2] / 1000.0,
+            m[3],
+        );
+    }
     if relay() {
         let r: Vec<f64> = RELAY_STATS.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
         tracing::info!(
@@ -4094,6 +4181,54 @@ pub(crate) use stamps::{timeline_ready, timeline_restart, timeline_stamps};
 #[cfg(test)]
 mod late_tests {
     use super::{continues, join_ranges, touches};
+
+    fn flight(fence: u64, lists: usize) -> super::Late {
+        super::Late::Run(super::Flight {
+            number: fence,
+            seen: 0,
+            fence,
+            lists: Vec::new(),
+            order: vec![0; lists],
+            card: None,
+            back: Vec::new(),
+            own: None,
+            texture_back_ranges: Vec::new(),
+        })
+    }
+
+    /// `lists` in the air: the flights' 100 in the line (40, 1 and 59 lists
+    /// behind fences 10, 11, 12), the rest being landed.
+    fn line_of(lists: usize) -> super::Line {
+        super::Line {
+            line: vec![flight(10, 40), flight(11, 1), flight(12, 59)],
+            written: Vec::new(),
+            lists,
+            target: 12,
+            settling: false,
+            poke: false,
+            landed: Vec::new(),
+            in_hand: Vec::new(),
+            landing: Vec::new(),
+        }
+    }
+
+    /// A wait at the cap needs the first flight whose lists, with those
+    /// being landed, bring the count under the cap; none if those being
+    /// landed do already.
+    #[test]
+    fn the_cap_waits_for_the_flight_that_brings_the_count_under_it() {
+        use super::most_target;
+        // 156 being landed, 1 needed.
+        assert_eq!(most_target(&line_of(256), 256), 0);
+        // 20 being landed, 21 needed: the first flight.
+        assert_eq!(most_target(&line_of(120), 100), 10);
+        // 41 being landed, 42 needed: the first flight.
+        assert_eq!(most_target(&line_of(141), 100), 10);
+        // None being landed, 41 needed: the first two.
+        assert_eq!(most_target(&line_of(100), 60), 11);
+        // None being landed, 51 needed: all three.
+        assert_eq!(most_target(&line_of(100), 50), 12);
+    }
 
     /// Copies join only when both ends continue and the whole does not
     /// overlap itself.
@@ -5697,7 +5832,7 @@ impl Host {
             self.settle(&mut submitted, WHY_READ);
         } else if most && relay_exact() {
             // Until there are fewer, not until there are none.
-            relay_wait(WHY_MOST, |line| line.lists < late_most());
+            most_wait(&self.fence);
         } else if most {
             self.settle(&mut submitted, WHY_MOST);
         } else {
