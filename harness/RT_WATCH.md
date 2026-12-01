@@ -1047,3 +1047,9 @@
 - 12-01 09:25 vg6:
   - beb6bc4c 12-01 03:19 README: the second session with native ray tracing (20 minutes, no error); what holds the frame rate now
   - c6061064 12-01 02:54 Native ray tracing: PC bottom levels no top level names are given up, and made again when one is named
+- 12-01 09:40 vg6:
+  - 90f62a6a 12-01 03:26 Native ray tracing: a pool with nothing in it for 120 frames goes back to the card
+- 12-01 11:50 dgcoolfox:
+  - b0906d4 12-01 11:24 ambient: VICTORY_AMBIENT_CLEAN=1, the near-surface probe fix and clamps of #151
+- 12-01 13:06 foxhound:
+  - 94c3c5f 12-01 17:13 Ray-tracing notes and four comments name programs by role and no place
