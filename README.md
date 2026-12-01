@@ -28,7 +28,7 @@ brightness, early-depth-dependent effects, water.
 
 **Open:** ray walkers running over zeroed structure data (the main stutter, frames of 50-900 ms in some runs), an
 indoor GI ramp-and-reset flicker (~40 % of runs), a streaming hitch at the boat-scene load, one intermittent dark face,
-late textures at some cuts. Full details in [`docs/port/`](docs/port/README.md).
+late textures at some cuts. Full details in [`docs/`](docs/README.md).
 
 ## What this fork adds over its base
 
@@ -42,7 +42,7 @@ late textures at some cuts. Full details in [`docs/port/`](docs/port/README.md).
 
 ## Documentation
 
-[`docs/port/README.md`](docs/port/README.md) indexes the project docs: architecture (memory model, submission,
+[`docs/README.md`](docs/README.md) indexes the project docs: architecture (memory model, submission,
 shaders, ray tracing, upscaling), frame budget, what blocks a stable 30 fps, every larger effort and what was tried,
 the band-aids still in the build, visual issues, blockers, decisions and upstream picks.
 

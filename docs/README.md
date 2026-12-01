@@ -41,7 +41,9 @@ dark face, late textures at cuts (title-side). Details: [state.md](state.md).
 | [blockers.md](blockers.md) | technical and process incidents, and the rules they produced |
 | [decisions.md](decisions.md) | settled decisions |
 | [upstream.md](upstream.md) | related projects, what we took or rejected |
-| [tooling.md](tooling.md) | harness, gates, counters, measurement traps |
+| [tooling.md](tooling.md) | harness, gates, counters, measurement traps, the `RUN_GTA6.cmd` launcher |
+| [replay.md](replay.md) | recording one frame's D3D12 work and running it again (upstream tool doc) |
+| [asset-policy.md](asset-policy.md) | rule #1: nothing from the game is stored in the repository (upstream policy, enforced in code) |
 
 ## Terms
 
