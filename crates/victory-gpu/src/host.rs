@@ -3729,6 +3729,28 @@ pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
 }
 
+/// Waits until the line lands at least one more flight (its lists give
+/// back their tables' dynamic slots as it lands): true if one landed, false
+/// if nothing was in the air. Without the relay the line settles whole.
+/// (Counted as a blocking fence wait, as the drain it replaces was.)
+pub(crate) fn wait_for_a_landing() -> bool {
+    if !late() {
+        return false;
+    }
+    if !relay() {
+        let in_air = !line().line.is_empty();
+        if in_air {
+            settle_now(WHY_FENCE);
+        }
+        return in_air;
+    }
+    let before = FINISHED.load(Ordering::Acquire);
+    relay_wait(WHY_FENCE, |line| {
+        (line.line.is_empty() && !line.settling) || FINISHED.load(Ordering::Acquire) > before
+    });
+    FINISHED.load(Ordering::Acquire) > before
+}
+
 /// Resets the host lists of settled flights and keeps them for reuse, as
 /// a queue does for the lists it ran (`crate::list::recycle`).
 /// T4's hold on the relay's landings (`queue::coherence_tests`, scenario 4).
@@ -4187,6 +4209,7 @@ fn late_line(frames: f64) {
             lists_most = late_most(),
             "sweeps run with flights in the air since the last line (VICTORY_SWEEP_SETTLE; settles = the sweep drains first), and the bound on lists in the air now"
         );
+        tracing::info!("{}", crate::descriptor::host::slots_line(frames));
     }
     if relay_exact() {
         let m: Vec<f64> = MOST_SPLIT.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();

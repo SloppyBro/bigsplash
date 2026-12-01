@@ -1961,10 +1961,106 @@ fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     unsafe { host.device.CreateSampler(&desc, at) };
 }
 
+/// The dynamic slots' account for the 5-s line, every build ([`slots_line`]).
+/// A list holds its tables' slots from recording until its flight lands, so
+/// what a frame needs is its tables' slots times the frames between the
+/// first recording and the landing; the pool is what the host heap leaves
+/// past the title's slots (on a host capped at [`PORTABLE_VIEWS`] views a
+/// fixed [`DYNAMIC`]), not a number derived from that need.
+pub(crate) static SLOT_STATS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+/// [`SLOT_STATS`]: tables asked, their slots, slots of tables of more than 64,
+/// the largest table, tables refused at the first look, made after waiting
+/// for landings, given up with nothing left in the air (the draw is
+/// dropped), microseconds waited, the most slots held at once, and the most
+/// held at a give-up (all by lists not in the air: recording or queued).
+const S_TABLES: usize = 0;
+const S_SLOTS: usize = 1;
+const S_BIG: usize = 2;
+const S_LARGEST: usize = 3;
+const S_REFUSED: usize = 4;
+const S_AFTER_WAIT: usize = 5;
+const S_DROPPED: usize = 6;
+const S_WAITED_US: usize = 7;
+const S_MOST_HELD: usize = 8;
+const S_HELD_AT_DROP: usize = 9;
+
+/// The 5-s line's text for [`SLOT_STATS`] over `frames` frames (counts since
+/// the last line; the pool's size and the largest table since the start).
+pub(crate) fn slots_line(frames: f64) -> String {
+    let take = |i: usize| SLOT_STATS[i].swap(0, Ordering::Relaxed);
+    let per = |v: u64| v as f64 / frames.max(1.0);
+    let (tables, slots, big, largest) = (take(S_TABLES), take(S_SLOTS), take(S_BIG), take(S_LARGEST));
+    let (refused, after, dropped, waited) = (take(S_REFUSED), take(S_AFTER_WAIT), take(S_DROPPED), take(S_WAITED_US));
+    let (most, at_drop) = (take(S_MOST_HELD), take(S_HELD_AT_DROP));
+    let pool = super::with_view_heap(|h| h.dynamic).unwrap_or(0);
+    format!(
+        "dynamic descriptor slots per frame: {:.0} tables in {:.0} slots ({:.0} of them in tables of more than 64, the largest {largest}); \
+         refused at the first look {:.2}, made after waiting for landings {:.2} ({:.2} ms), given up with nothing in the air {:.2} \
+         (the draw is dropped); pool {pool}, the most held at once {most}, at a give-up {at_drop}",
+        per(tables),
+        per(slots),
+        per(big),
+        per(refused),
+        per(after),
+        waited as f64 / 1000.0 / frames.max(1.0),
+        per(dropped),
+    )
+}
+
 impl HostHeap {
+    /// [`HostHeap::dynamic`], and when the pool has no room, waits for the
+    /// flights in the air to land one by one (each gives its lists' slots
+    /// back) and looks again, until it finds room or nothing is in the air.
+    /// None then: the slots are all held by lists being recorded or waiting
+    /// in a queue, which only the title's own submissions give back.
+    /// (It drained the whole line once and looked once more before: at
+    /// least as long a wait, for what the first landing may already give.)
+    pub(crate) fn dynamic_waiting(&self, n: u32) -> Option<u32> {
+        if let Some(first) = self.dynamic(n) {
+            return Some(first);
+        }
+        if self.sampler || n == 0 || n > self.dynamic {
+            return None;
+        }
+        SLOT_STATS[S_REFUSED].fetch_add(1, Ordering::Relaxed);
+        let began = std::time::Instant::now();
+        let got = loop {
+            let landed = crate::host::wait_for_a_landing();
+            if let Some(first) = self.find_dynamic(n) {
+                break Some(first);
+            }
+            if !landed {
+                break None;
+            }
+        };
+        SLOT_STATS[S_WAITED_US].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+        if got.is_some() {
+            SLOT_STATS[S_AFTER_WAIT].fetch_add(1, Ordering::Relaxed);
+        } else {
+            SLOT_STATS[S_DROPPED].fetch_add(1, Ordering::Relaxed);
+            let held = self.dynamic - self.free.load(Ordering::Relaxed).min(self.dynamic);
+            SLOT_STATS[S_HELD_AT_DROP].fetch_max(u64::from(held), Ordering::Relaxed);
+        }
+        got
+    }
+
     /// `n` consecutive free dynamic slots (view heaps only), taken until
     /// [`HostHeap::release`]: the first's index.
     pub(crate) fn dynamic(&self, n: u32) -> Option<u32> {
+        if self.sampler || n == 0 || n > self.dynamic {
+            return None;
+        }
+        SLOT_STATS[S_TABLES].fetch_add(1, Ordering::Relaxed);
+        SLOT_STATS[S_SLOTS].fetch_add(u64::from(n), Ordering::Relaxed);
+        if n > 64 {
+            SLOT_STATS[S_BIG].fetch_add(u64::from(n), Ordering::Relaxed);
+        }
+        SLOT_STATS[S_LARGEST].fetch_max(u64::from(n), Ordering::Relaxed);
+        self.find_dynamic(n)
+    }
+
+    /// [`HostHeap::dynamic`]'s search, without counting the table as asked.
+    fn find_dynamic(&self, n: u32) -> Option<u32> {
         if self.sampler || n == 0 || n > self.dynamic {
             return None;
         }
@@ -2015,7 +2111,8 @@ impl HostHeap {
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::DynamicNs, started.elapsed().as_nanos() as u64);
         taken[first..first + n].fill(true);
-        self.free.fetch_sub(n as u32, std::sync::atomic::Ordering::Relaxed);
+        let free = self.free.fetch_sub(n as u32, std::sync::atomic::Ordering::Relaxed) - n as u32;
+        SLOT_STATS[S_MOST_HELD].fetch_max(u64::from(self.dynamic - free.min(self.dynamic)), Ordering::Relaxed);
         *next = ((first + n) % end) as u32;
         Some(self.count + first as u32)
     }
