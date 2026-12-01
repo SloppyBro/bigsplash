@@ -21,7 +21,9 @@ See PLAN.md (rewritten 11-30 09:10: areas A-H, play-rt9 bundle, order of work).
 | Ref | Commit | What |
 |---|---|---|
 | local/cgbase | b086a69f | base: CGBJ + H1-H4 + B2 |
-| local/play-rt11 | 200690d2 | PLAY_GTA6_RT.cmd / _FG.cmd / _SX.cmd since 11-30 23:30: play-rt10 + h6 + early depth + frame-time line + resolution switch + PRELUDE_UPLOADS=again. User save S 42.9/43.6 ms/f (p50 36, p99 114-116, 1% low ~8), X 48.5. Faces/shirt/smear clean. Fallback PLAY_GTA6_RT10.cmd |
+| local/play-rt12 | 4ddde909 | PLAY_GTA6_RT.cmd (S) since 12-01 05:00: play-rt11x + console frame pacing (default) + derived list cap + no-drain sweep + slot refusals wait (no dropped draws) + async capture + profiler (off). S user save 36.0-41.8 ms/f, p50 33.4-35.0, p99 74-215 (2 of 4 runs with boat-load hitches). X n=1 73.9 (2nd run queued); menu FG n=1 +5-8 ms steady. Fallback PLAY_GTA6_RT11.cmd |
+| local/play-rt11x | 4e80e589 | PLAY_GTA6_SX.cmd since 12-01 00:50: play-rt11 + xbright (one reserved block below 2^37 per console: X gets RT structures; office luma 1.05 vs 1.97; purple eyes gone). X 52.4 ms/f (RT now real). |
+| local/play-rt11 | 200690d2 | PLAY_GTA6_RT.cmd / _FG.cmd / _SX.cmd since 11-30 23:30: play-rt10 + h6 + early depth + frame-time line + resolution switch + PRELUDE_UPLOADS=again (UNEXPLAINED: no mechanism yet, see backlog). User save S 42.9/43.6 ms/f (p50 36, p99 114-116, 1% low ~8), X 48.5. Faces/shirt/smear clean. Fallback PLAY_GTA6_RT10.cmd |
 | local/play-rt10 | 9a94ffc3 | 11-30 16:50-23:30: play-rt9 + face fix (CARD_WRITES_KEPT with full-coverage rule) + switch defaults (minimal launcher). Faces clean 2/2, shirt clean. Fallback PLAY_GTA6_RT9.cmd |
 | local/play-rt9 | 5d4f8167 | 11-30 14:15-16:50: play-rt8 + H5 + BVH_SIZE_ANSWER=1 + list trail. User save FG off 37-47 ms/f, builder faults 8-26/f. Fallback PLAY_GTA6_RT8.cmd |
 | local/play-rt8 | a0c60baa | 11-30 07:30-14:15: play-rt7 + XMEM_RT_LOW=1 (RT heap held below 2^37: no more RT-less overbright runs). Menu FG on 45.2 ms/f rendered, 2.00 shown, packed 1017 |

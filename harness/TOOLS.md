@@ -161,3 +161,7 @@ check (harness/capsule_check.sh: interp on the laptop, card replay), replay and 
   `VG6_SHOT_LEAD` (default 0.02): how far the target must lead the next scene (0.15 for counselor/bridge).
 - Latency: it now waits only for frames younger than 0.3 s and polls every 0.25 s (it was 0.3 s per frame plus a 1 s poll,
   which put it 5 s behind the game).
+- pace_win.py / pace_table.py / pace_calm.py / pace_hitch.py (12-01, memory lane): per-5-s window stats, 2-per-side table, calm-window filter (walkers < 15 ms/f), hitch finder; see lanes/xmem.md frame pacing.
+- rt_named.py / rt_wsheet.py (12-01, RT lane): no-copy page classes per window; walker picture sheet. See lanes/hwrt.md.
+- rt_rlo.py (12-01, RT lane): LIMIT_COUNT / land-order windows parser. See lanes/hwrt.md.
+- xmem_slots.py / xmem_boatdiff.py (12-01, memory lane): slot census windows; boat-vs-calm periodic-line diff. See lanes/xmem.md.

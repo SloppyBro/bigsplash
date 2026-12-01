@@ -112,3 +112,14 @@ kelvaroq: UMA (U25) only. advantyx: stand-ins and perf only.
   the baseline A/A). Game h6ut2 39.0 ms/f (play-rt10 p10db1 38.2), rainbow 0, faces/shirt = play-rt10, ocean read-back
   warning gone. Open: office brighter (1.06 vs .73-.88 of console, n=1, HOST_FLOAT suspect); first start compiles minutes
   (align4+HOST_FLOAT give ~2,300 programs new DXIL; ~10-13 s each uncached on the NVIDIA driver at the loading frame).
+## Upstream check 11-30 23:55 (since 18:00)
+- Memory-model experiment inputs (VNV open PRs): #4173 shaders mark the pages they write, compare reads only those (VICTORY_VIEW_MARKS); #2776 windows of title memory in place over the page pool, soft writes; #4206 scoped invalidation on title writes (ports #3109); #3401 placement by card capability (RO_BAR/RO_TILES); #3626 one land_card per copy.
+- Tooling: #4202 card time by kind + top pipelines + card memory by holder in release builds (VICTORY_PROFILE) -> worth porting for both experiments.
+- Correctness: #4201 47 folded compute programs run in their exact unfolded form (VICTORY_WAVE_FOLDED_SKIP); #4179 padded depth for thin-tiled 3D mip chains; #4126 CopyTextureRegion subresource indices for partial copies.
+- HW RT: nothing new beyond #3706. foxhound: nothing since v0.8.2.
+## Upstream check 12-01 08:30 (VNV v2026.11.30.03 + open PRs since 05:00)
+- Release .03 = mostly UI/docs (anti-aliased F1 menu, slim F3 panel, README of every setting). Merged of note: #4320 LDS wave32 read-after-read coalescing (translator), SSE4a replacement off by default, #2585 late console fault.
+- Memory/CPU (our boat lock contention + refresh cost): #3943 lock-free warm fast path + off-lock sweep + batched land; #4393 release swept pool blocks outside allocator locks; #4143 no global remap lock during alias validation; #4294 refresh skips the stale-page walk for untouched ranges; #4340 shader-written copies resend only what changed.
+- Faces band-aid lead: #4736 descriptor/resource fixes incl. a "make_again race" (remade copies) and slot-pinned dead RT refcount -> may explain PRELUDE_UPLOADS=again.
+- Tooling: #3703 one line naming what each >100 ms frame waited for; #3702 pipeline library saved early on cold runs (our warm-run problem).
+- Other: #4718 texture slots keep the shown texture until the new one uploads; #3690 FG depth/motion copied at upscaling (grain with minimap); #4727 RT-on stability defaults.

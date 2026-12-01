@@ -24,7 +24,7 @@ rem The NVIDIA driver recompiles pipelines in the background; with ray tracing t
 rem right after the world loads (seconds a frame: burstprof2 4.4 s/frame, burstprof3 with it off 75 ms). Off here.
 set VICTORY_STREAMLINE_DIR=%USERPROFILE%\gta\ext\sdk\streamline-v2.14.16\bin\x64
 rem play-rt10: the fixes that used to be set here are defaults now (harness/SWITCHES.md)
-set PLAY_REF=local/play-rt11
+set PLAY_REF=local/play-rt11x
 rem Series X profile: renders 1706x960, DLSS Quality outputs 2560x1440 (lanes/res.md)
 set VG6_PLAY_CONSOLE=series-x
 set VICTORY_OUTPUT=2560x1440

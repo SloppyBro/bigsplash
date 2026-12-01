@@ -300,3 +300,83 @@ No textual conflicts in any of the four.
   p50 47.6 p99 229.6 1%low 3.57); user save S p11ua1 42.9 (p50 35.9 p99 113.9 1%low 7.87), p11ub1 43.6 (35.8/116.3/8.12);
   X 1440p p11sx1 48.5 (38.7/153.8/5.86; sx101 63.2). Pictures: smear gone, Jason late shot / waitress / counselor / Lucia
   / shirt clean 3/3 user-save runs; office luma S .97/1.00; X bright 1.97 as every X run (1.78/1.81).
+
+# lane play (12-01 ~03:50): play-rt12 = play-rt11x 4e80e589 + local/xpace 905b71b9 (+ slot fix) + console pacing default
+Worktree ext/wt-playrt12, branch local/play-rt12: d4b72691 merge local/xslot 068e8ccb (xslot = xpace 905b71b9 + 068e8ccb;
+xpace = prof 0e12d532, settle split 633ae162, async capture e99b83db, cap split, frame-wait diag, CAPTURE_SETTLE A/B,
+pacing dc03751a, derived bound ed3ca04d, no-drain sweep 905b71b9) + 4ddde909 VICTORY_FRAME_PACE=console default
+(=clock: old). No conflicts (linear on 4e80e589).
+## Step 1: the dynamic-slot refusals (xpf1 73/f, xpa1 3/f)
+- Cost (code + logs): a refused table drained the WHOLE line (settle_for_fence), looked once more, and on a second refusal
+  its draw was DROPPED (draw.rs "a draw whose descriptor table found no free slots is dropped"). xpf1 02:37:01 window
+  (frame ~3400, 51 frames): 110 indirect executions/f "prepare failed: a descriptor table found no free slots" (kind 10)
+  + 2.8-7.9 ms/f "a blocking fence wait" settles; xpa1 01:54:44: 3.7/f dropped. => NOT harmless: missing geometry ~5 s.
+- Pool: 262144 = 2^18 fixed (NVIDIA host heap 1,000,000 views - title's 737,855 slots); NOT derived from the need,
+  and cannot grow on this card. Slots are held from recording until the flight lands (release_tables at landing).
+- Not the 860 bound: depth stayed 2 (flip binds; "waits at 860 lists ... 0.00 ms" all windows), and both refusing
+  runs refused in the same scene at the title's per-frame table peak: xpf1 19,389 tables/f, xpa1 16,155 (256 bound);
+  the 4 runs without refusals peaked 14,0-14,5k. Most refusals came with the air already EMPTY (WHY_FENCE settles
+  0.2-0.3/f vs 73 refusals/f): the holders are lists being recorded/queued, not flights.
+- 068e8ccb (local/xslot): refusal waits for landings ONE BY ONE (wait_for_a_landing) and looks after each, until room
+  or nothing in the air (never longer than the old drain); 5-s line in all builds "dynamic descriptor slots per frame:
+  tables, slots, slots in tables of more than 64, the largest; refused at the first look, made after waiting for
+  landings (ms), given up with nothing in the air (the draw is dropped); pool, the most held at once, at a give-up".
+  The counter decides the next step: if "given up" > 0 the need of the frames being recorded exceeds the pool
+  (per-list copies of big tables suspected; slots per table now counted). Tests descriptor::host 51 pass.
+## Gates 4ddde909: T1 PASS (2717/2720, 0 lost), T4 PASS (prod+ship 215 s), T3 rgate-4ddde909d queued p2.
+## Smokes (switches_smoke.sh, launcher env, no cgbase_env; S/X user save save_user_1128, menu FG on)
+- r12x1 (X 1706x960->1440p, user save, world+280): alive, devlost 0, tdr 0, last f5880, world 1008@41.3 s.
+  Log: "frame pacing ... (VICTORY_FRAME_PACE=console) on=true" with NO switch set; flip waits 1.00/f, depth 2 (most 2),
+  guard 0, never presented 0; "sweeps ... settles=false lists_most=808-900".
+  SLOTS: 0 refused, 0 waits, 0 given up in all 300 lines; peak 16,692 tables/f = 106,230 slots/f (~7 slots a table,
+  ~20 % in tables > 64, largest 258); most held at once 211,866 of 262,144 (81 %) => held ~2 frames of the peak.
+  A 19.4k-table frame (xpf1) needs ~123k/f -> ~245k held: the 2^18 pool has ~1.2x headroom at this scene's peak.
+  Speed (n=1, RT noise): 73.9 ms/f w90 204 (58 s judge window), p50 55.4 p99 242.7 1%low 3.34 >100ms 141; windows
+  w+0-95 48.6 / 95-215 61.4 / 215-280 66.5 ms/f (card 96 % busy) vs xbxc1 50.3/64.1/54.1, xpf1 46.6/52.1/55.6,
+  xpe1 42.8/99.5/74.1: inside the X spread; no profile in this env so walkers not attributed.
+  Pictures: faces (waitress, counselor x4, Lucia f2072 brown eyes) clean, r 0.98-0.99 matches; boat/Jason/shirt
+  f4472-5872 clean. Office luma (rtc_matchluma) .77 (median .74, 11/11, r .94-.98) vs xbxc1 1.17/1.05 (r .60-.75,
+  weak matches): now at S's range (.77-1.00), darker than the console in matched shots.
+- r12s1 (S, user save, f6600): alive, devlost 0, tdr 0, last f6639, world 1023@42.4 s. Pacing on by default (same lines).
+  SLOTS: 0 refused/given up; peak 21,704 tables/f = 131,961 slots/f; MOST HELD 240,003 of 262,144 (92 %): S's peak
+  is tighter than X's. Refusals there would now wait for landings (not drop) while flights hold slots.
+  Judge 41.8 ms/f w90 56.9 (p11ua1 42.9, p11ub1 43.6, xbsc1 45.7); frames line p50 35.0 p99 215.3 1%low 3.85 >100ms 76
+  (p11ua1 35.9/113.9/7.87/65). Windows w+0-95 42.3 / 95-215 59.3 / 215-280 48.6 vs p11ua1 44.6/45.7/43.3,
+  p11ub1 44.7/47.0/43.4, xbsc1 44.4/47.2/48.2: w95-215 +12 ms with card 87 % busy (75-76 % in the 3 bases); n=1.
+  Faces (waitress/counselor/Lucia) clean, shirt clean, office luma .88 (median .83; p11ua1 .95/1.00).
+  JASON LATE SHOT DARK: grey camo face f6535-6559 (scratchpad r12/j6543.jpg vs xbsc1 f6944 clean). = the faces
+  lane's open intermittent (base 7/16 dark; PRELUDE_UPLOADS=again 5/5 clean before this). Two sweeps let go 2.8k +
+  2.7k title-filled copies at 03:12:11/16, onset 03:12:23 (as the faces lane saw: a sweep before the onset).
+  Suspect (not proven): 905b71b9 sweep without a drain (default under console pacing). Queued: r12t (repeat, f6700),
+  r12d (same + VICTORY_SWEEP_SETTLE=1).
+- r12m1 (S menu FG on, world+280): alive, devlost 0, tdr 0, pacing on; FG NOT judged (display="off" in_front=false,
+  shown 1.00, as p11m1/p11mc1). Slots 0 refused, most held 203,646. Judge 55.1 ms/f w90 64.5 (192 s), frames p50 50.2
+  p99 150.8 1%low 3.17 >100ms 85 vs p11mc1 45.5 (39.9/113.8/8.36), p11m1 63.3. 30-s windows r12m1 34/93/113/68/47/47/
+  50/53/54/80/60 vs p11mc1 34/119/79/52/44/43/44/45/44/51/51: steady stretch +5-8 ms/f; flip waits 34-84 ms/f. n=1.
+- r12t1 (= r12s1 repeat, stop f6700): alive, devlost 0; judge 37.5 ms/f w90 40.5, frames p50 33.7 p99 73.7 1%low 12.55
+  >100ms 0 (best S judge window so far); windows 43.8/41.2/38.1 (bases 44.6-44.7/45.7-47.2/43.3-48.2) => r12s1's
+  w95-215 59.3 was run variance. The run is faster, so f6700 = the boat dialogue: the Jason late shot (r12s1 f6535,
+  ~world+276 s) NOT reached; faces/boat frames clean. Stop by world time (world+290) from now: r12u queued.
+- r12d1 (r12s1 env + VICTORY_SWEEP_SETTLE=1, line shows settles=true): alive, devlost 0; judge 39.6 ms/f p50 33.6 p99
+  173.6 1%low 4.04 >100ms 60; windows 43.6/67.4/54.5 (slow w95-215 like r12s1 -> variance, not the sweep mode).
+  JASON LATE SHOT DARK again (f6071 silhouette, scratchpad r12/j_d1.jpg vs xbsc1 f6944 lit) WITH the sweep drain:
+  905b71b9 is not the (sole) cause. play-rt12 2/2 dark at the shot (r12s1 camo, r12d1 dark) vs play-rt11/11x smokes
+  4/4 clean (p11ua1, p11ub1, xbsc1, p11sx1). Next suspect: e99b83db async capture (the harness's drain every 8th
+  frame gone; user launchers never capture, so play-rt11 users may see it too) or console pacing.
+- CORRECTION (shot identity): the checklist's "Jason late shot" is the close-up with the radio (p11ua1 f6392): CLEAN in
+  r12s1 f5647 and r12d1 f5247 (r12t1 not reached). The dark/camo face is a LATER shot (the plane, Jason at the wheel):
+  pre-existing: xbxc1 (play-rt11x, sync capture, no pacing) f5991 camo face, xpb1 dark face, xpa1 dark strip;
+  clean in xbk1, xpc1, xpd1, sxshow1, ssfg1, xbsc1 (sheet scratchpad r12/plane.jpg). NOT a play-rt12 regression;
+  for the faces lane (same intermittent class, one shot later). r12c (CAPTURE_SETTLE=1) parked as moot.
+- r12u1 (S user save, world+290): alive, devlost 0; judge 36.0 ms/f w90 43.0, frames p50 33.4 p99 83.3 1%low 10.45
+  >100ms 3; windows 45.4/43.7/38.0. Close-up Jason clean (f6515); plane shot f7459 dim, the pre-existing class.
+  SLOTS: 0 refused, but peak 21,480 tables/f = 132,390 slots/f and MOST HELD 257,313 of 262,144 (98 %).
+## VERDICT play-rt12 4ddde909 (12-01 ~04:45)
+- Gates: T1 PASS, T4 PASS, T3 rgate-4ddde909d queued (p2). Smokes 6/6 alive, devlost 0, tdr 0; pacing on by default
+  in all ("VICTORY_FRAME_PACE=console) on=true", flip waits 1.00/f, depth 2, guard 0), "settles=false lists_most=808-900".
+- S user save (3 runs reaching world+~280): r12s1 41.8 / r12t1 37.5 / r12u1 36.0 ms/f judge, p99 215/74/83, 1%low
+  3.9/12.6/10.5, >100ms 76/0/3 (p11ua1 42.9 p99 114 1%low 7.9). X r12x1 73.9 (w+215-280 66.5, card 96 %; X spread
+  52-74). Menu FG r12m1 55.1 (p11mc1 45.5; FG not judged, display off). Pictures: faces/shirt/close-up Jason clean.
+- Slot risk OPEN at the root: the pool (2^18, fixed by the 1M-view heap) holds ~2 frames of the title's peak; S peaks
+  reach 98 % held. A refusal now waits for landings (no drop) while flights hold slots; a drop needs the frames being
+  recorded alone to exceed the pool. Root follow-up: slots per frame (~6 a table, per-list copies of the same tables).

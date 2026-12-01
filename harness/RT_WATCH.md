@@ -1020,3 +1020,30 @@
   - #237 [OPEN] docs: what was found running under Linux and Proton
 - 11-30 20:45 DexNom PRs updated:
   - #243 [OPEN] Add RX 9060 XT / Ryzen 5 7500F performance profile
+- 11-30 23:17 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 12-01 00:03 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+  - #102 [OPEN] Views guarded while they are mapped stay writable
+- 12-01 00:19 DexNom PRs updated:
+  - #229 [OPEN] GPU, shaders: shaders mark the pages they write by address; landings look there only
+- 12-01 00:49 trustno1:
+  - 3152cbb7 11-30 15:37 Merge remote-tracking branch 'origin/main'
+- 12-01 02:05 foxhound:
+  - d2022ff 11-30 19:59 Launcher: reuse the shader scan when changing DLSS preset or BVH execution
+- 12-01 02:05 DexNom PRs updated:
+  - #247 [OPEN] Views: placed views' shapes leave out description padding, so the view table stops leaking
+- 12-01 02:20 foxhound:
+  - 597858a 11-30 19:59 Launcher: reuse the shader scan when changing DLSS preset or BVH execution
+  - 0d862a7 11-29 23:55 Experiments: texture block size and packing, WC_BAR minimum, upload-heap probe
+- 12-01 03:36 trustno1:
+  - de21ed57 11-30 18:26 README: every VICTORY_ setting explained under the F1 guide (values, default, what it does, performance); NEUTRAL PROBE LIGHT and REFLECTION ESTIMATE default to OFF
+- 12-01 05:37 dexnom:
+  - 5683783 11-30 22:33 Mark project as outdated in README
+- 12-01 08:55 vg6:
+  - 9f5dcdf3 12-01 02:46 The title's ray tracing on the PC's own ray-tracing hardware is on by default (play --set VICTORY_RT_NATIVE=0: the old path)
+  - e609d207 12-01 02:43 README: the first session with native ray tracing ended with the card out of memory after 13.6 minutes
+  - 2c535748 12-01 02:42 The title's ray tracing on the PC's own ray-tracing hardware (VICTORY_RT_NATIVE=1, off by default); title memory on the card
+- 12-01 09:25 vg6:
+  - beb6bc4c 12-01 03:19 README: the second session with native ray tracing (20 minutes, no error); what holds the frame rate now
+  - c6061064 12-01 02:54 Native ray tracing: PC bottom levels no top level names are given up, and made again when one is named

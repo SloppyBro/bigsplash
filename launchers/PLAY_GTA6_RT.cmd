@@ -24,7 +24,7 @@ rem The NVIDIA driver recompiles pipelines in the background; with ray tracing t
 rem right after the world loads (seconds a frame: burstprof2 4.4 s/frame, burstprof3 with it off 75 ms). Off here.
 set VICTORY_STREAMLINE_DIR=%USERPROFILE%\gta\ext\sdk\streamline-v2.14.16\bin\x64
 rem play-rt10: the fixes that used to be set here are defaults now (harness/SWITCHES.md)
-set PLAY_REF=local/play-rt11
+set PLAY_REF=local/play-rt12
 cd /d %USERPROFILE%\gta\ext
 echo Starting GTA VI: correct-ray-tracing build (experimental, slow).
 "C:\Program Files\Git\bin\bash.exe" $HOME/gta/harness/play_vg6.sh >> %USERPROFILE%\gta\ext\run_play_rt.log 2>&1

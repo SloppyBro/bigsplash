@@ -180,3 +180,19 @@ Branch local/faces2 bf935690 (= 097dbd3a + below), worktree ext/wt-faces2. Diag 
   TEXTURE OVERLAPS", "... A TEXTURE GIVEN BACK MAY STILL BE USED IN" (checked as each upload lands, prelude or list,
   in run order; both textures, list, program, frame). Counts line every 600 f: "pool overlap ledger since the start".
 - Queued 22:01 p2: fc12a, fc12b (=all, same env as fc11a, user save, world+290).
+- fc12a1 (=all, fe786808): 54.9 ms/f, last f6281. Jason late shot CLEAN (f5561-5593). Ledger at f6000: pieces 85.6k,
+  taken_over_live 0, upload_over_live 0; taken/upload "while last may run" 1066/659, ALL in one burst f3319-3321
+  (pieces given back at f3319 retaken 3.5 s later during a stall, 11 submissions begun-or-queued unfinished; the
+  count includes title submissions only queued, so an upper bound), none after f3600. Prelude uploads into pool
+  copies 172.9k, in-list 20.4k; prelude uploads into made-again copies on reused pieces 20.6k.
+- fc12b1 (=all): 56.4 ms/f, last f4941: did NOT reach the boat shot (ends on the seaplane, ~f4650-4700). Ledger 0 on
+  all four overlap counts through f4800; fill counts as before (read before full fill 0, differ_title_unchanged 0).
+## FINAL (11-30 ~23:15, 4th worker)
+- Pool-aliasing hypothesis: no evidence for it; it is not proven and not formally killed (0 dark runs caught).
+  By reading it cannot happen: pieces never overlap, a piece returns only after its texture's last reference
+  (lists by Arc, slots by keep, sweep + retire) and rests 2.5 s, pool textures are written only by copies, one queue.
+  Counter (fe786808): live overlaps 0 in both runs, whole run; "may still run" only in one early stall burst (fc12a1
+  f3319-3321, upper bound incl. queued submissions), 0 near the shot. 2-run budget spent: fc12a1 clean, fc12b1 too
+  slow to reach the shot. `again` stays a symptom-level rule (2/2 clean, ~31% by chance); no mechanism names it.
+- Next if wanted: one more =all run with fill check; a dark one with ledger 0 kills the hypothesis outright.
+  Commit local/faces2 fe786808 (diag only, VICTORY_FILL_CHECK=1). Not gated.

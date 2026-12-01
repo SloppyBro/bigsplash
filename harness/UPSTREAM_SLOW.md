@@ -192,3 +192,122 @@
   - f74dc5d README, credits: the trees that blinked are steady; RAZDA4A-XEN credited for the fix
   - d2861fc A build profile that optimises the whole program as one (fast, fastdiag)
   - 6c7bff7 Raw twins of views off 16 bytes are moved in a list's views' heap too, not made null (VICTORY_RAW_TWIN_LISTED, on; =0 as before)
+- 12-01 xcl: 134 new
+  - 86e86fcb Merge pull request #3485 from Foniass/discord-mirror
+  - ff0c364b Merge pull request #1230 from rison1337/codex/smem-component-alignment
+  - 579efb72 Merge pull request #1194 from b3IKK/recomp/image-store-d16-sint
+  - 209e7573 Merge pull request #235 from ofc0urse/fix/xgameruntime-init-failure
+  - abec7ce9 Merge pull request #3513 from Pipodi/resinfo-d16-fix
+  - 44de0fcf Scripts: mirror the testing feed into Discord from GitHub Actions
+  - 9dfbe3ea Merge pull request #1221 from b3IKK/kernelx/free-physical-pages-lazy-unmark
+  - f95f5f66 Merge pull request #1355 from emirduran707/vfs-lazy-pages-readfileex-writefile
+  - d5c66677 Merge pull request #1540 from oni-swr/recompiler/smem-offset-uses
+  - bc4503d4 Merge pull request #2955 from thisguyStan/d3d12x/presentx-timers
+- 12-01 ubiq: 583 new
+  - eec86d0fa Merge remote-tracking branch 'origin/main' into push/main-1130
+  - b597f759e Findings: the older values sent up are not the fetch check's to mend
+  - 2878a3911 Merge pull request #2787 from TheGeogeo/test-red-green
+  - 6494909b7 Merge pull request #2796 from TheGeogeo/d3d12-ab-agree-test
+  - b1f91c2f9 Merge remote-tracking branch 'origin/main' into push/main-1130
+  - 2c4f423ee Findings: the up-copy check under the merge, crossings mended on the card, the driver cache the launcher missed
+  - 3b45610f9 tests: d3d12_ab_compare's sign rule has a test of its own (D3D12-AB-COMPARE-AGREE-TEST)
+  - 407f71a23 Merge pull request #2784 from TheGeogeo/d3d12-gate-driver-mod
+  - 8d48f1923 Launcher: a driver shader cache emptied since the last precompile is told by size too
+  - 5042d0d65 Crossings: copies in the PC's memory are mended too
+- 12-01 mandy: 583 new
+  - eec86d0fa Merge remote-tracking branch 'origin/main' into push/main-1130
+  - b597f759e Findings: the older values sent up are not the fetch check's to mend
+  - 2878a3911 Merge pull request #2787 from TheGeogeo/test-red-green
+  - 6494909b7 Merge pull request #2796 from TheGeogeo/d3d12-ab-agree-test
+  - b1f91c2f9 Merge remote-tracking branch 'origin/main' into push/main-1130
+  - 2c4f423ee Findings: the up-copy check under the merge, crossings mended on the card, the driver cache the launcher missed
+  - 3b45610f9 tests: d3d12_ab_compare's sign rule has a test of its own (D3D12-AB-COMPARE-AGREE-TEST)
+  - 407f71a23 Merge pull request #2784 from TheGeogeo/d3d12-gate-driver-mod
+  - 8d48f1923 Launcher: a driver shader cache emptied since the last precompile is told by size too
+  - 5042d0d65 Crossings: copies in the PC's memory are mended too
+- 12-01 vilocity: 85 new
+  - 8840731 README status: the default-settings run again, not a low-memory stand-in
+  - 3928e81 Merge pull request #45 from INFIERNOXIII/feature/bcpack-fast-upstream
+  - 673151e Copies of constant buffer views take let-go buffers: about 10-15 ms a frame back
+  - 2a32464 Progress: streamed textures unpacked faster, as measured
+  - d24cf02 BCPack: the same bytes faster, behind VILOCITY_BCPACK_FAST=1 (off)
+  - ccb27fd Torn-frame fix: copies in the card's memory settled, not merged (no torn cars or people)
+  - 38e5a2a Even frames: a smoother by default, and the frame rate cap's Auto, 20 and 25
+  - bb7d140 Panel: the card on a line of its own; sizes for the game's own FSR too
+  - 1cb0ab6 Progress notes: float compares that tell a NaN by its bits, screenshots
+  - 598050b Shader translator: float compares tell a NaN by its bits (VILOCITY_NAN_EXACT=0: not)
+- 12-01 vicetay: 2684 new
+  - cf15675e Merge pull request #482 from TaynanGT/series-s-build
+  - 2fecce1e Add the Series S build in series-s/
+  - 38960142 play: run Series S on its own build, drop this build's Series S profile
+  - 206e07b4 Merge pull request #478 from TaynanGT/small-memory-review-fixes
+  - 36b6cf66 Match the report lines by what they say, not by the switch name
+  - e54e6850 Stop the worker-count test depending on the machine that runs it
+  - 6265cec2 Fix a broken README command, a test that couldn't fail, and keep the card-buffer floor
+  - 6e7e7873 Merge pull request #477 from TaynanGT/native-dxr-strict
+  - 4baf9972 xtask policy: let source patches through
+  - d55a47dd Merge pull request #476 from TaynanGT/community-reports-small-ram
+- 12-01 rdna: 8 new
+  - d5662ea perf(gpu): extend descriptor sharing and coalesce early refreshes
+  - 7bc31e7 fix(shader): invalidate cached DXIL and classify all UAV writes
+  - e516ad0 Merge remote-tracking branch 'origin/main'
+  - 34ba12f Merge pull request #5 from jarvixaiassistant-glitch/perf/shader-barrier-uav-aligned16-peepholes
+  - 90e01e5 perf(shader): per-barrier UAV fence elision, aligned 16-bit buffer fast path, and exact integer peepholes
+  - f700465 victory-gpu: texture thread off by default and yielding, opt-in refresh at list close
+  - 262624c victory-gpu: texture thread for first uploads, split big refreshes across helpers
+  - 69ebdaf victory-gpu: faster front refreshes, refresh profile split, texture budget by backlog
+- 12-01 vunited: 178 new
+  - f80bbd25 Restore the README State layout
+  - 1a8c7e26 Restore the standalone benchmark specs
+  - 28499dc3 Update the open-world benchmark
+  - 798974ab Update README to remove outdated session information
+  - 29d00ef5 README: note that the fps numbers are a bit outdated and will be updated soon
+  - 6582eb4e Fix CI after the c24c merge: is_multiple_of in water_tile_slots, the 20 new switches in the launcher flag list, a plain assert in the sampler order test, and the card compare test stands down on the software renderer
+  - 16ca0978 README: say that the tree now carries a set of options from other forks
+  - fdd9c1ec Merge integ/c24c: 32 commits of opt-in switches and diagnostics (all off by default)
+  - 837b03a8 Pipelines left out on purpose are counted apart in the frame line
+  - 9a624a0e Texture size cap (VICTORY_TEXTURE_MAX_SIZE, off by default): levels over the cap are not held
+- 12-01 klbf: 71 new
+  - 541d021 Missions, revision 26: NVIDIA RTX 20-50, fewer empty refreshes (KLBF_REFRESH_COALESCE), texture slots not looked at again (KLBF_HEAP_SKIP), and without ReBAR upload (the two slowest NVIDIA reports had it)
+  - 32ec61b Missions, revision 25: NVIDIA RTX 20-50, VICTORY_THIN and the memory compares on the card (KLBF_LAZY_COMPARE_MB), as the faster NVIDIA builds run them (credited)
+  - a0d06dc README: thanks list and community wall refreshed
+  - 87c0e6d Missions, revision 24: Intel Arc laptop graphics (Lunar Lake 140V/130V, Meteor Lake Arc Graphics) get their own missions
+  - 917cf41 README: thanks list and community wall refreshed
+  - 6b468ca Missions, revision 23: every PC with blinding light, gone when mesh draws are skipped (a diagnostic, after the Arc result)
+  - b77a349 Missions, revision 22: the 16 GB pack taken out (much slower on a 16 GB RX 6900 XT)
+  - f8c342b README: v26.11.24 release candidate (Send to KLBF Lab uploads in one click)
+  - e05e6b6 Missions, revision 21: every PC, the indoor light as eikkapine's victory-amd runs it (credited), and the NaN guard on image stores
+  - 58c90cd README: thanks list and community wall refreshed
+- 12-01 fivestar: 199 new
+  - da50c0b8 Status: the pale blocks on glass are fixed; the video-memory heap is being made the default
+  - 7ba4f98c Merge lane-links: 13 more mesh programs run native (first-lane facts on active lanes); a ballot taken before EXEC shrank resets them. Translation output changes
+  - 90000ff8 Merge lane-report-specks: without ray tracing the two passes that light untraced reflection rays with the sky probe are held (pale specks on glass)
+  - 509dbd44 Merge lane-floats: docs on what the float helpers cost and why they stay
+  - 5999d897 Docs: what the float helpers cost and why they stay
+  - 3f5ff717 Merge lane-crashes-fills: a texture made over zeroed memory is filled from a zero buffer on the GPU
+  - 6e368c91 Tests: the window facts helper is not a params method named Run
+  - ffa2c76f Shaders: an EXEC read back from a ballot taken before it shrank has grown
+  - 15a7081e Shaders: values the console's on the active lanes; 12 PedTransformPreSkinD mesh programs native
+  - c089f501 Status image: the shirt print is no longer a picture fault
+- 12-01 scarlettport: 37 new
+  - 3462484 build(deps): bump actions/checkout from 4 to 7 (#878)
+  - 8bf4989 build(deps): bump actions/attest-build-provenance from 2 to 4 (#879)
+  - 728f210 build(deps): bump dorny/paths-filter from 3 to 4 (#877)
+  - 75e38d2 Launcher 0.6.0: picture settings in the launcher, signal counters (#881)
+  - 6d26909 launcher 0.6.0
+  - e58b088 launcher: picture and frame rate settings live in the launcher
+  - 5405470 gpu: counters for how long a queue signal waits behind its flights, and two switches
+  - e7e9505 Open world: launcher audit fixes, key prompts, list reset fix, measurements (#872)
+  - a3812d6 gpu: bound the light of the air's probes without rays (the day room's veil) (#843)
+  - 3c0553e gpu: cut windows on 256 KiB on a PC with under 24 GiB of RAM (#842)
+- 12-01 vilauncher: 46 new
+  - 6acf634 Merge pull request #155 from dazacode/release/2.1.0
+  - 3f6c4f2 VILauncher 2.1.0
+  - 1a6b62f Download list projects hosted outside GitHub from their own site
+  - 7a7ded5 VILauncher 2.0.1
+  - e84552c Take repo links from any Git site, folder links and per-card flavours
+  - c1e02a4 README for VILauncher 2.0 with new screenshots (#127)
+  - 56d2c70 VILauncher 2: GTA VI redesign on top of today's changes (#126)
+  - dc90cad VILauncher 2.0.0
+  - 3fad0d6 Merge the GTA VI redesign into main
+  - 657a8c5 PS4/PS5 controllers as Xbox pads for every project, opt-in (#105)

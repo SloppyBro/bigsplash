@@ -5,6 +5,8 @@ VIctory compatibility layer (CGBJ base) in `ext/victory-gta6`. Correctness first
 trade-offs ("correctness over fps").
 
 ## Read first
+- `docs/README.md`: curated project docs (state, architecture, frame budget, road to 30 fps, efforts, band-aids,
+  blockers, decisions, upstream, tooling). Start here.
 - `harness/STATUS.md`: current state and the rules every session and worker follows.
 - `harness/PRIORITIES.md`: the plan (goal, how we work, streams in order, builds, settled decisions).
 - `harness/SCORECARD.md` (what the user sees), `harness/LEAD_BACKLOG.md`, `harness/HARVEST.md` (upstream picks),

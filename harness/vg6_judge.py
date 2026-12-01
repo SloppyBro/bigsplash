@@ -150,6 +150,29 @@ def parse_log(path):
                 r.setdefault('sec', []).append(dict(t=t, kind='steps', refused=num(r'([\d.]+) submissions refused and waited', line)))
             elif 'submissions sent ahead per frame' in line:
                 cur['settle'] = num(r'([\d.]+) ms waiting for the card in them', line)
+            elif 'card profile (VICTORY_PROFILE) per frame over' in line:   # local/prof: card time by kind (5 s)
+                m = re.search(r'over (\d+) frames \(([\d.]+) timed\): ([\d.]+) ms in the stretches of ([\d.]+) title lists '
+                              r'\(([\d.]+) ms from their first stamp to their end\), ([\d.]+) stamps left out; by kind: (.*)$', line)
+                if m:
+                    kinds = {k.strip(): float(v) for k, v, _ in re.findall(r'([^,]+?) ([\d.]+) ms \(([\d.]+)\)', m.group(7))}
+                    r.setdefault('prof', []).append(dict(t=t, frames=int(m.group(1)), timed=float(m.group(2)), all=float(m.group(3)),
+                                                         lists=float(m.group(4)), span=float(m.group(5)),
+                                                         dropped=float(m.group(6)), kinds=kinds))
+            elif 'card profile (VICTORY_PROFILE), the passes that took the card longest' in line:
+                tail = line.split('shader sets): ', 1)[-1]
+                passes = []
+                for item in tail.split(' | '):
+                    m = re.match(r'([\d.]+) ms x([\d.]+) (' + '|'.join(PROF_KINDS) + r') ?(.*)$', item.strip())
+                    if m:
+                        passes.append((float(m.group(1)), float(m.group(2)), m.group(3), m.group(4)))
+                if r.get('prof') and 'passes' not in r['prof'][-1]:
+                    r['prof'][-1]['passes'] = passes
+            elif 'card memory by holder (VICTORY_PROFILE)' in line:
+                nums = [int(x) for x in re.findall(r'(\d+) MB', line)]
+                keys = ('used', 'budget', 'ours', 'textures', 'fills', 'targets', 'tiles', 'copies', 'hashes', 'windows',
+                        'mapped', 'free', 'blocks', 'profile', 'other', 'shared', 'staging')
+                if len(nums) == len(keys):
+                    r.setdefault('pmem', []).append(dict(t=t, **dict(zip(keys, nums))))
             elif 'texture refreshes per frame, all threads' in line:
                 cur['remap'] = num(r'([\d.]+) ms waiting for title memory to hold still', line, 0)
             elif 'the relay per frame' in line:
@@ -169,6 +192,55 @@ def parse_log(path):
             if re.search(r' (ERROR|panicked)|access violation', line) and len(r['crash']) < 3:
                 r['crash'].append(line[:160])
     return r
+
+
+# The kinds of command of the card profile (crates/victory-gpu/src/host/prof.rs NAMES), longest first for the regex.
+PROF_KINDS = sorted(['draws', 'indexed draws', 'mesh', 'indirect draws', 'indirect dispatches', 'dispatches', 'copies',
+                     'resolves', 'clears', 'full waits', 'ours: argument clamps', 'ours: copies at their place',
+                     'ours: card steps'], key=len, reverse=True)
+
+
+def prof_lines(label, L, t_from, perf):
+    """PROF lines (VICTORY_PROFILE=1 builds, local/prof): over the perf window, the card's time per frame in the title
+    lists by kind and the 10 passes (shader sets) that took it longest, frame-weighted over the 5-s profile lines; beside
+    them the gpu stage and the card's busy time by the 1-s clock line (frame ms - 'nothing of ours queued'); and the
+    card's memory by holder at the window's peak use."""
+    ps = [p for p in L.get('prof', []) if p['t'] >= t_from and p['frames'] > 0]
+    out = []
+    if ps:
+        n = sum(p['timed'] for p in ps)
+        wm = lambda f: sum(f(p) * p['timed'] for p in ps) / n
+        kinds = {}
+        for p in ps:
+            for k, v in p['kinds'].items():
+                kinds[k] = kinds.get(k, 0.0) + v * p['timed'] / n
+        idle = [x['idle'] for x in L.get('sec', []) if x.get('kind') == 'card' and x['t'] >= t_from and x.get('idle') is not None]
+        busy = (f"card busy ~{perf['ms'] - st.mean(idle):.1f} of {perf['ms']} ms/f by the clock line"
+                if idle and perf else 'card busy ?')
+        gpu = f"gpu stage {perf['gpu']} ms/f" if perf else 'gpu stage ?'
+        out.append(f"PROF {label} card {wm(lambda p: p['all']):.1f} ms/f in title-list stretches ({wm(lambda p: p['span']):.1f} "
+                   f"first stamp to end, {wm(lambda p: p['lists']):.0f} lists/f, {wm(lambda p: p['dropped']):.1f} stamps left out) "
+                   f"vs {gpu}, {busy}; over {len(ps)} lines | by kind: "
+                   + ', '.join(f"{k} {v:.2f}" for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])))
+        passes = {}
+        for p in ps:
+            for ms, calls, kind, name in p.get('passes', []):
+                e = passes.setdefault((kind, name), [0.0, 0.0])
+                e[0] += ms * p['timed'] / n
+                e[1] += calls * p['timed'] / n
+        top = sorted(passes.items(), key=lambda kv: -kv[1][0])[:10]
+        if top:
+            out.append(f"PROF {label} top passes (card ms/f, calls/f, kind, shader set): "
+                       + ' | '.join(f"{v[0]:.2f} x{v[1]:.0f} {k[0]} {k[1][:90]}" for k, v in top))
+    ms_ = [m for m in L.get('pmem', []) if m['t'] >= t_from] or L.get('pmem', [])[-1:]
+    if ms_:
+        m = max(ms_, key=lambda m: m['used'])
+        out.append(f"PROF {label} card memory by holder (peak, MB): in use {m['used']} of {m['budget']}; ours {m['ours']}: "
+                   f"textures {m['textures']} (fills {m['fills']}, targets {m['targets']}), tiles {m['tiles']}, title-memory "
+                   f"copies {m['copies']} (+hashes {m['hashes']}), windows {m['windows']}, mapped windows {m['mapped']}, "
+                   f"free texture blocks {m['free']} (blocks {m['blocks']}), profile {m['profile']}; not ours {m['other']}; "
+                   f"PC shared {m['shared']} (staging {m['staging']})")
+    return out
 
 
 def num_str(pat, s):
@@ -843,6 +915,11 @@ def judge_run(label):
                 cs.append((o, round(max(sc), 3)))
         if cs:
             r['credits'] = cs
+    if L.get('prof') or L.get('pmem'):   # VICTORY_PROFILE=1 (local/prof): never lose a verdict to it
+        try:
+            r['prof_lines'] = prof_lines(label, L, t_from, r.get('perf'))
+        except Exception as e:
+            r['prof_lines'] = [f"PROF {label} failed: {type(e).__name__}: {e}"[:200]]
     if L.get('live'):   # in-run A/B: per-side stats (never lose a verdict to it)
         try:
             live_split(r, L, files)
@@ -1109,6 +1186,7 @@ def main():
         except Exception as e:
             lines.append(f"SCORE {r['label']} failed: {e!r}")
         lines += r.get('live_lines', [])
+        lines += r.get('prof_lines', [])
     lines += (summary(rs) if len(rs) > 1 else [])
     for l in lines:
         print(l)
