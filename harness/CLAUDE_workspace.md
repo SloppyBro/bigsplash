@@ -13,8 +13,6 @@ trade-offs ("correctness over fps").
   `harness/README.md` (map of every doc and script), `harness/lanes/<lane>.md` (active workers' notes).
 
 ## Hard rules (summary; STATUS.md has the full list)
-- Commits local only. The ONLY push target is the user's private backup `SloppyBro/big-splash` (lead only;
-  secrets/email scan first). No PRs, no comments on public repos.
 - Never commit or push game data, keys, SDK files or anything derived from them. Never touch gameos.xvd.
   No decryption or protection workarounds. Saves: copies only, under `harness/ref`.
 - The game runs only through the harness queue (`harness/vg6_try.sh`), with the firewalled build exe. Never online.

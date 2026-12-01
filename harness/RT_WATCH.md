@@ -1055,3 +1055,18 @@
   - 94c3c5f 12-01 17:13 Ray-tracing notes and four comments name programs by role and no place
 - 12-01 15:53 DexNom PRs updated:
   - #242 [OPEN] Perf/opt 01 card reserve
+- 12-01 17:09 DexNom PRs updated:
+  - #240 [OPEN] fix(gpu): serialize pipeline compilation, add VEH fast copy, and reduce lock contention
+- 12-01 19:26 trustno1:
+  - c7b2337d 12-01 04:20 No neutral: count texture slots only, once each; zero copies, XOR/array/3D tiny copies, verdict first
+  - 452303e1 12-01 00:32 alias_rt: conflicts told by who made them; no discard for UAV-only textures or whole clears
+  - 94c41e97 11-30 22:38 Submitting thread's asking: a counter line, asked ahead in the line, cost-joined runs, bounded probes, refreshes sifted as added
+  - 6b8e1794 11-30 22:00 alias_rt: reads judged at submission, by what made them; refusals in MB
+  - 94715969 11-30 21:37 Shaders: the reflections' and screen probes' programs are not folded either (dust and grey ceilings indoors)
+  - b4a37d60 12-01 05:05 Play: RAY TRACING runs on the card's ray tracing cores where it has DXR 1.1
+  - ec39bdc1 11-30 19:04 Merge PR #4338 (hardware ray tracing: large compute programs are made aside, VICTORY_RT_BIG_ASIDE=<bytes>, off)
+  - 5364494f 11-30 15:32 Merge PR 4578 (DXR meshlet index cache bounded at 256 MiB; conflict: our shown field kept)
+  - cca2009a 12-01 00:05 Bound the DXR cache of decoded meshlet indices
+  - d7a3eaa3 11-30 12:49 F1 menu: PRESETS row on top (ultra performance to max), RESOLUTION and CONSOLE under it, one RAY TRACING row (off, software, hardware); PR 4395 build fix
+  - 94deac78 11-30 21:02 Hardware ray tracing: large compute programs are made aside (VICTORY_RT_BIG_ASIDE=<bytes>, off)
+  - 2bf56714 11-30 20:56 Hardware ray tracing: top levels name bottom structures whose build was submitted before them
