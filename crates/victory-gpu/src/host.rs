@@ -509,10 +509,68 @@ fn sweep() {
     crate::resource::let_go_idle();
 }
 
+/// Whether the sweep waits for a moment with nothing in the air (a drain of
+/// every flight, forced every 1.5 s with the present sent ahead), or runs
+/// with flights in the air (`VICTORY_SWEEP_SETTLE=0`; the default with
+/// `VICTORY_FRAME_PACE=console`, whose bound on lists in the air makes that
+/// drain several frames of the card's work).
+///
+/// Why it need not drain: whatever the sweep lets go of is held by every
+/// list that names it until that list is reset after its flight landed (a
+/// host copy's and a staging buffer's reference counts, `HostList::keep`),
+/// and is then dropped through [`retire`] ([`bury`]: once the submissions
+/// running when it was let go have finished, [`bury_lag`] later); pool
+/// pieces come back only when their last reference goes, and rest
+/// (`pool::REST`) before reuse. The rest of the sweep (residency, the
+/// pipeline library's pages, the in-place probe) touches nothing the card
+/// reads. The diagnostics' at-rest checks (`upcheck`) run only with the drain.
+fn sweep_settles() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("VICTORY_SWEEP_SETTLE").as_deref().map(str::trim) {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => !crate::frame::console(),
+    })
+}
+
+/// Sweeps run with flights in the air ([`sweep_settles`] off).
+static SWEEPS_IN_THE_AIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The number of the newest submission begun, and of the newest of which all
 /// before it have finished too.
 pub(crate) fn submissions() -> (u64, u64) {
     (STARTED.load(Ordering::Acquire), FINISHED.load(Ordering::Acquire))
+}
+
+/// Waits up to `limit` for the card to have run what signals our fence to
+/// `value` (the card's progress, not the landing's): whether it has.
+pub(crate) fn card_wait(value: u64, limit: std::time::Duration) -> bool {
+    let Some(host) = HOST.get().and_then(Option::as_ref) else {
+        return true;
+    };
+    // SAFETY: a plain query.
+    if unsafe { host.fence.GetCompletedValue() } >= value {
+        return true;
+    }
+    if limit.is_zero() {
+        return false;
+    }
+    thread_local! {
+        // SAFETY: a plain auto-reset event of this thread's own.
+        static EVENT: Option<HANDLE> = unsafe { CreateEventW(None, false, false, None) }.ok();
+    }
+    let Some(event) = EVENT.with(|e| *e) else {
+        return false;
+    };
+    // SAFETY: our fence and this thread's event.
+    unsafe {
+        if host.fence.SetEventOnCompletion(value, event).is_err() {
+            return false;
+        }
+        let ms = limit.as_millis().min(u128::from(INFINITE - 1)) as u32;
+        let _ = WaitForSingleObject(event, ms.max(1));
+        host.fence.GetCompletedValue() >= value
+    }
 }
 
 /// Drops `object` once every submission running now has finished: at once
@@ -1362,6 +1420,9 @@ pub(crate) struct HostList {
     _alive: Counted,
     /// The recording's number in the list trail ([`crate::trail`]; 0: none).
     trail: AtomicU32,
+    /// The card's time by pass: this recording's timestamps ([`prof`],
+    /// `VICTORY_PROFILE=1`).
+    prof: Mutex<prof::ListStamps>,
     /// The texts of the markers `note_op` set, in order (for device-removed
     /// data without marker texts), with the host GPU range a copy reads.
     #[cfg(feature = "diagnostics")]
@@ -2827,11 +2888,107 @@ mod relay_tests {
 /// descriptor slots, upload
 /// memory and scratch chunks are held until then, and a frame's lists held
 /// all at once ran the slots out before (run 45).
+///
+/// With console pacing (`VICTORY_FRAME_PACE=console`) and no
+/// `VICTORY_LATE_WAIT_LISTS`, the bound is the title's own: the console keeps
+/// a frame from its origin to its display within `period` intervals, so the
+/// lists in the air never need to be more than `period` frames' worth; one
+/// frame more is headroom (lists per frame: [`LISTS_PER_FRAME`], measured).
+/// The flips pace the title ([`crate::frame`]); this stays the bound on our
+/// resources, never below 256 (the value the slots were shown to hold).
 fn late_most() -> usize {
-    static MOST: OnceLock<usize> = OnceLock::new();
-    *MOST.get_or_init(|| {
-        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(256).max(1)
-    })
+    const FLOOR: usize = 256;
+    static SET: OnceLock<Option<usize>> = OnceLock::new();
+    let set = *SET.get_or_init(|| {
+        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).map(|n: usize| n.max(1))
+    });
+    match set {
+        Some(n) => n,
+        None if crate::frame::console() => {
+            let per_frame = (LISTS_PER_FRAME.load(Ordering::Relaxed) / 16) as usize;
+            (crate::frame::period() as usize + 1).saturating_mul(per_frame).max(FLOOR)
+        }
+        None => FLOOR,
+    }
+}
+
+/// Host lists sent since the last present, and the lists a frame sends
+/// (sixteenths, a running mean over about eight presents), for [`late_most`].
+static LISTS_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LISTS_PER_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A present was sent: the lists of the frame before it are counted.
+fn frame_lists_counted() {
+    let sent = LISTS_SENT.swap(0, Ordering::Relaxed) * 16;
+    let mean = LISTS_PER_FRAME.load(Ordering::Relaxed);
+    let next = if mean == 0 { sent } else { (mean * 7 + sent) / 8 };
+    LISTS_PER_FRAME.store(next, Ordering::Relaxed);
+}
+
+/// The waits at [`late_most`] lists in the air (relay stage 2), split by
+/// what they waited for, in microseconds: [0] the card had not yet run the
+/// flight whose landing brings the count under the cap; [1] it had, and
+/// the flights were being landed (our copy-back, not the card); [2] the
+/// card reached it between two looks (0.5 ms apart at most); [3] waits
+/// that began with the card already past that flight.
+static MOST_SPLIT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// The fence value behind the flight whose landing brings the lists in
+/// the air under the cap (0: those being landed do already).
+fn most_target(line: &Line, most: usize) -> u64 {
+    let queued: usize = line
+        .line
+        .iter()
+        .map(|l| match l {
+            Late::Run(f) => f.order.len().max(1),
+            _ => 0,
+        })
+        .sum();
+    // Lists of flights taken out of the line to be landed: still counted.
+    let in_hand = line.lists.saturating_sub(queued);
+    let needed = (line.lists + 1).saturating_sub(most);
+    if in_hand >= needed {
+        return 0;
+    }
+    let mut landed = in_hand;
+    for l in &line.line {
+        if let Late::Run(f) = l {
+            landed += f.order.len().max(1);
+            if landed >= needed {
+                return f.fence;
+            }
+        }
+    }
+    line.target
+}
+
+/// The wait at [`late_most`] lists in the air, its time split by whether
+/// the card or the landing held it ([`MOST_SPLIT`]).
+fn most_wait(fence: &ID3D12Fence) {
+    let mut target = None;
+    let mut last: Option<(std::time::Instant, bool)> = None;
+    relay_wait_seen(WHY_MOST, |line| line.lists < late_most(), |line| {
+        let target = *target.get_or_insert_with(|| most_target(line, late_most()));
+        // SAFETY: a plain query.
+        let ran = unsafe { fence.GetCompletedValue() } >= target;
+        let now = std::time::Instant::now();
+        match last {
+            None if ran => {
+                MOST_SPLIT[3].fetch_add(1, Ordering::Relaxed);
+            }
+            None => {}
+            Some((then, before)) => {
+                let us = now.duration_since(then).as_micros() as u64;
+                let i = match (before, ran) {
+                    (false, false) => 0,
+                    (true, _) => 1,
+                    (false, true) => 2,
+                };
+                MOST_SPLIT[i].fetch_add(us, Ordering::Relaxed);
+            }
+        }
+        last = Some((now, ran));
+    }, Some(std::time::Duration::from_micros(500)));
 }
 
 /// Whether a submission with bottom-of-pipe writes may fly
@@ -2955,6 +3112,47 @@ static LINE_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn line() -> std::sync::MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The settles for a synchronous submission, a present or the sweep
+/// ([`WHY_SYNC`]) by the place in our code that asked for them (the first
+/// caller outside `#[track_caller]` functions): calls, those that stood 0.1 ms
+/// or more, and microseconds stood. The frame-rate line names the costliest.
+static SYNC_SITES: std::sync::Mutex<Vec<(&'static std::panic::Location<'static>, u64, u64, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn sync_site(site: &'static std::panic::Location<'static>, us: u64) {
+    let mut all = SYNC_SITES.lock().unwrap_or_else(|e| e.into_inner());
+    let i = match all.iter().position(|(s, ..)| *s == site) {
+        Some(i) => i,
+        None => {
+            all.push((site, 0, 0, 0));
+            all.len() - 1
+        }
+    };
+    all[i].1 += 1;
+    all[i].2 += u64::from(us >= 100);
+    all[i].3 += us;
+}
+
+/// "where: calls/f, stood/f, ms/f" for the costliest places, emptied.
+fn sync_sites_line(frames: f64) -> String {
+    let mut all = std::mem::take(&mut *SYNC_SITES.lock().unwrap_or_else(|e| e.into_inner()));
+    all.sort_by(|a, b| b.3.cmp(&a.3));
+    all.iter()
+        .take(8)
+        .map(|(s, n, stood, us)| {
+            format!(
+                "{}:{} {:.2} calls {:.2} stood {:.2} ms",
+                s.file().rsplit(['/', '\\']).next().unwrap_or(""),
+                s.line(),
+                *n as f64 / frames,
+                *stood as f64 / frames,
+                *us as f64 / 1000.0 / frames
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Why flights were settled ([`LATE_STATS`]' places from 2 on).
@@ -3509,6 +3707,7 @@ pub fn wave_settings(device: &ID3D12Device) -> Option<(u32, bool)> {
     Some((o1.WaveLaneCountMax, amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64))
 }
 
+#[track_caller]
 pub(crate) fn settle_now(why: usize) {
     if !late() {
         return;
@@ -3521,11 +3720,35 @@ pub(crate) fn settle_now(why: usize) {
 }
 
 /// [`settle_now`] at a present, and for a fence the title blocks on.
+#[track_caller]
 pub(crate) fn settle_for_present() {
     settle_now(WHY_SYNC);
 }
+#[track_caller]
 pub(crate) fn settle_for_fence() {
     settle_now(WHY_FENCE);
+}
+
+/// Waits until the line lands at least one more flight (its lists give
+/// back their tables' dynamic slots as it lands): true if one landed, false
+/// if nothing was in the air. Without the relay the line settles whole.
+/// (Counted as a blocking fence wait, as the drain it replaces was.)
+pub(crate) fn wait_for_a_landing() -> bool {
+    if !late() {
+        return false;
+    }
+    if !relay() {
+        let in_air = !line().line.is_empty();
+        if in_air {
+            settle_now(WHY_FENCE);
+        }
+        return in_air;
+    }
+    let before = FINISHED.load(Ordering::Acquire);
+    relay_wait(WHY_FENCE, |line| {
+        (line.line.is_empty() && !line.settling) || FINISHED.load(Ordering::Acquire) > before
+    });
+    FINISHED.load(Ordering::Acquire) > before
 }
 
 /// Resets the host lists of settled flights and keeps them for reuse, as
@@ -3689,10 +3912,24 @@ fn late_threads() {
 /// as waiting for the card. The caller may hold the submission lock: the
 /// thread that lands flights never takes it.
 fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
+    relay_wait_seen(why, done, |_| {}, None);
+}
+
+/// As [`relay_wait`]; `seen` is shown the line when the wait begins and
+/// after each landing that does not end it, and once more when it ends;
+/// with `look`, also at least that often (a count that needs the card's
+/// progress between landings).
+fn relay_wait_seen(
+    why: usize,
+    done: impl Fn(&Line) -> bool,
+    mut seen: impl FnMut(&Line),
+    look: Option<std::time::Duration>,
+) {
     let mut line = line();
     if done(&line) {
         return;
     }
+    seen(&line);
     LATE_STATS[1].fetch_add(1, Ordering::Relaxed);
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
     let was_working = working(false);
@@ -3707,7 +3944,11 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
         _ => "waiting for landings: another reason",
     });
     while !done(&line) {
-        line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
+        line = match look {
+            Some(every) => LINE_LANDED.wait_timeout(line, every).map_or_else(|e| e.into_inner().0, |(l, _)| l),
+            None => LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner()),
+        };
+        seen(&line);
     }
     drop(line);
     stood(waiting);
@@ -3958,6 +4199,30 @@ fn late_line(frames: f64) {
             w[WHY_WRITES],
             w[WHY_FENCE],
         );
+        tracing::info!(
+            "settles for a synchronous submission, a present or the sweep by who asked, per frame (calls, those that stood 0.1 ms or more, ms in all): {}",
+            sync_sites_line(frames)
+        );
+        tracing::info!(
+            sweeps = SWEEPS_IN_THE_AIR.swap(0, Ordering::Relaxed),
+            settles = sweep_settles(),
+            lists_most = late_most(),
+            "sweeps run with flights in the air since the last line (VICTORY_SWEEP_SETTLE; settles = the sweep drains first), and the bound on lists in the air now"
+        );
+        tracing::info!("{}", crate::descriptor::host::slots_line(frames));
+    }
+    if relay_exact() {
+        let m: Vec<f64> = MOST_SPLIT.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
+        tracing::info!(
+            "waits at {} lists in the air per frame, by what held them: {:.2} ms the card had not yet run the flight whose landing \
+             lets the submission go, {:.2} ms it had and the flights were being landed (our copy-back), {:.2} ms it got there between \
+             two looks (0.5 ms); {:.2} waits a frame began with the card already past it",
+            late_most(),
+            m[0] / 1000.0,
+            m[1] / 1000.0,
+            m[2] / 1000.0,
+            m[3],
+        );
     }
     if relay() {
         let r: Vec<f64> = RELAY_STATS.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
@@ -4026,6 +4291,7 @@ pub(crate) mod indirects;
 #[cfg(feature = "diagnostics")]
 mod panel;
 mod place;
+pub(crate) mod prof;
 mod send;
 pub(crate) use send::{goes_as_words, words_under};
 #[cfg(feature = "diagnostics")]
@@ -4042,6 +4308,54 @@ pub(crate) use stamps::{timeline_ready, timeline_restart, timeline_stamps};
 #[cfg(test)]
 mod late_tests {
     use super::{continues, join_ranges, touches};
+
+    fn flight(fence: u64, lists: usize) -> super::Late {
+        super::Late::Run(super::Flight {
+            number: fence,
+            seen: 0,
+            fence,
+            lists: Vec::new(),
+            order: vec![0; lists],
+            card: None,
+            back: Vec::new(),
+            own: None,
+            texture_back_ranges: Vec::new(),
+        })
+    }
+
+    /// `lists` in the air: the flights' 100 in the line (40, 1 and 59 lists
+    /// behind fences 10, 11, 12), the rest being landed.
+    fn line_of(lists: usize) -> super::Line {
+        super::Line {
+            line: vec![flight(10, 40), flight(11, 1), flight(12, 59)],
+            written: Vec::new(),
+            lists,
+            target: 12,
+            settling: false,
+            poke: false,
+            landed: Vec::new(),
+            in_hand: Vec::new(),
+            landing: Vec::new(),
+        }
+    }
+
+    /// A wait at the cap needs the first flight whose lists, with those
+    /// being landed, bring the count under the cap; none if those being
+    /// landed do already.
+    #[test]
+    fn the_cap_waits_for_the_flight_that_brings_the_count_under_it() {
+        use super::most_target;
+        // 156 being landed, 1 needed.
+        assert_eq!(most_target(&line_of(256), 256), 0);
+        // 20 being landed, 21 needed: the first flight.
+        assert_eq!(most_target(&line_of(120), 100), 10);
+        // 41 being landed, 42 needed: the first flight.
+        assert_eq!(most_target(&line_of(141), 100), 10);
+        // None being landed, 41 needed: the first two.
+        assert_eq!(most_target(&line_of(100), 60), 11);
+        // None being landed, 51 needed: all three.
+        assert_eq!(most_target(&line_of(100), 50), 12);
+    }
 
     /// Copies join only when both ends continue and the whole does not
     /// overlap itself.
@@ -4467,6 +4781,7 @@ impl Host {
                 epoch: std::sync::atomic::AtomicU64::new(next_epoch()),
                 _alive: Counted::new(),
                 trail,
+                prof: Mutex::default(),
                 #[cfg(feature = "diagnostics")]
                 notes,
                 #[cfg(feature = "diagnostics")]
@@ -5546,6 +5861,7 @@ impl Host {
 
     /// Runs closed lists and waits for them, and with [`late`] for
     /// everything sent to the card before them, which is settled first.
+    #[track_caller]
     pub(crate) fn execute(&self, runs: &[&HostList]) {
         // Behind what the title's queues were given before it.
         crate::queue::before_sync();
@@ -5556,6 +5872,7 @@ impl Host {
     /// draining title queues (`queue::before_sync`), so it is deadlock-safe
     /// when invoked from `VICTORY_THIN=1` worker threads. Settles in-flight
     /// GPU work and waits for the upload list's fence before returning.
+    #[track_caller]
     pub(crate) fn execute_sync_internal(&self, list: &HostList) {
         let _ = self.submit(&[list], &[], false);
     }
@@ -5619,6 +5936,7 @@ impl Host {
                     .chain(sent.texture_back_ranges.iter().copied()),
             );
             *flying += order.len();
+            LISTS_SENT.fetch_add(order.len() as u64, Ordering::Relaxed);
             *target = *submitted;
             items.push(Late::Run(Flight {
                 number: sent.number,
@@ -5642,7 +5960,7 @@ impl Host {
             self.settle(&mut submitted, WHY_READ);
         } else if most && relay_exact() {
             // Until there are fewer, not until there are none.
-            relay_wait(WHY_MOST, |line| line.lists < late_most());
+            most_wait(&self.fence);
         } else if most {
             self.settle(&mut submitted, WHY_MOST);
         } else {
@@ -5708,7 +6026,18 @@ impl Host {
     /// Everything in the air is settled, never the first flights alone:
     /// the merge writes the copies' CPU side, which a flight still on the
     /// card may be writing too.
+    #[track_caller]
     fn settle(&self, submitted: &mut u64, why: usize) {
+        if why != WHY_SYNC || !late() {
+            return self.settle_inner(submitted, why);
+        }
+        let site = std::panic::Location::caller();
+        let began = std::time::Instant::now();
+        self.settle_inner(submitted, why);
+        sync_site(site, began.elapsed().as_micros() as u64);
+    }
+
+    fn settle_inner(&self, submitted: &mut u64, why: usize) {
         if !late() {
             return;
         }
@@ -5905,6 +6234,7 @@ impl Host {
     /// `parts`: the lists of `runs` at which another part begins
     /// ([`joins`]): those go to the queue in calls of their own, one after the
     /// other, as they would have.
+    #[track_caller]
     fn submit<'a>(&'a self, runs: &[&HostList], parts: &[usize], late: bool) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
         #[cfg(feature = "diagnostics")]
         let called = std::time::Instant::now();
@@ -5975,10 +6305,15 @@ impl Host {
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
             // With the present sent ahead nothing else brings a moment
-            // with nothing in the air: one is made for the sweep.
-            self.settle(&mut submitted, WHY_SYNC);
-            if upcheck::on() {
-                upcheck::at_rest(self);
+            // with nothing in the air: one is made for the sweep, or
+            // ([`sweep_settles`] off) the sweep runs with flights in the air.
+            if sweep_settles() {
+                self.settle(&mut submitted, WHY_SYNC);
+                if upcheck::on() {
+                    upcheck::at_rest(self);
+                }
+            } else {
+                SWEEPS_IN_THE_AIR.fetch_add(1, Ordering::Relaxed);
             }
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
@@ -6738,6 +7073,9 @@ impl HostList {
                 self.list.ResolveQueryData(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, count + 1, back, 0);
             }
         }
+        // The card's time by pass (`VICTORY_PROFILE=1`): the end stamp and
+        // the resolve.
+        prof::close(self);
         crate::trail::end(&self.list, self.trail.load(Ordering::Relaxed), &self.pipelines);
         // SAFETY: our list.
         if let Err(e) = unsafe { self.list.Close() } {
@@ -6772,6 +7110,8 @@ impl HostList {
     /// Only after the list's last submission finished (every one is waited
     /// for).
     pub(crate) fn reset(&self) {
+        // Every submission of the recording has run: its stamps are read.
+        prof::harvest(self);
         self.changed_something();
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
@@ -9633,6 +9973,7 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
+        prof::presented();
         if frame_hist() {
             let now = std::time::Instant::now();
             if let Some(last) = self.last_present.replace(now) {
@@ -9746,6 +10087,7 @@ impl Meter {
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
             log_frame_hist(&mut self.intervals);
+            prof::line();
             tracing::info!(
                 "placed texture views: {} writes of another view of the texture a slot showed (it kept the old view until the new was made)",
                 crate::descriptor::host::KEPT_VIEWS.load(Ordering::Relaxed)
@@ -10048,11 +10390,12 @@ impl Host {
             let Ok(back) = p.swap_chain.GetBuffer::<ID3D12Resource>(index) else {
                 return None;
             };
-            // Sent ahead ([`late_free_present`]) unless the frame is to be
-            // read back at once (a saved or listed frame): then a list of
-            // its own, one whose last flight has finished or a new one.
+            // Sent ahead ([`late_free_present`]) in a list of its own, one
+            // whose last flight has finished or a new one; a saved frame
+            // too: its read-back is saved once that flight has run
+            // ([`crate::capture::sent`]), so a capture never settles.
             #[cfg(feature = "diagnostics")]
-            let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+            let read_now = crate::capture::settles() && (crate::capture::wanted(frame) || crate::capture::listed(frame));
             #[cfg(not(feature = "diagnostics"))]
             let read_now = false;
             let slot = if late_free_present() && !read_now {
@@ -10166,7 +10509,9 @@ impl Host {
                 list.CopyResource(&back, texture);
             }
             #[cfg(feature = "diagnostics")]
-            let capture = crate::capture::wanted(frame)
+            let wanted = crate::capture::wanted(frame);
+            #[cfg(feature = "diagnostics")]
+            let capture = wanted
                 .then(|| {
                     if composed {
                         list.ResourceBarrier(&[transition(
@@ -10174,7 +10519,7 @@ impl Host {
                             D3D12_RESOURCE_STATE_COPY_DEST,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
                         )]);
-                        let res = crate::capture::read_back(&self.device, list, &back);
+                        let res = crate::capture::read_back_later(&self.device, list, &back);
                         list.ResourceBarrier(&[transition(
                             &back,
                             D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -10182,15 +10527,18 @@ impl Host {
                         )]);
                         res
                     } else {
-                        crate::capture::read_back(&self.device, list, texture)
+                        crate::capture::read_back_later(&self.device, list, texture)
                     }
                 })
                 .flatten();
+            // The probe of a frame waited for is judged at once; a saved
+            // frame sent ahead has its probe judged with its picture.
             #[cfg(feature = "diagnostics")]
-            let probe = if slot.is_some() || composed {
-                None
+            let (probe, probe_later) = if composed || (slot.is_some() && !wanted) {
+                (None, None)
             } else {
-                crate::capture::probe(&self.device, list, texture)
+                let taken = crate::capture::probe(&self.device, list, texture);
+                if slot.is_some() { (None, taken) } else { (taken, None) }
             };
             #[cfg(feature = "diagnostics")]
             let watched = if composed {
@@ -10246,6 +10594,10 @@ impl Host {
                     0
                 }
             };
+            // The frame flips (for the title's frame events) when the card
+            // has run this copy.
+            crate::frame::sent(frame, *self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+            frame_lists_counted();
             #[cfg(feature = "diagnostics")]
             if let Some(taken) = watched {
                 crate::popwatch::sent(taken, flown, frame);
@@ -10253,9 +10605,7 @@ impl Host {
             #[cfg(not(feature = "diagnostics"))]
             let _ = flown;
             #[cfg(feature = "diagnostics")]
-            if let Some((buffer, footprint)) = capture {
-                crate::capture::save_read_back(frame, &buffer, &footprint);
-            }
+            crate::capture::sent(crate::capture::Shot { picture: capture, probe: probe_later }, flown, frame);
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");

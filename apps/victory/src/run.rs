@@ -50,7 +50,10 @@ pub fn run(
     if execute {
         check_cpu_features()?;
         // `VICTORY_XMEM_RT_LOW`: before the host device takes its address space.
-        victory_hle::modules::xmem::hold_rt_room();
+        victory_hle::modules::xmem::hold_rt_room(match console {
+            Console::SeriesX => victory_hle::console::Console::SeriesX,
+            Console::SeriesS => victory_hle::console::Console::SeriesS,
+        });
     }
     // A title that relaunched itself: the old process must be gone first.
     victory_hle::modules::lifecycle::wait_for_previous();
@@ -206,6 +209,11 @@ pub fn run(
     victory_hle::runtime::use_console_timers();
     #[cfg(feature = "diagnostics")]
     diagnostics(&image, &cfg);
+    // `VICTORY_PROFILE` in release builds too (the busiest threads' stacks,
+    // sampled; nothing without the variable): what a slow run spends its
+    // time on, at the speed it really runs.
+    #[cfg(all(windows, not(feature = "diagnostics")))]
+    victory_loader::profile_on_schedule(victory_hle::frame_phase);
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),
