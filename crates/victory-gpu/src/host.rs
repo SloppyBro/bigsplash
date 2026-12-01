@@ -515,6 +515,37 @@ pub(crate) fn submissions() -> (u64, u64) {
     (STARTED.load(Ordering::Acquire), FINISHED.load(Ordering::Acquire))
 }
 
+/// Waits up to `limit` for the card to have run what signals our fence to
+/// `value` (the card's progress, not the landing's): whether it has.
+pub(crate) fn card_wait(value: u64, limit: std::time::Duration) -> bool {
+    let Some(host) = HOST.get().and_then(Option::as_ref) else {
+        return true;
+    };
+    // SAFETY: a plain query.
+    if unsafe { host.fence.GetCompletedValue() } >= value {
+        return true;
+    }
+    if limit.is_zero() {
+        return false;
+    }
+    thread_local! {
+        // SAFETY: a plain auto-reset event of this thread's own.
+        static EVENT: Option<HANDLE> = unsafe { CreateEventW(None, false, false, None) }.ok();
+    }
+    let Some(event) = EVENT.with(|e| *e) else {
+        return false;
+    };
+    // SAFETY: our fence and this thread's event.
+    unsafe {
+        if host.fence.SetEventOnCompletion(value, event).is_err() {
+            return false;
+        }
+        let ms = limit.as_millis().min(u128::from(INFINITE - 1)) as u32;
+        let _ = WaitForSingleObject(event, ms.max(1));
+        host.fence.GetCompletedValue() >= value
+    }
+}
+
 /// Drops `object` once every submission running now has finished: at once
 /// if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
@@ -10471,6 +10502,9 @@ impl Host {
                     0
                 }
             };
+            // The frame flips (for the title's frame events) when the card
+            // has run this copy.
+            crate::frame::sent(frame, *self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
             #[cfg(feature = "diagnostics")]
             if let Some(taken) = watched {
                 crate::popwatch::sent(taken, flown, frame);

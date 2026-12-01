@@ -938,6 +938,14 @@ extern "system" fn present(
         release_held(forces());
     }
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    // The frame's token: a frame begun early waits here for its origin
+    // (`VICTORY_FRAME_PACE=console`), and its flip is looked for from now.
+    if planes > 0
+        // SAFETY: the title passes `planes` plane descriptions.
+        && let Some(plane) = unsafe { plane_parameters.as_ref() }
+    {
+        crate::frame::presenting(plane.token, frame);
+    }
     crate::live::presented(frame);
     #[cfg(all(windows, feature = "nvidia"))]
     crate::streamline::title_present_begins(frame);
@@ -1063,6 +1071,7 @@ extern "system" fn present(
     }
     #[cfg(not(windows))]
     let _ = (planes, plane_parameters);
+    crate::frame::present_done(frame);
     called.end();
     #[cfg(all(windows, feature = "diagnostics"))]
     frame_ends();

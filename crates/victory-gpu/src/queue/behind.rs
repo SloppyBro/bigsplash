@@ -779,6 +779,7 @@ impl Work for Job {
                     });
                     super::show_planes(&texture.texture, state, over, shown);
                 }
+                crate::frame::present_done(shown.frame);
                 QUEUED.fetch_sub(1, Relaxed);
             }
         }
