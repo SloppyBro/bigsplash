@@ -10,7 +10,8 @@ generation, output size); every proven fix is a default inside the build.
 | `PLAY_GTA6_RT.cmd` | play-rt12 (`local/play-rt12`, 4ddde909) | Series S, 1280x720 rendered, DLSS Quality to 1920x1080 | off |
 | `PLAY_GTA6_RT_FG.cmd` | play-rt11 (`local/play-rt11`, 200690d2) | Series S, as above | on |
 | `PLAY_GTA6_SX.cmd` | play-rt11x (`local/play-rt11x`, 4e80e589) | Series X, 1706x960 rendered, DLSS Quality to 2560x1440 | off |
-| `PLAY_GTA6_RT11.cmd`, `_RT10`, `_RT9`, `_RT8`, `_RT6` | older builds | fallbacks | |
+| `PLAY_GTA6_RT11.cmd` | play-rt11 | fallback | |
+| `RUN_GTA6.cmd` | any: mine or an upstream build | picked in a small window | picked |
 
 Why the launchers differ: play-rt12 (console frame pacing) is proven on the Series S save. Its Series X runs were
 mixed (one bad run of 73.9 ms/f, one of 51.5), and its frame-generation run was never judged with the display on,

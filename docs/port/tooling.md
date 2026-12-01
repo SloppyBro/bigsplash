@@ -44,3 +44,11 @@
 8. The CPU interpreter must use the title's float mode.
 9. User input or other apps (browser) during a run.
 10. Face and flicker symptoms are intermittent (~40-50 %): judge by mechanism counters, not by eye on 2 runs.
+
+## Playing other builds: `RUN_GTA6.cmd`
+
+A small window (`harness/run_menu.ps1`): build (mine, VIctory-NVIDIA, Foxhound, Whiplash, DexNom, Kelvaroq, mandy),
+console, output size, DLSS mode, ray tracing, frame generation. Options a build has no switch for are greyed out (table
+at the top of the script). Upstream sources: `ext/up/<name>` (latest `origin/main`, refresh with
+`bash harness/up_build.sh --fetch`), built by `harness/up_build.sh`. Every build except mandy runs from the firewalled
+exe path, so it stays offline; the harness rebuilds ours when it next needs it (`victory.ref`).
