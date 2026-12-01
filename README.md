@@ -60,11 +60,45 @@ material were removed from all of it.
 
 ## Building and running
 
-Rust (`rustup`), Git, the Visual Studio C++ build tools and a Windows SDK; then `cargo build --release`. DLSS and
-frame generation need NVIDIA's Streamline (`VICTORY_STREAMLINE_DIR`, `VICTORY_DLSS=quality`, `VICTORY_FRAMEGEN=1`);
-ray tracing needs `VICTORY_BVH_BUILDER=1`. The launchers in `launchers/` and `harness/run_menu.ps1` show the full environment. The
-harness scripts assume a local layout (your own game dump and a firewalled executable); read
-`harness/README.md` first. Nothing here downloads or ships game data.
+Needs Rust (`rustup`), Git, the Visual Studio C++ build tools and a Windows SDK, your own dump of the title, and
+NVIDIA's [Streamline](https://github.com/NVIDIA-RTX/Streamline) SDK (v2.x) for DLSS. Nothing here downloads or ships game data.
+
+1. `cargo build --release` (the program is `target\release\victory.exe`).
+2. Copy `victory.example.toml` to `victory.toml` and set `game_dir` to the folder with `game_scarlett_master.exe`.
+3. Keep the game offline: give `victory.exe` an outbound firewall block rule.
+4. Start it with the recommended settings below (PowerShell, from the repository folder).
+
+### Recommended settings (what we play: `main` = play-rt12)
+
+| | Series X (recommended) | Series S (faster) |
+|---|---|---|
+| Console | `--console series-x` | `--console series-s` |
+| Output | `VICTORY_OUTPUT=2560x1440` (960p scene) | 1920x1080 (the default; 720p scene) |
+| Ray tracing | on: `VICTORY_BVH_BUILDER=1` | on |
+| DLSS | `VICTORY_DLSS=quality` | `quality` |
+| Frame generation | off (`VICTORY_FRAMEGEN=0`); `1` works, at +4-7 ms per rendered frame | off |
+| Measured (RTX 4080 SUPER) | ~44-52 ms/frame, the GPU is the limit | ~36-42 ms/frame, the CPU is the limit |
+
+Keep ray tracing on: the title's lighting is ray traced, and without it the picture is too bright and not
+console-like.
+
+```powershell
+# the switch set every run of ours uses (buffer copies, submission, texture streaming)
+$set = 'THIN=1 JOIN_PARTS=8 RELAY=2 RELAY_COPY=1 WIDE_BACK=1 CARD_REHASH_RUNS=1 JOIN_COPIES=1 CARD_STEPS=2 CARD_AWAKE=1 ' +
+       'CARD_BUFFERS_MIN_KB=64 INDIRECT_WINDOW=1 INDIRECT_BATCH=2 UPLOAD_AHEAD=1 SHOW_AFTER=1 MAP_THREADS=1 ' +
+       'TEXTURE_NO_WAIT=1 LEVELS_ON_DEMAND=1'
+foreach ($kv in $set.Split(' ')) { $k, $v = $kv.Split('='); Set-Item "Env:VICTORY_$k" $v }
+# the choices (Series X, as recommended)
+$env:VICTORY_STREAMLINE_DIR = 'C:\path\to\streamline\bin\x64'
+$env:VICTORY_BVH_BUILDER = '1'; $env:VICTORY_DLSS = 'quality'; $env:VICTORY_FRAMEGEN = '0'
+$env:VICTORY_OUTPUT = '2560x1440'
+.\target\release\victory.exe run 'D:\path\to\game_scarlett_master.exe' --execute --console series-x
+```
+
+Optional: `VICTORY_PANEL=1` (fps and timing panel). The first start translates the title's shaders and is slow;
+later starts use the cache. `launchers/RUN_GTA6.cmd` with `harness/run_menu.ps1` is our own menu for this build and
+the upstream forks; it assumes our folder layout, so read it as an example rather than run it as is.
+The harness scripts likewise assume a local layout; read `harness/README.md` first.
 
 ## Lineage and credits
 
