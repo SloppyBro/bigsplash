@@ -1,6 +1,6 @@
 # Big Splash
 
-A private working fork of the community compatibility layer that runs the **Xbox Series build of Grand Theft Auto
+A working fork of the community compatibility layer that runs the **Xbox Series build of Grand Theft Auto
 VI** on a Windows PC, from a dump the owner supplies. The title's x86-64 code runs on the host CPU; the layer stands
 in for the console's system libraries, translates the console's RDNA2 GPU programs to DXIL and its command streams
 to Direct3D 12, and serves the title's FSR calls with DLSS.
@@ -46,21 +46,24 @@ late textures at some cuts. Full details in [`docs/`](docs/README.md).
 shaders, ray tracing, upscaling), frame budget, what blocks a stable 30 fps, every larger effort and what was tried,
 the band-aids still in the build, visual issues, blockers, decisions and upstream picks.
 
-## Branches
+## Layout
 
-| Branch | Content |
+| Path | Content |
 |---|---|
-| `main` | best build (play-rt12) + docs |
-| `play/rt` | the play build as smoke-tested (play-rt12) |
-| `base` | the base every build starts from (`local/cgbase`) |
-| `harness` | tooling and notes: run queue, judges, gates, lane notes, launchers (`launchers/PLAY_GTA6*.cmd`) |
+| `crates/`, `apps/`, `xtask/`, `tests/` | the layer: HLE, shader translator, GPU backend, runner (best build: play-rt12) |
+| `docs/` | project docs; [`docs/platform-notes.md`](docs/platform-notes.md): the console facts the design leans on (public sources and our own measurements) |
+| `harness/` | tooling and working notes: run queue, judges, gates, profiler and benchmark scripts, the multi-build launcher (`run_menu.ps1`), status, plans, lane notes |
+| `launchers/` | `RUN_GTA6.cmd` (the launcher: our build and the upstream forks, with console, resolution, DLSS, RT, frame generation, stats and full-screen choices) and the older per-build `PLAY_GTA6*.cmd` |
+
+The history keeps every commit of the fork and of the harness notes; paths, machine names and non-public SDK
+material were removed from all of it.
 
 ## Building and running
 
 Rust (`rustup`), Git, the Visual Studio C++ build tools and a Windows SDK; then `cargo build --release`. DLSS and
 frame generation need NVIDIA's Streamline (`VICTORY_STREAMLINE_DIR`, `VICTORY_DLSS=quality`, `VICTORY_FRAMEGEN=1`);
-ray tracing needs `VICTORY_BVH_BUILDER=1`. The launchers on the `harness` branch show the full environment. The
-harness scripts assume a local layout (your own game dump, a firewalled executable, the SDK outside the repo); read
+ray tracing needs `VICTORY_BVH_BUILDER=1`. The launchers in `launchers/` and `harness/run_menu.ps1` show the full environment. The
+harness scripts assume a local layout (your own game dump and a firewalled executable); read
 `harness/README.md` first. Nothing here downloads or ships game data.
 
 ## Lineage and credits
