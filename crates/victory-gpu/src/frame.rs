@@ -9,7 +9,7 @@
 //! shortcut: event offsets are ignored (every event is at the tick); tie
 //! the clock to presentation if a title paces by them.
 //!
-//! `VICTORY_FRAME_PACE=console` (off by default) adds what the console's
+//! `VICTORY_FRAME_PACE=console` (the default; `=clock`: the clock alone) adds what the console's
 //! WaitFrameEventX): the frame's period, and whether frames reached the
 //! display. An origin is signalled only if every frame begun before it has
 //! flipped or is still within its deadline (the end of the interval period
@@ -55,12 +55,15 @@ fn clock() -> std::sync::MutexGuard<'static, Option<Clock>> {
     CLOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `VICTORY_FRAME_PACE=console`: origins and flips as the console has them
-/// (see the module's note); otherwise the clock alone, as before.
+/// `VICTORY_FRAME_PACE=console` (the default, both consoles): origins and
+/// flips as the console has them (see the module's note); `=clock`: the
+/// clock alone, as before (play-rt12: xpe1/xpf1 vs xpa1/xpb1, lanes/xmem.md).
 pub(crate) fn console() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_FRAME_PACE").is_ok_and(|v| v.trim() == "console");
+        // (Unit tests keep the clock unless asked: the clock's own test runs
+        // the title's waits with no frames presented.)
+        let on = std::env::var("VICTORY_FRAME_PACE").map_or(!cfg!(test), |v| v.trim() == "console");
         tracing::info!(on, "frame pacing by the period and by what reached the display (VICTORY_FRAME_PACE=console)");
         on
     })
