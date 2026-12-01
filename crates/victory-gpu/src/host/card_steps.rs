@@ -788,6 +788,7 @@ impl Host {
         let Some(own) = self.own_list() else {
             return Err("no host list or buffer for it");
         };
+        super::prof::mark(&own.list, super::prof::STEPS, 0, String::new);
         // First every refresh, then the writes: the bytes compared with are
         // the title's. (One step for each host copy, over all that is read of
         // it: a flush brings a copy up to date from the first range asked for

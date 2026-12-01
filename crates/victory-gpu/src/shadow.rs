@@ -315,6 +315,20 @@ static CARDED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
 /// bytes; the waits for the card the fetches added and their microseconds.
 pub(crate) static CARD_STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
+/// For the memory by holder (`crate::host::prof`): bytes alive of copies'
+/// card sides, of their hashes, of windows' card sides, and of windows in
+/// card memory the CPU maps. (With `VICTORY_CARD_ALL=1` or
+/// `VICTORY_WINDOWS_OWN=1` some card sides are in the PC's memory, counted
+/// here all the same.)
+pub(crate) fn card_parts() -> [u64; 4] {
+    [
+        CARD_BYTES[0].load(Ordering::Relaxed),
+        CARD_BYTES[1].load(Ordering::Relaxed),
+        WINDOW_CARD_BYTES.load(Ordering::Relaxed),
+        WINDOW_MAPPED_BYTES.load(Ordering::Relaxed),
+    ]
+}
+
 pub(crate) fn live_span_bytes() -> u64 {
     CARD_BYTES[0].load(Ordering::Relaxed)
         + WINDOW_CARD_BYTES.load(Ordering::Relaxed)

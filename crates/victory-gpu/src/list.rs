@@ -944,6 +944,7 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
         let Some(list) = host_list(this) else {
             return;
         };
+        crate::host::prof::mark(list, crate::host::prof::COPY, 0, String::new);
         if crate::capsule_cap::wanted()
             && let (Some((to, n)), Some((from, _))) = (crate::resource::buffer_bytes(dst), crate::resource::buffer_bytes(src))
         {
@@ -1050,6 +1051,7 @@ extern "system" fn copy_texture_region(
         else {
             return;
         };
+        crate::host::prof::mark(list, crate::host::prof::COPY, 0, String::new);
         let Some(to) = crate::resource::host_resource(dst.resource) else {
             // Texture to buffer: a read back. The list copies the texels
             // into a host buffer of ours; once it has run they go to the
@@ -1383,6 +1385,7 @@ extern "system" fn resolve(
         use windows::core::Interface;
         const RESOLVE_DEST: u32 = 0x1000;
         const RESOLVE_SOURCE: u32 = 0x2000;
+        crate::host::prof::mark(list, crate::host::prof::RESOLVE, 0, String::new);
         if unlike(dst, src) {
             return;
         }
@@ -1453,6 +1456,7 @@ extern "system" fn clear_rtv(
         else {
             return;
         };
+        crate::host::prof::mark(list, crate::host::prof::CLEAR, 0, String::new);
         let (Some(texture), Some(host)) = (
             crate::resource::host_resource(record.resource),
             crate::host::host(),
@@ -1512,6 +1516,7 @@ extern "system" fn clear_dsv(
         else {
             return;
         };
+        crate::host::prof::mark(list, crate::host::prof::CLEAR, 0, String::new);
         let (Some(texture), Some(host)) = (
             crate::resource::host_resource(record.resource),
             crate::host::host(),
@@ -1699,6 +1704,7 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
             }
+            crate::host::prof::mark(list, crate::host::prof::WAIT, 0, String::new);
             // SAFETY: the same layout; no resource named.
             let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
             // SAFETY: an open list.

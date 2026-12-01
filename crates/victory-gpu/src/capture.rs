@@ -330,6 +330,146 @@ fn read_back_of(
     }
 }
 
+/// A presented frame on its way back: the read-back of its picture (a saved
+/// frame) and of the probe's pixels, recorded into the present's own list.
+/// Neither makes the present wait for the card: a thread of ours saves and
+/// judges them once the submission that copies them has run ([`sent`]).
+pub(crate) struct Shot {
+    pub(crate) picture: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+    pub(crate) probe: Option<ID3D12Resource>,
+}
+
+/// `VICTORY_CAPTURE_SETTLE=1`: a saved frame's present goes to the card
+/// synchronously, settling everything in the air first, as before saved
+/// frames were read back after their present. For A/B runs only: it is a
+/// full drain on every saved frame (1 in 8 in the world with
+/// `VICTORY_CAPTURE_WORLD`), which the players' launchers never have.
+pub(crate) fn settles() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_CAPTURE_SETTLE").is_some_and(|v| v == "1"))
+}
+
+/// Read-back buffers of saved frames no longer in use: one is made again only
+/// for another size or format.
+static SPARE: std::sync::Mutex<Vec<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>> =
+    std::sync::Mutex::new(Vec::new());
+/// Spare buffers kept at most.
+const SPARES: usize = 4;
+/// Shots on their way; more are not taken (the card is that far behind).
+static WAITING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const MOST_WAITING: u64 = 16;
+
+/// As [`read_back`], into a spare buffer of the same footprint if there is
+/// one. `None` too while [`MOST_WAITING`] shots are on their way.
+pub(crate) fn read_back_later(
+    device: &ID3D12Device,
+    list: &ID3D12GraphicsCommandList,
+    texture: &ID3D12Resource,
+) -> Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)> {
+    if WAITING.load(std::sync::atomic::Ordering::Relaxed) >= MOST_WAITING {
+        static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::warn!(MOST_WAITING, "a frame to save was not taken: so many saved frames wait for the card");
+        }
+        return None;
+    }
+    let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+    // SAFETY: a live texture; output for one subresource.
+    unsafe {
+        let desc = texture.GetDesc();
+        device.GetCopyableFootprints(&desc, 0, 1, 0, Some(&mut footprint), None, None, None);
+    }
+    let same = |f: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| {
+        let (a, b) = (f.Footprint, footprint.Footprint);
+        f.Offset == footprint.Offset
+            && (a.Format, a.Width, a.Height, a.Depth, a.RowPitch) == (b.Format, b.Width, b.Height, b.Depth, b.RowPitch)
+    };
+    let spare = {
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        spare.iter().position(|(_, f)| same(f)).map(|i| spare.swap_remove(i))
+    };
+    let Some((buffer, footprint)) = spare else {
+        return read_back(device, list, texture);
+    };
+    let to = D3D12_TEXTURE_COPY_LOCATION {
+        // SAFETY: a borrowed pointer the location never releases.
+        pResource: unsafe { std::mem::transmute_copy(&buffer) },
+        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+    };
+    let from = D3D12_TEXTURE_COPY_LOCATION {
+        // SAFETY: as above.
+        pResource: unsafe { std::mem::transmute_copy(texture) },
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+    };
+    // SAFETY: an open list; live resources; the buffer is no other shot's.
+    unsafe { list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
+    Some((buffer, footprint))
+}
+
+/// The list with `shot` went to the card as submission `flown` (0: it has
+/// run): frame `frame` is saved and its probe judged on a thread of ours
+/// once that submission has finished.
+pub(crate) fn sent(shot: Shot, flown: u64, frame: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static THREAD: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Shot, u64, u64)>>> =
+        std::sync::OnceLock::new();
+    if shot.picture.is_none() && shot.probe.is_none() {
+        return;
+    }
+    let Some(to) = THREAD.get_or_init(|| {
+        let (to, from) = std::sync::mpsc::channel::<(Shot, u64, u64)>();
+        std::thread::Builder::new()
+            .name("saved frames".into())
+            .spawn(move || {
+                use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+                // SAFETY: this thread's own priority.
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+                while let Ok((shot, flown, frame)) = from.recv() {
+                    while crate::host::submissions().1 < flown {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    landed(shot, frame);
+                    WAITING.fetch_sub(1, Relaxed);
+                }
+            })
+            .ok()
+            .map(|_| to)
+    }) else {
+        return;
+    };
+    WAITING.fetch_add(1, Relaxed);
+    if let Err(lost) = to.send((shot, flown, frame)) {
+        WAITING.fetch_sub(1, Relaxed);
+        drop(lost);
+    }
+}
+
+/// A shot whose copies have run: the picture saved (its buffer kept for the
+/// next), the probe judged; a black frame logged as the present logs one.
+fn landed(shot: Shot, frame: u64) {
+    if let Some((buffer, footprint)) = shot.picture {
+        save_read_back(frame, &buffer, &footprint);
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+        if spare.len() < SPARES {
+            spare.push((buffer, footprint));
+        }
+    }
+    if let Some(probe) = shot.probe
+        && black(&probe)
+    {
+        static BLACK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let black_frames = BLACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        tracing::warn!(
+            frame,
+            black_frames,
+            levels = ?recent_levels(),
+            "a black frame after a frame that was not (a saved frame, read back after its present)"
+        );
+    }
+}
+
 /// Saves a frame read back by [`read_back`] (8-bit color only).
 pub(crate) fn save_read_back(
     frame: u64,
@@ -346,8 +486,8 @@ pub(crate) fn save_read_back(
         }
     };
     let mut data = std::ptr::null_mut();
-    // SAFETY: the copy finished (every submission is waited for); the
-    // mapping spans the footprint's rows.
+    // SAFETY: the copy has run (the submission was waited for, or
+    // [`sent`] saw it finish); the mapping spans the footprint's rows.
     unsafe {
         if buffer.Map(0, None, Some(&mut data)).is_err() {
             return;
@@ -369,7 +509,7 @@ pub(crate) fn save_read_back(
 static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::HostTexture>)>> =
     std::sync::Mutex::new(Vec::new());
 
-fn dump_on() -> bool {
+pub(crate) fn dump_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| folder().is_some() && crate::switch::on("VICTORY_DUMP_TARGETS"))
 }
