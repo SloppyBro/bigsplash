@@ -2861,11 +2861,41 @@ mod relay_tests {
 /// descriptor slots, upload
 /// memory and scratch chunks are held until then, and a frame's lists held
 /// all at once ran the slots out before (run 45).
+///
+/// With console pacing (`VICTORY_FRAME_PACE=console`) and no
+/// `VICTORY_LATE_WAIT_LISTS`, the bound is the title's own: the console keeps
+/// a frame from its origin to its display within `period` intervals, so the
+/// lists in the air never need to be more than `period` frames' worth; one
+/// frame more is headroom (lists per frame: [`LISTS_PER_FRAME`], measured).
+/// The flips pace the title ([`crate::frame`]); this stays the bound on our
+/// resources, never below 256 (the value the slots were shown to hold).
 fn late_most() -> usize {
-    static MOST: OnceLock<usize> = OnceLock::new();
-    *MOST.get_or_init(|| {
-        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(256).max(1)
-    })
+    const FLOOR: usize = 256;
+    static SET: OnceLock<Option<usize>> = OnceLock::new();
+    let set = *SET.get_or_init(|| {
+        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).map(|n: usize| n.max(1))
+    });
+    match set {
+        Some(n) => n,
+        None if crate::frame::console() => {
+            let per_frame = (LISTS_PER_FRAME.load(Ordering::Relaxed) / 16) as usize;
+            (crate::frame::period() as usize + 1).saturating_mul(per_frame).max(FLOOR)
+        }
+        None => FLOOR,
+    }
+}
+
+/// Host lists sent since the last present, and the lists a frame sends
+/// (sixteenths, a running mean over about eight presents), for [`late_most`].
+static LISTS_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LISTS_PER_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A present was sent: the lists of the frame before it are counted.
+fn frame_lists_counted() {
+    let sent = LISTS_SENT.swap(0, Ordering::Relaxed) * 16;
+    let mean = LISTS_PER_FRAME.load(Ordering::Relaxed);
+    let next = if mean == 0 { sent } else { (mean * 7 + sent) / 8 };
+    LISTS_PER_FRAME.store(next, Ordering::Relaxed);
 }
 
 /// The waits at [`late_most`] lists in the air (relay stage 2), split by
@@ -5850,6 +5880,7 @@ impl Host {
                     .chain(sent.texture_back_ranges.iter().copied()),
             );
             *flying += order.len();
+            LISTS_SENT.fetch_add(order.len() as u64, Ordering::Relaxed);
             *target = *submitted;
             items.push(Late::Run(Flight {
                 number: sent.number,
@@ -10505,6 +10536,7 @@ impl Host {
             // The frame flips (for the title's frame events) when the card
             // has run this copy.
             crate::frame::sent(frame, *self.submitted.lock().unwrap_or_else(|e| e.into_inner()));
+            frame_lists_counted();
             #[cfg(feature = "diagnostics")]
             if let Some(taken) = watched {
                 crate::popwatch::sent(taken, flown, frame);

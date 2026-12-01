@@ -69,6 +69,11 @@ pub(crate) fn console() -> bool {
 /// The title's period: intervals from a frame's origin to its display (1-4).
 static PERIOD: AtomicU32 = AtomicU32::new(1);
 
+/// [`PERIOD`].
+pub(crate) fn period() -> u32 {
+    PERIOD.load(Ordering::Relaxed)
+}
+
 /// The display event: a presented frame flipped.
 const FLIP: u32 = 2;
 
