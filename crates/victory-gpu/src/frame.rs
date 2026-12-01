@@ -46,14 +46,14 @@ pub(crate) extern "system" fn set_interval(
     _: This,
     _output: This,
     length: u32,
-    _period: u32,
-    _flags: u32,
+    period: u32,
+    flags: u32,
 ) -> HRESULT {
     let interval = match length {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    tracing::info!(?interval, "frame interval");
+    tracing::info!(?interval, period, flags, "frame interval (period: intervals from a frame's origin to its display, the pipeline depth)");
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -138,6 +138,20 @@ pub(crate) extern "system" fn wait(
     token: *mut u64,
 ) -> HRESULT {
     let origin = kind == ORIGIN;
+    // How the title waits, per kind (the first few of each, and every
+    // change of time-out or flags): whether it blocks or polls decides how
+    // a throttle at the origin (the period's) reaches it.
+    {
+        static SEEN: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = seen.iter().filter(|s| s.0 == kind).count();
+        if n < 4 || !seen.contains(&(kind, timeout_ms, flags)) {
+            seen.push((kind, timeout_ms, flags));
+            if seen.len() < 64 {
+                tracing::info!(kind, timeout_ms, flags, frame = current(), "the title's frame wait (kind 0 = origin)");
+            }
+        }
+    }
     let (mut tick, mut wait) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
     // A blocking wait for an event that has happened since the last wait
