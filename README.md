@@ -1,75 +1,81 @@
 # Big Splash
 
-A private working fork of the community compatibility layer that runs the **Xbox Series (Scarlett) build of
-Grand Theft Auto VI** natively on a Windows PC, from a dump the owner supplies. The title's x86-64 code runs
-directly on the host CPU. The layer stands in for the console's system libraries and translates the console's
-RDNA2 GPU programs and command streams to Direct3D 12.
+A private working fork of the community compatibility layer that runs the **Xbox Series build of Grand Theft Auto
+VI** on a Windows PC, from a dump the owner supplies. The title's x86-64 code runs on the host CPU; the layer stands
+in for the console's system libraries, translates the console's RDNA2 GPU programs to DXIL and its command streams
+to Direct3D 12, and serves the title's FSR calls with DLSS.
 
 > **No game files are in this repository**: no code, assets, shaders, saves, keys or anything derived from them.
-> You need your own legally obtained copy of the title. This project is not affiliated with or endorsed by the
-> title's developer or publisher. It builds on GPL-3.0-or-later work (see *Lineage*), and so is GPL-3.0-or-later.
+> You need your own legally obtained copy of the title. Not affiliated with or endorsed by the title's developer or
+> publisher. GPL-3.0-or-later, as inherited from VIctory (see *Lineage*).
 
-**Goal:** an Xbox-accurate picture that is playable, not a faster picture with work cut out. Correctness first
-(the title's own ray tracing, its own lighting and grading), then speed.
+**Goal:** an Xbox-accurate picture first (the title's own ray tracing, lighting and grading), then speed: the Series X
+profile at a stable 30 fps with console frame pacing.
 
-## Where it stands (30 Nov 2026, late)
+## Status (1 Dec 2026)
 
-Measured on one PC: Intel i7-14700K, 64 GB RAM, NVIDIA RTX 4080 SUPER 16 GB, 4K monitor. Ray tracing on, frame
-generation off, a mid-game save; p50/p99 and 1% low come from the per-frame timing line added in play-rt11.
+Measured on an i7-14700K, 64 GB, RTX 4080 SUPER 16 GB, mid-game save, ray tracing on, frame generation off.
 
-| Build / profile | Average | p50 frame | p99 frame | 1% low |
+| Profile | Build | ms/frame | p50 / p99 (ms) | Bottleneck |
 |---|---|---|---|---|
-| `main` = `play/rt` = play-rt11, Series S (720p -> 1080p, DLSS Quality) | ~23 fps (43 ms) | 36 ms | ~115 ms | ~8 fps |
-| play-rt11, Series X (960p -> 1440p, DLSS Quality) | ~21 fps (48.5 ms) | 39 ms | ~154 ms | ~6 fps |
+| Series S, 720p -> 1080p (DLSS Quality) | `main` (play-rt12) | 36.0-41.8 | 33.4-35.0 / 74-215 | CPU: unified-memory emulation (~21 of ~23 ms prep) |
+| Series X, 960p -> 1440p (DLSS Quality) | play-rt11x | ~52 | 40-46 / 149-163 | GPU: ~43 ms busy, walkers ~10 ms; plus CPU prep |
 
-play-rt11 adds, over play-rt8:
-- Face texture corruption fixed (title uploads no longer land over card-written bake textures; full-coverage rule;
-  remade pool copies upload in list order).
-- RT builder garbage fixed (compacted size answered before it is read: VIctory-NVIDIA #718).
-- Early depth honoured for pixel shaders the console runs depth-first (DB_SHADER_CONTROL): removes a fixed smear
-  rectangle and other hidden-pixel writes (~3,000 pixel shaders).
-- Upstream batch: particle light atlas as local waves (#3896/#3871), constant-trip loops (#3844), dword low-bit drop
-  (#3894), pinned flips (#3840), foxhound ocean height read-back and native float ops.
-- Resolution switch (Series S at higher output, Series X profile fits 16 GB at 1440p) and switch defaults
-  (launchers only set real choices; see `launchers/` on the `harness` branch).
+Frame generation works (2 shown per rendered frame, +4-7 ms per rendered frame).
 
-## Open problems
+**Correct now:** faces, the title's ray-traced lighting on both profiles (Series X had none before 1 Dec), Series X
+brightness, early-depth-dependent effects, water.
 
-1. Stutters (p99 ~115 ms): for ~55 frames after world load the RT builder reads unbacked pages (zeros), making walks
-   15-46x longer; texture streaming bursts re-send whole textures around a few new pages.
-2. Speed: the submitting thread spends ~15 of ~31 ms/frame refreshing card copies of title memory; RT walkers are
-   ~40 % of card time. Next experiments: a different memory model (software dirty tracking, GPU-owned data) and
-   hardware DXR for the title's BVH.
-3. Indoor/office flicker that comes and goes; a dark wall patch; Series X reads indoor scenes too bright.
+**Open:** ray walkers running over zeroed structure data (the main stutter, frames of 50-900 ms in some runs), an
+indoor GI ramp-and-reset flicker (~40 % of runs), a streaming hitch at the boat-scene load, one intermittent dark face,
+late textures at some cuts. Full details in [`docs/port/`](docs/port/README.md).
 
-Fixed so far: see `harness/SCORECARD.md` on the `harness` branch.
+## What this fork adds over its base
+
+- Ray tracing that runs the title's own BVH builder and walkers (builder fixes, arena room, ordered fills, compacted
+  size answered before it is read, RT heaps kept inside our page directory's 2^37 reach on both profiles).
+- Face/bake texture coherence (uploads never land over card-written bakes; full-coverage skip rule).
+- Early depth honoured per `DB_SHADER_CONTROL` (~3,000 pixel shaders).
+- Console frame pacing (flip-gated origins, period-derived list cap, no-drain sweep).
+- Frame generation at +4-7 ms, a resolution/profile switch (Series X fits 16 GB at 1440p), a release-build profiler,
+  per-frame timing (p50/p99/1 % low), and switch defaults so launchers set only real choices.
+
+## Documentation
+
+[`docs/port/README.md`](docs/port/README.md) indexes the project docs: architecture (memory model, submission,
+shaders, ray tracing, upscaling), frame budget, what blocks a stable 30 fps, every larger effort and what was tried,
+the band-aids still in the build, visual issues, blockers, decisions and upstream picks.
 
 ## Branches
 
-| Branch | What it is |
+| Branch | Content |
 |---|---|
-| `main` | **our best build: correct ray tracing** = `play/rt` plus this README |
+| `main` | best build (play-rt12) + docs |
+| `play/rt` | the play build as smoke-tested (play-rt12) |
 | `base` | the base every build starts from (`local/cgbase`) |
-| `play/rt` | the correct-ray-tracing play build (play-rt8), as smoke-tested |
-| `harness` | the tooling: run queue, judges, gates, plans (`STATUS.md`, `PRIORITIES.md`, `TECH_PLAN.md`, `UMA_PLAN.md`), lane notes, and the `PLAY_GTA6*.cmd` launchers |
+| `harness` | tooling and notes: run queue, judges, gates, lane notes, launchers (`launchers/PLAY_GTA6*.cmd`) |
 
 ## Building and running
 
-The code builds like its upstream (whose README is kept at `docs/UPSTREAM_README.md`): install Rust (`rustup`),
-Git and the Visual Studio C++ build tools with a Windows SDK, then `cargo build --release` here on `main`, or on
-`base` / a `play/*` branch. Ray tracing needs `VICTORY_BVH_BUILDER=1`; DLSS and frame generation need NVIDIA's
-Streamline DLLs (`VICTORY_DLSS=quality`, `VICTORY_FRAMEGEN=1`, `VICTORY_STREAMLINE_DIR`), see
-`launchers/PLAY_GTA6_RT.cmd` on the `harness` branch. The `harness` branch
-holds the scripts that build, run and judge it (`vg6_build.sh`, `vg6_try.sh`, `play_vg6.sh`) and the Windows
-launchers. They assume a local layout (a game dump, a firewalled exe, the Streamline SDK outside the repo), so
-read `harness/README.md` first. Nothing here downloads or ships game data.
+Rust (`rustup`), Git, the Visual Studio C++ build tools and a Windows SDK; then `cargo build --release`. DLSS and
+frame generation need NVIDIA's Streamline (`VICTORY_STREAMLINE_DIR`, `VICTORY_DLSS=quality`, `VICTORY_FRAMEGEN=1`);
+ray tracing needs `VICTORY_BVH_BUILDER=1`. The launchers on the `harness` branch show the full environment. The
+harness scripts assume a local layout (your own game dump, a firewalled executable, the SDK outside the repo); read
+`harness/README.md` first. Nothing here downloads or ships game data.
 
 ## Lineage and credits
 
-Built on [Marvisak/VIctory](https://github.com/Marvisak/VIctory) and its forks, all GPL-3.0-or-later. Our base
-comes from codec-d's cool_fox / CGBJ line, with fixes taken from VIctory, fxceless/victory-gta6,
-trustno1-coder/VIctory-NVIDIA, Peppacodes, kelvaroq, foxhound, skornuta's memory stack, advantyx/VIctyx, Neptune
-and others. Each commit names where its change came from. Thank you to all of them.
+| Project | Role |
+|---|---|
+| [Marvisak/VIctory](https://github.com/Marvisak/VIctory) | the original layer |
+| codec-d's cool_fox / CGBJ | our base (repository since deleted) |
+| [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) | many fixes: BVH size answer (#718), loops, light atlas, pinned flips, profiler ideas |
+| [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound) | water, ocean height read-back, native float ops |
+| [oberon-gg/miranda](https://github.com/oberon-gg/miranda) | profiler idea |
+| fxceless/victory-gta6, Peppacodes, kelvaroq, skornuta, advantyx/VIctyx, Neptune | earlier fixes and ideas |
+| [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy), [vktory6/VKtory](https://github.com/vktory6/VKtory) | studied (Vulkan, memory) |
+
+Each commit names where its change came from. Thank you to all of them.
 
 ## License
 
