@@ -509,6 +509,33 @@ fn sweep() {
     crate::resource::let_go_idle();
 }
 
+/// Whether the sweep waits for a moment with nothing in the air (a drain of
+/// every flight, forced every 1.5 s with the present sent ahead), or runs
+/// with flights in the air (`VICTORY_SWEEP_SETTLE=0`; the default with
+/// `VICTORY_FRAME_PACE=console`, whose bound on lists in the air makes that
+/// drain several frames of the card's work).
+///
+/// Why it need not drain: whatever the sweep lets go of is held by every
+/// list that names it until that list is reset after its flight landed (a
+/// host copy's and a staging buffer's reference counts, `HostList::keep`),
+/// and is then dropped through [`retire`] ([`bury`]: once the submissions
+/// running when it was let go have finished, [`bury_lag`] later); pool
+/// pieces come back only when their last reference goes, and rest
+/// (`pool::REST`) before reuse. The rest of the sweep (residency, the
+/// pipeline library's pages, the in-place probe) touches nothing the card
+/// reads. The diagnostics' at-rest checks (`upcheck`) run only with the drain.
+fn sweep_settles() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| match std::env::var("VICTORY_SWEEP_SETTLE").as_deref().map(str::trim) {
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => !crate::frame::console(),
+    })
+}
+
+/// Sweeps run with flights in the air ([`sweep_settles`] off).
+static SWEEPS_IN_THE_AIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The number of the newest submission begun, and of the newest of which all
 /// before it have finished too.
 pub(crate) fn submissions() -> (u64, u64) {
@@ -4154,6 +4181,12 @@ fn late_line(frames: f64) {
             "settles for a synchronous submission, a present or the sweep by who asked, per frame (calls, those that stood 0.1 ms or more, ms in all): {}",
             sync_sites_line(frames)
         );
+        tracing::info!(
+            sweeps = SWEEPS_IN_THE_AIR.swap(0, Ordering::Relaxed),
+            settles = sweep_settles(),
+            lists_most = late_most(),
+            "sweeps run with flights in the air since the last line (VICTORY_SWEEP_SETTLE; settles = the sweep drains first), and the bound on lists in the air now"
+        );
     }
     if relay_exact() {
         let m: Vec<f64> = MOST_SPLIT.iter().map(|r| r.swap(0, Ordering::Relaxed) as f64 / frames).collect();
@@ -6249,10 +6282,15 @@ impl Host {
             SWEPT.store(now_ms(), Ordering::Relaxed);
         } else if late_free_present() && now_ms() > SWEPT.load(Ordering::Relaxed) + 1500 {
             // With the present sent ahead nothing else brings a moment
-            // with nothing in the air: one is made for the sweep.
-            self.settle(&mut submitted, WHY_SYNC);
-            if upcheck::on() {
-                upcheck::at_rest(self);
+            // with nothing in the air: one is made for the sweep, or
+            // ([`sweep_settles`] off) the sweep runs with flights in the air.
+            if sweep_settles() {
+                self.settle(&mut submitted, WHY_SYNC);
+                if upcheck::on() {
+                    upcheck::at_rest(self);
+                }
+            } else {
+                SWEEPS_IN_THE_AIR.fetch_add(1, Ordering::Relaxed);
             }
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
